@@ -90,3 +90,7 @@
  .til-auth-inner>p{margin-bottom:18px}.til-auth-foot{margin-top:15px;padding-top:12px}
  .til-welcome-footer{height:29px;font-size:7px}
 }
+
+/* First-time character gender selector */
+#tilAccountBox select{width:100%;box-sizing:border-box;padding:11px 12px;margin:5px 0 12px;border:1px solid #315c41;border-radius:8px;background:#071b12;color:#f2fff5;font:inherit;outline:none}
+#tilAccountBox select:focus{border-color:#42c878;box-shadow:0 0 0 2px rgba(66,200,120,.18)}

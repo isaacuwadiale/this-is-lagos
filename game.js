@@ -1927,7 +1927,7 @@ function pumpChunks(budgetMs, minTasks = 1) {   // run queued chunk jobs until t
 // AVATAR
 // ============================================================================
 let body;
-const avatarDefaults = { skin: '#70452f', hair: '#171513', style: 'Low cut', top: '#16834a', bottom: '#263d35', shoes: '#f3f3e9', name: 'New Lagosian' };
+const avatarDefaults = { gender: 'male', skin: '#70452f', hair: '#171513', style: 'Low cut', top: '#16834a', bottom: '#263d35', shoes: '#f3f3e9', name: 'New Lagosian' };
 let avatarSettings = { ...avatarDefaults };
 const AV = {};   // shared avatar geometries (created once)
 const fallbackAvatar = new THREE.Group();

@@ -326,6 +326,11 @@ function renderFirstTimeSetup() {
   const displayName = currentProfile?.display_name || currentUser?.user_metadata?.display_name || a.name || 'New Lagosian';
   content.innerHTML = `
     <label for="tilSetupName">Player name</label><input id="tilSetupName" maxlength="24" value="${escapeHtml(displayName)}" autocomplete="nickname">
+    <label for="tilSetupGender">Gender</label>
+    <select id="tilSetupGender">
+      <option value="male" ${(a.gender || 'male') === 'male' ? 'selected' : ''}>Male</option>
+      <option value="female" ${a.gender === 'female' ? 'selected' : ''}>Female</option>
+    </select>
     <label for="tilSetupSkin">Skin tone</label><input id="tilSetupSkin" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.skin || '') ? a.skin : '#70452f'}">
     <label for="tilSetupHair">Hair colour</label><input id="tilSetupHair" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.hair || '') ? a.hair : '#171513'}">
     <label for="tilSetupTop">Top colour</label><input id="tilSetupTop" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.top || '') ? a.top : '#16834a'}">
@@ -338,6 +343,7 @@ async function saveFirstTimeSetup() {
   const name = content.querySelector('#tilSetupName')?.value.trim();
   if (!name) return setMessage('Enter your player name.', true);
   const appearance = {
+    gender: content.querySelector('#tilSetupGender').value,
     skin: content.querySelector('#tilSetupSkin').value,
     hair: content.querySelector('#tilSetupHair').value,
     style: currentCharacter?.appearance?.style || 'Low cut',
