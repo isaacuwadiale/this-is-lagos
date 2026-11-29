@@ -1348,13 +1348,25 @@ const APARTMENT_PRICE = 5000;   // naira, every apartment
 let ownedApartments = {};
 try { ownedApartments = JSON.parse(localStorage.getItem('til-apartments') || '{}') || {}; } catch (e) { ownedApartments = {}; }
 const addrKey = a => a.district + '|' + a.street + '|' + a.number;
-function availableApartments(a) {   // nothing is bought yet, so every apartment is on sale
+function apartmentInstanceId(a, n) { return `${addrKey(a)}|${n}`; }
+function isCloudApartmentOwned(a, n) {
+  const rows = window.tilPlayerData?.apartments || [];
+  const instanceId = apartmentInstanceId(a, n);
+  return rows.some(r => r.ownership_status === 'owned' && r.property_instance_id === instanceId);
+}
+function availableApartments(a) {
   const owned = ownedApartments[addrKey(a)] || [], all = [];
-  for (let i = 0; i < a.apartments; i++) { const n = apartmentNumber(a, i); if (!owned.includes(n)) all.push(n); }
+  for (let i = 0; i < a.apartments; i++) {
+    const n = apartmentNumber(a, i);
+    if (!owned.includes(n) && !isCloudApartmentOwned(a, n)) all.push(n);
+  }
   return all;
 }
 let entranceShownKey = null, entranceDismissed = null, entranceAddr = null, entranceSel = null;
 const naira = n => '₦' + n.toLocaleString('en-US');
+window.addEventListener('til-player-data-loaded', () => {
+  if (entranceAddr) renderEntrance();
+});
 function hideEntrance() { entranceEl.classList.remove('show'); entranceShownKey = null; entranceAddr = null; entranceSel = null; }
 function renderEntrance() {
   const a = entranceAddr, list = availableApartments(a);
@@ -1372,6 +1384,12 @@ entranceEl.addEventListener('click', e => {
   const chip = e.target.closest('i[data-n]');
   if (chip) { entranceSel = +chip.dataset.n; renderEntrance(); const sel = entranceEl.querySelector('.ew-list i.sel'); if (sel) sel.scrollIntoView({ block: 'nearest' }); return; }
   if (e.target.closest('.ew-buy') && entranceSel !== null) {
+    // Signed-in purchases must be confirmed by a trusted server function. Never
+    // grant cloud property ownership by changing browser storage alone.
+    if (window.tilGetUserId?.()) {
+      toast('Online apartment purchases are being connected securely. No money was taken.');
+      return;
+    }
     const k = addrKey(entranceAddr), bought = entranceSel;
     (ownedApartments[k] = ownedApartments[k] || []).push(bought);
     try { localStorage.setItem('til-apartments', JSON.stringify(ownedApartments)); } catch (err) {}
@@ -2004,6 +2022,41 @@ try {
 } catch (_e) {}
 player.position.set(0, 0, 5);
 
+// Supabase persistence bridge. This exposes only the live character state; it does
+// not change movement, map streaming, camera behaviour, or the character model.
+window.tilGetGameState = () => ({
+  appearance: { ...avatarSettings },
+  position: {
+    x: Number(player.position.x.toFixed(3)),
+    y: Number(player.position.y.toFixed(3)),
+    z: Number(player.position.z.toFixed(3)),
+    rotationY: Number(player.rotation.y.toFixed(4))
+  }
+});
+window.tilApplyGameState = state => {
+  if (!state || typeof state !== 'object') return;
+  if (state.appearance && typeof state.appearance === 'object') {
+    avatarSettings = { ...avatarDefaults, ...state.appearance };
+    rebuildAvatar(avatarSettings);
+    try { localStorage.setItem('til-character', JSON.stringify(avatarSettings)); } catch (_) {}
+    const nameEl = document.querySelector('.player-name');
+    if (nameEl) nameEl.textContent = avatarSettings.name || 'New Lagosian';
+  }
+  const p = state.position || {};
+  const x = Number(p.x), z = Number(p.z);
+  if (Number.isFinite(x) && Number.isFinite(z)) {
+    player.position.set(
+      Math.max(-5210, Math.min(5210, x)),
+      Number.isFinite(Number(p.y)) ? Number(p.y) : 0,
+      Math.max(-5210, Math.min(5210, z))
+    );
+    if (Number.isFinite(Number(p.rotationY))) player.rotation.y = Number(p.rotationY);
+    updateStreamedChunks(true);
+    updateCamera();
+  }
+};
+window.dispatchEvent(new CustomEvent('til-game-ready'));
+
 // The simple built-in character is shown straight away, so there is always a visible player
 // (even while a big GLB downloads, or if it fails on a phone). The GLB replaces it when ready.
 rebuildAvatar(avatarSettings);
@@ -2250,7 +2303,12 @@ on('#activityBtn', () => document.querySelector('#activityPanel')?.classList.tog
 on('#feedClose', () => document.querySelector('#activityPanel')?.classList.remove('panel-open'));
 on('#transportBtn', () => modal('Transport', 'Select Taxi, Danfo, Okada, or Boat to travel across Lagos.', [['Close', null, true]]));
 on('#dealerBtn', () => modal('Grand Dealership · Isaac Uwadiale Road', 'Browse compact cars, SUVs, commercial danfos, and speedboats.', [['Close', null, true]]));
-on('#vehiclesBtn', () => modal('Vehicle Garage', 'Manage your registered Lagos vehicles and parking status.', [['Close', null, true]]));
+on('#vehiclesBtn', () => {
+  const rows = window.tilPlayerData?.vehicles || [];
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const body = rows.length ? `<div style="display:grid;gap:9px">${rows.map(v => `<div style="padding:11px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.06)"><b>${esc(v.vehicle_name)}</b><div style="opacity:.75;font-size:12px;margin-top:4px">${esc(v.vehicle_type || 'Vehicle')} · ${esc(v.ownership_status || 'Registered')}</div>${v.registration_number ? `<div style="font-size:12px;margin-top:3px">Plate: ${esc(v.registration_number)}</div>` : ''}</div>`).join('')}</div>` : '<p>No vehicles are saved to your account yet. Vehicles you own will appear here after they are registered to your player account.</p>';
+  modal('Vehicle Garage', body, [['Close', null, true]]);
+});
 on('#menuBtn', () => modal('THIS IS LAGOS', 'Mobile-optimized Lagos city prototype. Use WASD / touch pad to move and drag to look around.', [['Continue', null]]));
 
 // ============================================================================
