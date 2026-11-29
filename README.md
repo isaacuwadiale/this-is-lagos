@@ -36,3 +36,13 @@ Then visit http://localhost:8000
 
 ## Important
 This is an early client-side prototype. It does **not** yet include online multiplayer, accounts, persistent profiles, real Lagos geospatial data, professions, chat, payment processing, real-money wallets, or production infrastructure. Those require separate backend services, security work, moderation, and legal/payment compliance. A five-million-concurrent-user target requires a major distributed infrastructure project; it is not provided by GitHub Pages.
+
+## Welcome screen and account entry (v3)
+- The game now opens on the **THIS IS LAGOS GAME — REALITY AT ITS BEST** welcome screen.
+- Three Lagos city photographs rotate one at a time every five seconds with a horizontal transition.
+- Log in and Create Account open the existing Supabase authentication flow.
+- A first-time player is asked to set a player name and character colours before entering the city. Their appearance and starting position are saved in `player_characters`.
+- Returning players load their saved character and player data before the game is revealed.
+- Signing out returns to the welcome screen. The game world stays covered while signed out, so the previous local character is not presented as an active player.
+
+The welcome slideshow uses externally hosted Unsplash images and therefore requires an internet connection to display those photographs. Authentication and saved player data continue to use the configured Supabase project.

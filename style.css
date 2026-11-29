@@ -43,3 +43,50 @@
 .zoom-panel button{width:30px;height:30px;border:1px solid rgba(255,255,255,.28);border-radius:8px;background:rgba(8,25,17,.12);color:inherit;font-size:19px;cursor:pointer;pointer-events:auto;touch-action:manipulation;position:relative;z-index:101}
 .zoom-panel input{width:105px;accent-color:#20b765}
 @media(max-width:650px){.zoom-panel{right:12px;bottom:70px}.zoom-panel input{width:75px}}
+
+
+/* This Is Lagos Game - welcome and account entry */
+#tilWelcome{position:fixed;inset:0;z-index:15000;background:#071b12;color:#f5fff7;display:flex;flex-direction:column;font-family:"DM Sans",sans-serif}
+.til-welcome-top{height:82px;flex:none;display:flex;align-items:center;gap:13px;padding:0 clamp(20px,4vw,58px);background:#08783f;border-bottom:1px solid #ffffff20}
+.til-game-logo{width:43px;height:43px;border-radius:13px;background:#fff;color:#08783f;display:grid;place-items:center;font-weight:900;font-size:17px;letter-spacing:-1px}
+.til-game-logo span{color:#d39c20}
+.til-game-brand{display:flex;flex-direction:column;gap:3px;letter-spacing:1.5px}
+.til-game-brand strong{font-size:14px}.til-game-brand small{font-size:9px;color:#d4f4df;letter-spacing:2.3px}
+.til-welcome-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(330px,.8fr);padding:clamp(14px,2.4vw,30px);gap:clamp(14px,2.4vw,30px)}
+.til-city-slideshow{position:relative;overflow:hidden;border-radius:22px;background:#193e2b;min-height:300px;box-shadow:0 24px 70px #0005}
+.til-slide{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transform:translateX(4%);transition:opacity 1s ease,transform 1.15s cubic-bezier(.2,.7,.2,1)}
+.til-slide.active{opacity:1;transform:translateX(0)}
+.til-slide-shade{position:absolute;inset:0;background:linear-gradient(90deg,#061b12c9 0%,#061b1260 54%,#061b1210 100%),linear-gradient(0deg,#061b1280,transparent 55%)}
+.til-slide-caption{position:absolute;left:clamp(24px,4vw,60px);bottom:clamp(42px,7vw,88px);max-width:620px}
+.til-slide-caption span,.til-kicker{font-size:10px;font-weight:800;letter-spacing:2.4px;color:#9be6b4}
+.til-slide-caption h1{font-size:clamp(32px,4.2vw,64px);line-height:1.06;margin:14px 0;font-weight:500;letter-spacing:-1.8px}
+.til-slide-caption h1 b{font-weight:800;color:#b5f0c7}
+.til-slide-caption p{font-size:clamp(12px,1.3vw,16px);color:#e2f5e8;max-width:420px;line-height:1.7}
+.til-slide-dots{position:absolute;left:clamp(24px,4vw,60px);bottom:24px;display:flex;gap:8px}
+.til-slide-dots i{width:24px;height:4px;border-radius:5px;background:#ffffff65;transition:all .3s}.til-slide-dots i.active{width:42px;background:#8be2a9}
+.til-welcome-auth{display:flex;align-items:center;justify-content:center;padding:clamp(22px,4vw,58px);background:linear-gradient(150deg,#103c27,#092719);border:1px solid #ffffff1a;border-radius:22px}
+.til-auth-inner{width:min(100%,360px)}
+.til-auth-inner h2{font-size:clamp(30px,3vw,43px);letter-spacing:-1.5px;margin:13px 0 8px}
+.til-auth-inner>p{font-size:13px;line-height:1.8;color:#c0d8c8;margin:0 0 30px}
+.til-primary-btn,.til-outline-btn{width:100%;height:51px;border-radius:10px;font:800 11px "DM Sans",sans-serif;letter-spacing:1.5px;cursor:pointer;transition:transform .2s,background .2s}
+.til-primary-btn{border:1px solid #36b66d;background:#16934f;color:white;box-shadow:0 10px 28px #0003}
+.til-outline-btn{margin-top:11px;border:1px solid #8cc9a2;background:transparent;color:#e8fff0}
+.til-primary-btn:hover,.til-outline-btn:hover{transform:translateY(-2px)}
+.til-auth-foot{margin-top:25px;padding-top:18px;border-top:1px solid #ffffff20;color:#91b5a0;font-size:10px;line-height:1.6}
+.til-welcome-footer{height:35px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 clamp(20px,4vw,58px);font-size:8px;letter-spacing:1.7px;color:#8db69b}
+#tilAccountShade{z-index:22000!important}
+#tilAccountBox{background:#0d281b!important;border-color:#3a8057!important}
+#tilAccountBox h2{color:#f2fff5}
+#tilAccountBox label{color:#c8e5d1!important}
+#tilAccountBox input{background:#071b12!important;border-color:#315c41!important}
+#tilAccountBox button{background:#15934f!important}
+#tilAccountBox button.secondary{background:#254b35!important}
+#tilAccountBox button.close{background:transparent!important}
+#tilAccountMsg{color:#a7e8ba!important}
+@media(max-width:760px){
+ .til-welcome-top{height:68px}.til-welcome-main{grid-template-columns:1fr;grid-template-rows:minmax(220px,1.15fr) auto;overflow:auto;padding:12px;gap:12px}
+ .til-city-slideshow{min-height:250px}.til-slide-caption{left:23px;bottom:48px}.til-slide-caption h1{font-size:34px}
+ .til-welcome-auth{padding:24px 22px}.til-auth-inner h2{font-size:30px;margin:8px 0}
+ .til-auth-inner>p{margin-bottom:18px}.til-auth-foot{margin-top:15px;padding-top:12px}
+ .til-welcome-footer{height:29px;font-size:7px}
+}

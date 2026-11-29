@@ -14,6 +14,35 @@
 </head>
 <body>
 <div id="game"></div>
+
+<div id="tilWelcome" aria-label="This Is Lagos Game welcome screen">
+  <div class="til-welcome-top">
+    <div class="til-game-logo">TIL<span>G</span></div>
+    <div class="til-game-brand"><strong>THIS IS LAGOS GAME</strong><small>REALITY AT ITS BEST.</small></div>
+  </div>
+  <div class="til-welcome-main">
+    <section class="til-city-slideshow" aria-label="Lagos city slideshow">
+      <div class="til-slide active" style="background-image:url('https://images.unsplash.com/photo-1765475467677-579353b25ce0?auto=format&fit=crop&w=1800&q=85')"></div>
+      <div class="til-slide" style="background-image:url('https://images.unsplash.com/photo-1749058387715-1efad0eadc8c?auto=format&fit=crop&w=1800&q=85')"></div>
+      <div class="til-slide" style="background-image:url('https://images.unsplash.com/photo-1640475169086-663d513066bf?auto=format&fit=crop&w=1800&q=85')"></div>
+      <div class="til-slide-shade"></div>
+      <div class="til-slide-caption"><span>YOUR CITY. YOUR STORY.</span><h1>Welcome to<br><b>This Is Lagos Game.</b></h1><p>Explore the city. Build your life. Make Lagos yours.</p></div>
+      <div class="til-slide-dots"><i class="active"></i><i></i><i></i></div>
+    </section>
+    <section class="til-welcome-auth">
+      <div class="til-auth-inner">
+        <div class="til-kicker">THE CITY IS WAITING</div>
+        <h2>Enter Lagos.</h2>
+        <p>Sign in to continue your journey, or create an account to start a new life in the city.</p>
+        <button id="tilWelcomeLogin" class="til-primary-btn">LOG IN</button>
+        <button id="tilWelcomeSignup" class="til-outline-btn">CREATE ACCOUNT</button>
+        <div class="til-auth-foot">Your character and progress are saved to your account.</div>
+      </div>
+    </section>
+  </div>
+  <div class="til-welcome-footer"><span>THIS IS LAGOS GAME</span><span>REALITY AT ITS BEST.</span></div>
+</div>
+
 <div class="topbar">
   <div class="brand"><span class="brand-mark">TL</span><span>THIS IS <b>LAGOS</b><small>EARLY ACCESS · CITY PROTOTYPE</small></span></div>
   <div class="top-info"><span class="live-dot"></span><span>LOCAL WORLD</span><b id="clock">12:00</b><span id="weatherLabel">☀ Clear</span></div>
@@ -62,6 +91,21 @@
   </section>
 </div>
 <div class="toast" id="toast">Welcome to Lagos.</div>
+<script>
+(() => {
+  const slides = [...document.querySelectorAll('.til-slide')];
+  const dots = [...document.querySelectorAll('.til-slide-dots i')];
+  if (slides.length < 2) return;
+  let active = 0;
+  setInterval(() => {
+    slides[active].classList.remove('active');
+    dots[active]?.classList.remove('active');
+    active = (active + 1) % slides.length;
+    slides[active].classList.add('active');
+    dots[active]?.classList.add('active');
+  }, 5000);
+})();
+</script>
 <script type="module" src="account.js"></script>
 <script type="module" src="game.js"></script>
 </body>

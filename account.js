@@ -156,6 +156,7 @@ window.addEventListener('til-game-ready', () => {
     if (!currentCharacter) saveCurrentGameState();
   }
 });
+if (typeof window.tilGetGameState === 'function') gameReady = true;
 window.addEventListener('pagehide', () => { void saveCurrentGameState(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') void saveCurrentGameState();
@@ -221,8 +222,7 @@ function renderProfile() {
     await saveCurrentGameState();
     const { error } = await supabase.auth.signOut();
     if (error) return setMessage(error.message, true);
-    currentUser = null; currentProfile = null; currentCharacter = null; pendingCharacterRestore = null; window.tilPlayerData = emptyPlayerData(); window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData })); if (characterSaveTimer) clearInterval(characterSaveTimer); mode = 'login'; renderAuth();
-    setMessage('Signed out.');
+    currentUser = null; currentProfile = null; currentCharacter = null; pendingCharacterRestore = null; window.tilPlayerData = emptyPlayerData(); window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData })); if (characterSaveTimer) clearInterval(characterSaveTimer); mode = 'login'; showWelcome(); hide();
     updateGameName('New Lagosian');
   });
 }
@@ -257,24 +257,14 @@ const { data, error } = await supabase.auth.signUp({
         setMessage('Account created. Check your email to confirm it, then sign in.');
       } else {
         currentUser = data.user;
-        await loadProfile();
-        await loadPlayerCharacter();
-        await loadPlayerData();
-        if (gameReady) { startCharacterAutosave(); if (!currentCharacter) void saveCurrentGameState(); }
-        renderProfile();
-        setMessage('Account created successfully.');
+        await finishLoginFlow();
+        if (!currentCharacter || currentCharacter.is_customized !== true) setMessage('Account created. Complete your character setup to enter Lagos.');
       }
     } else {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       currentUser = data.user;
-      await loadProfile();
-      await loadPlayerCharacter();
-      await loadPlayerData();
-      if (gameReady) { startCharacterAutosave(); if (!currentCharacter) void saveCurrentGameState(); }
-      renderProfile();
-      setMessage('Welcome back.');
-setTimeout(() => hide(), 1200);
+      await finishLoginFlow();
     }
   } catch (e) {
     setMessage(e?.message || 'Could not complete account request.', true);
@@ -322,31 +312,98 @@ function updateGameName(name) {
 }
 document.querySelector('#profileBtn')?.addEventListener('click', show);
 
+const welcome = document.querySelector('#tilWelcome');
+function showWelcome() { if (welcome) welcome.style.display = 'flex'; }
+function enterGame() { if (welcome) welcome.style.display = 'none'; hide(); }
+window.tilOpenAccount = (requestedMode = 'login') => { mode = requestedMode === 'signup' ? 'signup' : 'login'; show(); };
+document.querySelector('#tilWelcomeLogin')?.addEventListener('click', () => window.tilOpenAccount('login'));
+document.querySelector('#tilWelcomeSignup')?.addEventListener('click', () => window.tilOpenAccount('signup'));
+
+function renderFirstTimeSetup() {
+  title.textContent = 'Create your Lagos character';
+  intro.textContent = 'Set up your player profile and appearance before entering the city.';
+  const a = currentCharacter?.appearance || {};
+  const displayName = currentProfile?.display_name || currentUser?.user_metadata?.display_name || a.name || 'New Lagosian';
+  content.innerHTML = `
+    <label for="tilSetupName">Player name</label><input id="tilSetupName" maxlength="24" value="${escapeHtml(displayName)}" autocomplete="nickname">
+    <label for="tilSetupSkin">Skin tone</label><input id="tilSetupSkin" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.skin || '') ? a.skin : '#70452f'}">
+    <label for="tilSetupHair">Hair colour</label><input id="tilSetupHair" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.hair || '') ? a.hair : '#171513'}">
+    <label for="tilSetupTop">Top colour</label><input id="tilSetupTop" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.top || '') ? a.top : '#16834a'}">
+    <label for="tilSetupBottom">Trouser colour</label><input id="tilSetupBottom" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.bottom || '') ? a.bottom : '#263d35'}">
+    <label for="tilSetupShoes">Shoe colour</label><input id="tilSetupShoes" type="color" value="${/^#[0-9a-f]{6}$/i.test(a.shoes || '') ? a.shoes : '#f3f3e9'}">
+    <div class="tilAccButtons"><button id="tilSetupSave">Save character & enter Lagos</button></div>`;
+  content.querySelector('#tilSetupSave').addEventListener('click', saveFirstTimeSetup);
+}
+async function saveFirstTimeSetup() {
+  const name = content.querySelector('#tilSetupName')?.value.trim();
+  if (!name) return setMessage('Enter your player name.', true);
+  const appearance = {
+    skin: content.querySelector('#tilSetupSkin').value,
+    hair: content.querySelector('#tilSetupHair').value,
+    style: currentCharacter?.appearance?.style || 'Low cut',
+    top: content.querySelector('#tilSetupTop').value,
+    bottom: content.querySelector('#tilSetupBottom').value,
+    shoes: content.querySelector('#tilSetupShoes').value,
+    name
+  };
+  const saveButton = content.querySelector('#tilSetupSave');
+  saveButton.disabled = true;
+  try {
+    if (currentProfile) {
+      const { data, error } = await supabase.from('profiles').update({ display_name: name }).eq('user_id', currentUser.id).select('player_id, display_name, created_at').maybeSingle();
+      if (error) throw error;
+      if (data) currentProfile = data;
+    }
+    const state = typeof window.tilGetGameState === 'function' ? window.tilGetGameState() : { position: { x: 0, y: 0, z: 5, rotationY: 0 } };
+    const row = { user_id: currentUser.id, appearance, position: state.position || { x: 0, y: 0, z: 5, rotationY: 0 }, is_customized: true, updated_at: new Date().toISOString(), last_saved_at: new Date().toISOString() };
+    const { data, error } = await supabase.from('player_characters').upsert(row, { onConflict: 'user_id' }).select('appearance, position, is_customized, updated_at').single();
+    if (error) throw error;
+    currentCharacter = data;
+    pendingCharacterRestore = null;
+    if (typeof window.tilApplyGameState === 'function') window.tilApplyGameState({ appearance: data.appearance, position: data.position });
+    updateGameName(name);
+    if (gameReady) startCharacterAutosave();
+    enterGame();
+  } catch (e) {
+    setMessage(e?.message || 'Could not save your character.', true);
+    saveButton.disabled = false;
+  }
+}
+async function finishLoginFlow() {
+  await loadProfile();
+  await loadPlayerCharacter();
+  await loadPlayerData();
+  if (!currentCharacter || currentCharacter.is_customized !== true) {
+    renderFirstTimeSetup();
+    setMessage('Complete your character setup to enter Lagos.');
+    return;
+  }
+  if (gameReady && pendingCharacterRestore && typeof window.tilApplyGameState === 'function') {
+    window.tilApplyGameState({ appearance: pendingCharacterRestore.appearance || {}, position: pendingCharacterRestore.position || {} });
+    pendingCharacterRestore = null;
+  }
+  if (gameReady) startCharacterAutosave();
+  enterGame();
+}
+
+
 // Restore signed-in session and profile on page load.
 const { data: initialAuth } = await supabase.auth.getSession();
 if (initialAuth?.session?.user) {
   currentUser = initialAuth.session.user;
-  try { await loadProfile(); await loadPlayerCharacter(); await loadPlayerData(); if (gameReady) { startCharacterAutosave(); if (!currentCharacter) void saveCurrentGameState(); } } catch (e) { console.warn('TIL account restore:', e.message); }
+  try { await finishLoginFlow(); } catch (e) { console.warn('TIL account restore:', e.message); showWelcome(); }
+} else {
+  showWelcome();
 }
 supabase.auth.onAuthStateChange((event, session) => {
-  currentUser = session?.user || null;
-  if (!currentUser) {
+  if (event === 'SIGNED_OUT' || !session?.user) {
+    currentUser = null;
     currentProfile = null;
     currentCharacter = null;
     pendingCharacterRestore = null;
     window.tilPlayerData = emptyPlayerData();
     window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData }));
     if (characterSaveTimer) clearInterval(characterSaveTimer);
-  } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-    // The explicit sign-in flow also loads these records; this catches restored sessions.
-    queueMicrotask(async () => {
-      if (!currentUser) return;
-      try {
-        await loadProfile();
-        await loadPlayerCharacter();
-        await loadPlayerData();
-        if (gameReady) startCharacterAutosave();
-      } catch (e) { console.warn('TIL session restore:', e.message); }
-    });
+    showWelcome();
   }
 });
