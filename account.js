@@ -215,9 +215,9 @@ function renderProfile() {
       Real-money wallet: <b>${money(deposited + earned)}</b><br>
       Level: <b>${Number(pd.progress?.player_level || 1)}</b> · Missions: <b>${pd.missions.length}</b> · Achievements: <b>${pd.achievements.length}</b>
     </div>
-    <label for="tilAccDisplayName">Player name</label><input id="tilAccDisplayName" maxlength="24" value="${escapeHtml(displayName)}" autocomplete="nickname">
-    <div class="tilAccButtons"><button id="tilAccSave">Save profile</button><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
-  content.querySelector('#tilAccSave').addEventListener('click', saveProfile);
+    <label>Player name</label><div class="til-profile-value">${escapeHtml(displayName)}</div>
+    <label>Gender</label><div class="til-profile-value">${escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))}</div>
+    <div class="tilAccButtons"><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
   content.querySelector('#tilAccLogout').addEventListener('click', async () => {
     await saveCurrentGameState();
     const { error } = await supabase.auth.signOut();

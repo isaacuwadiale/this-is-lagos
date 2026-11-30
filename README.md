@@ -46,3 +46,12 @@ This is an early client-side prototype. It does **not** yet include online multi
 - Signing out returns to the welcome screen. The game world stays covered while signed out, so the previous local character is not presented as an active player.
 
 The welcome slideshow uses externally hosted Unsplash images and therefore requires an internet connection to display those photographs. Authentication and saved player data continue to use the configured Supabase project.
+
+
+## Male and female character models
+- Male players load `models/The_Miami_Dealer.glb` on desktop and `models/The_Miami_Dealer_mobile.glb` on mobile.
+- Female players load `models/Athletic_woman.glb` on desktop and mobile. The female file is the optimised 11.48 MB GLB; mobile texture maps are reduced by the existing mobile texture budget and the model is within the existing 12 MiB download cap.
+- The game loads only the selected gender model. When the saved gender changes, the previous model's geometry, materials, and textures are disposed before the replacement is loaded.
+- Female animation clips included: `Idle-loop`, `Walk-loop`, `Run-loop`, `Strafe right-loop`, `Strafe left-loop`, `Jump`, and `Jump land`. The movement controller selects idle, walk, run, and side-strafe clips; jump clips are included but not yet triggered by a jump action.
+- Gender is read from the saved character appearance in Supabase. First-time setup still allows the player to choose gender; subsequent account profile display is read-only.
+- The Account button is labelled `Account / Profile`; player name and gender are displayed without edit controls after first-time setup.

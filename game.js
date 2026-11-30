@@ -2036,11 +2036,16 @@ window.tilGetGameState = () => ({
 window.tilApplyGameState = state => {
   if (!state || typeof state !== 'object') return;
   if (state.appearance && typeof state.appearance === 'object') {
+    const previousGender = avatarSettings.gender || 'male';
     avatarSettings = { ...avatarDefaults, ...state.appearance };
     rebuildAvatar(avatarSettings);
     try { localStorage.setItem('til-character', JSON.stringify(avatarSettings)); } catch (_) {}
     const nameEl = document.querySelector('.player-name');
     if (nameEl) nameEl.textContent = avatarSettings.name || 'New Lagosian';
+    // Swap the rigged GLB only when the authenticated/saved gender changes.
+    if ((avatarSettings.gender || 'male') !== previousGender && typeof window.tilLoadAvatarGender === 'function') {
+      window.tilLoadAvatarGender(avatarSettings.gender || 'male');
+    }
   }
   const p = state.position || {};
   const x = Number(p.x), z = Number(p.z);
@@ -2067,15 +2072,17 @@ loadingBadge.id = 'modelLoading'; loadingBadge.textContent = 'Loading your chara
 document.body.appendChild(loadingBadge);
 
 const AVATAR_FULL = './models/The_Miami_Dealer.glb';
-const AVATAR_MOBILE = './models/The_Miami_Dealer_mobile.glb';   // optional small export (see notes); used first on phones
-// Phones never download the full model: it is what was crashing them. Without a *_mobile.glb they keep the simple built-in character.
-const avatarUrls = IS_MOBILE ? [AVATAR_MOBILE] : [AVATAR_FULL];
+const AVATAR_MOBILE = './models/The_Miami_Dealer_mobile.glb';
+const FEMALE_AVATAR = './models/Athletic_woman.glb'; // one optimised GLB serves desktop and mobile
 const AVATAR_MAX_BYTES = IS_MOBILE ? 12 * 1048576 : Infinity;
 let avatarInfo = 'not loaded yet';
+let avatarLoadToken = 0;
+let avatarFetchController = null;
+let loadedAvatarGender = null;
 // Downloads the model while counting the REAL (decompressed) bytes, and stops as soon as the limit is passed.
 // (Content-Length / xhr.total are the gzip size, which is why the old progress showed values like 380%.)
-async function fetchCapped(url, maxBytes, onBytes) {
-  const r = await fetch(url);
+async function fetchCapped(url, maxBytes, onBytes, signal) {
+  const r = await fetch(url, { signal });
   if (!r.ok) { const e = new Error('HTTP ' + r.status); e.missing = true; throw e; }
   const reader = r.body.getReader(), parts = [];
   let got = 0;
@@ -2132,40 +2139,76 @@ function attachAvatar(gltf) {
   }
 }
 
-async function loadAvatar(i = 0) {
-  const url = avatarUrls[i];
-  const next = () => {
-    if (i + 1 < avatarUrls.length) { loadAvatar(i + 1); return; }
-    loadingBadge.textContent = 'Using simple character preview';   // procedural character stays visible
-    setTimeout(() => loadingBadge.remove(), 2600);
-  };
+function disposeCurrentAvatar() {
+  if (avatarMixer) avatarMixer.stopAllAction();
+  avatarMixer = null; avatarActions = {}; activeAvatarAction = null;
+  loadedAvatarGender = null; avatarTexReport.clear();
+  if (avatarModel) {
+    player.remove(avatarModel);
+    avatarModel.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+        if (!m) continue;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) m[k]?.dispose?.();
+        m.dispose?.();
+      }
+    });
+    avatarModel = null;
+  }
+  fallbackAvatar.visible = true;
+}
+
+async function loadAvatarForGender(gender = 'male') {
+  gender = String(gender).toLowerCase() === 'female' ? 'female' : 'male';
+  if (loadedAvatarGender === gender && avatarModel) return;
+  const token = ++avatarLoadToken;
+  if (avatarFetchController) avatarFetchController.abort();
+  avatarFetchController = new AbortController();
+  disposeCurrentAvatar();
+  const url = gender === 'female' ? FEMALE_AVATAR : (IS_MOBILE ? AVATAR_MOBILE : AVATAR_FULL);
   avatarInfo = 'downloading ' + url;
+  loadingBadge.style.display = 'block';
+  loadingBadge.textContent = 'Loading your character…';
   let buf;
   try {
-    buf = await fetchCapped(url, AVATAR_MAX_BYTES, n => { loadingBadge.textContent = 'Loading your character… ' + (n / 1048576).toFixed(1) + ' MB'; });
+    buf = await fetchCapped(url, AVATAR_MAX_BYTES, n => {
+      if (token === avatarLoadToken) loadingBadge.textContent = 'Loading your character… ' + (n / 1048576).toFixed(1) + ' MB';
+    }, avatarFetchController.signal);
   } catch (err) {
+    if (token !== avatarLoadToken || err?.name === 'AbortError') return;
     avatarInfo = err.tooBig ? 'skipped: over ' + Math.round(AVATAR_MAX_BYTES / 1048576) + ' MB real size, too big for phone ' + url : err.missing ? 'missing ' + url : 'download failed ' + url;
     console.warn('Character model not used:', url, err.message);
-    next(); return;
+    loadingBadge.textContent = 'Using simple character preview';
+    setTimeout(() => { if (token === avatarLoadToken) loadingBadge.remove(); }, 2600);
+    return;
   }
+  if (token !== avatarLoadToken) return;
   avatarInfo = (buf.byteLength / 1048576).toFixed(1) + ' MB real size ' + url;
   const restoreDecode = capImageDecode(AVATAR_TEX_MAX);
   let settled = false;
   const fail = err => {
     if (settled) return; settled = true; restoreDecode();
+    if (token !== avatarLoadToken) return;
     avatarInfo = 'failed ' + url; console.warn('Character model failed:', url, err);
-    next();
+    loadingBadge.textContent = 'Using simple character preview';
+    setTimeout(() => { if (token === avatarLoadToken) loadingBadge.remove(); }, 2600);
   };
   new GLTFLoader().parse(buf, url.slice(0, url.lastIndexOf('/') + 1), gltf => {
     if (settled) return;
+    if (token !== avatarLoadToken) {
+      gltf.scene.traverse(o => { o.geometry?.dispose?.(); for (const m of (Array.isArray(o.material) ? o.material : [o.material])) m?.dispose?.(); });
+      settled = true; restoreDecode(); return;
+    }
     try { attachAvatar(gltf); } catch (err) { fail(err); return; }
     settled = true; restoreDecode();
+    loadedAvatarGender = gender;
     avatarInfo += ' - loaded; textures: ' + ([...avatarTexReport].join(', ') || 'none');
     loadingBadge.remove();
-    toast('Character loaded');
+    toast(gender === 'female' ? 'Female character loaded' : 'Male character loaded');
   }, fail);
 }
-if (NO_AVATAR) loadingBadge.remove(); else loadAvatar(0);
+window.tilLoadAvatarGender = loadAvatarForGender;
+if (NO_AVATAR) loadingBadge.remove(); else loadAvatarForGender(avatarSettings.gender || 'male');
 
 // ============================================================================
 // WEATHER, CAMERA, DAY/NIGHT
@@ -3456,7 +3499,10 @@ function animate() {
   if (avatarMixer) {
     const names = Object.keys(avatarActions);
     const idleName = names.find(n => n.includes('idle')), walkName = names.find(n => n.includes('walk')), runName = names.find(n => n.includes('run'));
-    const desired = moving ? (running ? (runName || walkName) : (walkName || runName)) : (idleName || names[0]);
+    const strafeRightName = names.find(n => n.includes('strafe right') || n.includes('straferight'));
+    const strafeLeftName = names.find(n => n.includes('strafe left') || n.includes('strafeleft'));
+    const strafeOnly = moving && !forward && side !== 0;
+    const desired = !moving ? (idleName || names[0]) : strafeOnly ? (side > 0 ? (strafeRightName || walkName) : (strafeLeftName || walkName)) : (running ? (runName || walkName) : (walkName || runName));
     const next = avatarActions[desired] || avatarActions[names[0]];
     if (next && next !== activeAvatarAction) { next.reset().fadeIn(0.2).play(); activeAvatarAction?.fadeOut(0.2); activeAvatarAction = next; }
     avatarMixer.update(frameDt);

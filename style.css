@@ -94,3 +94,11 @@
 /* First-time character gender selector */
 #tilAccountBox select{width:100%;box-sizing:border-box;padding:11px 12px;margin:5px 0 12px;border:1px solid #315c41;border-radius:8px;background:#071b12;color:#f2fff5;font:inherit;outline:none}
 #tilAccountBox select:focus{border-color:#42c878;box-shadow:0 0 0 2px rgba(66,200,120,.18)}
+
+
+/* Read-only player identity in Account / Profile */
+.til-profile-value {
+  box-sizing: border-box; width: 100%; padding: 11px 12px; margin: 6px 0 12px;
+  border: 1px solid #344256; border-radius: 10px; background: #0a111d;
+  color: #e6edf7; font-size: 14px; font-weight: 600;
+}
