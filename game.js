@@ -3549,7 +3549,9 @@ function animate() {
     const strafeRightName = names.find(n => n.includes('strafe right') || n.includes('straferight'));
     const strafeLeftName = names.find(n => n.includes('strafe left') || n.includes('strafeleft'));
     const strafeOnly = moving && !forward && side !== 0;
-    const desired = !moving ? (idleName || names[0]) : strafeOnly ? (side > 0 ? (strafeRightName || walkName) : (strafeLeftName || walkName)) : (running ? (runName || walkName) : (walkName || runName));
+    // The player model turns to face the direction it is moving (including left/right), so the sideways "strafe" clips
+    // made the legs open and close like swimming. Use the normal walk / run clip for every direction instead.
+    const desired = !moving ? (idleName || names[0]) : (running ? (runName || walkName) : (walkName || runName));
     const next = avatarActions[desired] || avatarActions[names[0]];
     if (next && next !== activeAvatarAction) { next.reset().fadeIn(0.2).play(); activeAvatarAction?.fadeOut(0.2); activeAvatarAction = next; }
     avatarMixer.update(frameDt);
