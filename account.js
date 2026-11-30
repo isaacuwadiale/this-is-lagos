@@ -47,6 +47,7 @@ let gameReady = false;
 let pendingCharacterRestore = null;
 let characterSaveTimer = null;
 let characterSaveInProgress = false;
+let characterLoaded = false;   // true only after the saved character row has really been read from the server
 
 // Authenticated player's Supabase records. Tables are loaded individually so one
 // optional table/policy issue does not prevent the rest of the game data loading.
@@ -101,6 +102,7 @@ async function loadPlayerCharacter() {
     .eq('user_id', currentUser.id).maybeSingle();
   if (error) throw error;
   currentCharacter = data;
+  characterLoaded = true;
   if (data && gameReady && typeof window.tilApplyGameState === 'function') {
     window.tilApplyGameState({ appearance: data.appearance || {}, position: data.position || {} });
     pendingCharacterRestore = null;
@@ -111,7 +113,9 @@ async function loadPlayerCharacter() {
 }
 
 async function saveCurrentGameState() {
-  if (!currentUser || !gameReady || typeof window.tilGetGameState !== 'function' || characterSaveInProgress) return;
+  // Never save before the saved character has been loaded and set up: saving earlier overwrote the real row with
+  // default values and is_customized=false, which made the game ask for character setup again on every login.
+  if (!currentUser || !gameReady || !characterLoaded || currentCharacter?.is_customized !== true || typeof window.tilGetGameState !== 'function' || characterSaveInProgress) return;
   const state = window.tilGetGameState();
   if (!state) return;
   characterSaveInProgress = true;
@@ -120,7 +124,7 @@ async function saveCurrentGameState() {
       user_id: currentUser.id,
       appearance: state.appearance || {},
       position: state.position || {},
-      is_customized: currentCharacter?.is_customized ?? false,
+      is_customized: true,
       updated_at: new Date().toISOString(),
       last_saved_at: new Date().toISOString()
     };
@@ -153,7 +157,6 @@ window.addEventListener('til-game-ready', () => {
   }
   if (currentUser) {
     startCharacterAutosave();
-    if (!currentCharacter) saveCurrentGameState();
   }
 });
 if (typeof window.tilGetGameState === 'function') gameReady = true;
@@ -222,7 +225,7 @@ function renderProfile() {
     await saveCurrentGameState();
     const { error } = await supabase.auth.signOut();
     if (error) return setMessage(error.message, true);
-    currentUser = null; currentProfile = null; currentCharacter = null; pendingCharacterRestore = null; window.tilPlayerData = emptyPlayerData(); window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData })); if (characterSaveTimer) clearInterval(characterSaveTimer); mode = 'login'; showWelcome(); hide();
+    currentUser = null; currentProfile = null; currentCharacter = null; characterLoaded = false; pendingCharacterRestore = null; window.tilPlayerData = emptyPlayerData(); window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData })); if (characterSaveTimer) clearInterval(characterSaveTimer); mode = 'login'; showWelcome(); hide();
     updateGameName('New Lagosian');
   });
 }
@@ -230,7 +233,8 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function render() {
-  if (currentUser) renderProfile();
+  if (currentUser && characterLoaded && currentCharacter?.is_customized !== true) renderFirstTimeSetup();
+  else if (currentUser) renderProfile();
   else renderAuth();
 }
 async function submitAuth() {
@@ -315,11 +319,18 @@ document.querySelector('#profileBtn')?.addEventListener('click', show);
 const welcome = document.querySelector('#tilWelcome');
 function showWelcome() { if (welcome) welcome.style.display = 'flex'; }
 function enterGame() { if (welcome) welcome.style.display = 'none'; hide(); }
-window.tilOpenAccount = (requestedMode = 'login') => { mode = requestedMode === 'signup' ? 'signup' : 'login'; show(); };
+window.tilOpenAccount = (requestedMode = 'login') => {
+  if (currentUser) {   // already signed in (session restored): continue into the game instead of showing only "Sign out"
+    resumeSession();
+    return;
+  }
+  mode = requestedMode === 'signup' ? 'signup' : 'login'; show();
+};
 document.querySelector('#tilWelcomeLogin')?.addEventListener('click', () => window.tilOpenAccount('login'));
 document.querySelector('#tilWelcomeSignup')?.addEventListener('click', () => window.tilOpenAccount('signup'));
 
 function renderFirstTimeSetup() {
+  shade.classList.add('open');
   title.textContent = 'Create your Lagos character';
   intro.textContent = 'Set up your player profile and appearance before entering the city.';
   const a = currentCharacter?.appearance || {};
@@ -393,11 +404,31 @@ async function finishLoginFlow() {
 }
 
 
+// Resume a restored session: retry once on a network hiccup, and if it still fails show a clear retry message
+// (never leave the player on the welcome screen with only a "Sign out" button).
+async function resumeSession() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { await finishLoginFlow(); return true; }
+    catch (e) {
+      console.warn('TIL account restore:', e.message);
+      await new Promise(r => setTimeout(r, 800));
+    }
+  }
+  showWelcome();
+  shade.classList.add('open');
+  title.textContent = 'Could not load your account';
+  intro.textContent = 'Check your connection, then try again. Your saved character is safe.';
+  content.innerHTML = '<div class="tilAccButtons"><button id="tilRetry">Try again</button><button class="secondary" id="tilRetryOut">Sign out</button></div>';
+  content.querySelector('#tilRetry').addEventListener('click', () => { hide(); resumeSession(); });
+  content.querySelector('#tilRetryOut').addEventListener('click', async () => { await supabase.auth.signOut(); hide(); });
+  return false;
+}
+
 // Restore signed-in session and profile on page load.
 const { data: initialAuth } = await supabase.auth.getSession();
 if (initialAuth?.session?.user) {
   currentUser = initialAuth.session.user;
-  try { await finishLoginFlow(); } catch (e) { console.warn('TIL account restore:', e.message); showWelcome(); }
+  await resumeSession();
 } else {
   showWelcome();
 }
@@ -406,6 +437,7 @@ supabase.auth.onAuthStateChange((event, session) => {
     currentUser = null;
     currentProfile = null;
     currentCharacter = null;
+    characterLoaded = false;
     pendingCharacterRestore = null;
     window.tilPlayerData = emptyPlayerData();
     window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData }));

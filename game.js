@@ -2128,6 +2128,7 @@ function attachAvatar(gltf) {
   fallbackAvatar.visible = false; body = undefined;
   avatarModel = model;
   player.add(avatarModel);
+  buildFootSamples(model);
   if (gltf.animations?.length) {
     avatarMixer = new THREE.AnimationMixer(avatarModel);
     for (const clip of gltf.animations) {
@@ -2139,10 +2140,54 @@ function attachAvatar(gltf) {
   }
 }
 
+
+// FOOT GROUND ALIGNMENT (performance): the old code measured the character with Box3.setFromObject(model, true) every
+// 80 ms. "precise" skins EVERY vertex of EVERY mesh on the CPU - with the female model that was millions of vertices
+// per measurement and made the whole game stutter. Instead, pick the few vertices near the feet once, and skin only those.
+let avatarFootSamples = [];
+function buildFootSamples(model) {
+  avatarFootSamples = [];
+  model.updateMatrixWorld(true);
+  const meshes = [], v = new THREE.Vector3();
+  let minY = Infinity, maxY = -Infinity;
+  model.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o); });
+  for (const m of meshes) {
+    const n = m.geometry.attributes.position.count, step = Math.max(1, Math.floor(n / 4000));
+    for (let i = 0; i < n; i += step) {
+      (m.isSkinnedMesh ? m.getVertexPosition(i, v) : v.fromBufferAttribute(m.geometry.attributes.position, i)).applyMatrix4(m.matrixWorld);
+      if (v.y < minY) minY = v.y; if (v.y > maxY) maxY = v.y;
+    }
+  }
+  const limit = minY + (maxY - minY) * 0.12;   // lowest 12% of the body = feet / shoes
+  for (const m of meshes) {
+    const n = m.geometry.attributes.position.count, idx = [];
+    for (let i = 0; i < n; i++) {
+      (m.isSkinnedMesh ? m.getVertexPosition(i, v) : v.fromBufferAttribute(m.geometry.attributes.position, i)).applyMatrix4(m.matrixWorld);
+      if (v.y <= limit) idx.push(i);
+    }
+    const keep = Math.max(1, Math.ceil(idx.length / 150));   // at most ~150 sample vertices per mesh
+    const picked = idx.filter((_, k) => k % keep === 0);
+    if (picked.length) avatarFootSamples.push({ mesh: m, idx: Int32Array.from(picked) });
+  }
+}
+const _footV = new THREE.Vector3();
+function measureFeetY() {
+  if (!avatarModel || !avatarFootSamples.length) return NaN;
+  avatarModel.updateMatrixWorld(true);
+  let y = Infinity;
+  for (const { mesh, idx } of avatarFootSamples) {
+    for (let k = 0; k < idx.length; k++) {
+      (mesh.isSkinnedMesh ? mesh.getVertexPosition(idx[k], _footV) : _footV.fromBufferAttribute(mesh.geometry.attributes.position, idx[k])).applyMatrix4(mesh.matrixWorld);
+      if (_footV.y < y) y = _footV.y;
+    }
+  }
+  return y;
+}
+
 function disposeCurrentAvatar() {
   if (avatarMixer) avatarMixer.stopAllAction();
   avatarMixer = null; avatarActions = {}; activeAvatarAction = null;
-  loadedAvatarGender = null; avatarTexReport.clear();
+  loadedAvatarGender = null; avatarTexReport.clear(); avatarFootSamples = [];
   if (avatarModel) {
     player.remove(avatarModel);
     avatarModel.traverse(o => {
@@ -3511,7 +3556,7 @@ function animate() {
     // Use precise bounds so animated/skinned meshes are measured after the animation update.
     if (avatarModel && (avatarGroundAlignElapsed += frameDt) >= 0.08) {
       avatarGroundAlignElapsed = 0;
-      const feetY = new THREE.Box3().setFromObject(avatarModel, true).min.y;
+      const feetY = measureFeetY();
       const groundY = player.position.y - 0.20;
       if (Number.isFinite(feetY)) avatarModel.position.y += groundY - feetY;
     }
