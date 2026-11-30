@@ -55,3 +55,22 @@ The welcome slideshow uses externally hosted Unsplash images and therefore requi
 - Female animation clips included: `Idle-loop`, `Walk-loop`, `Run-loop`, `Strafe right-loop`, `Strafe left-loop`, `Jump`, and `Jump land`. The movement controller selects idle, walk, run, and side-strafe clips; jump clips are included but not yet triggered by a jump action.
 - Gender is read from the saved character appearance in Supabase. First-time setup still allows the player to choose gender; subsequent account profile display is read-only.
 - The Account button is labelled `Account / Profile`; player name and gender are displayed without edit controls after first-time setup.
+
+
+## Grand Garage vehicle dealerships (v18 development)
+- Added 20 physical Grand Garage showroom locations distributed across the full playable city.
+- All 20 branches share one vehicle catalogue and stock pool. Each catalogue model is represented by one display car in each showroom, regardless of the number of units in stock.
+- Dealership locations have distinct car icons on the city map at overview zoom and can be found through map search. The DEALERS control lists branches and starts road-network navigation to a selected branch.
+- Visiting a showroom allows a signed-in player to browse available vehicles. Purchases use a Supabase RPC transaction that checks the player's cash balance, locks the vehicle stock row, deducts game cash, reduces stock and creates persistent ownership records.
+- The first drivable car is a lightweight procedural 3D placeholder. WASD drives, E exits, and E near a parked owned car re-enters it. The player can drive out through the showroom front opening.
+- Admin Control now signs in through Supabase and requires the account to be listed in `til_admin_users`. Admin sets each model's total stock; stock is shared across all 20 branches.
+
+### Supabase setup required for online purchases
+1. Open the Supabase SQL Editor for the project configured in `supabase-config.js`.
+2. Run the complete `vehicle-dealership-setup.sql` file. It creates the shared catalogue, admin access list, ownership and purchase tables, RLS policies, and the secure purchase function.
+3. Find the administrator account UUID in Supabase Authentication → Users. Add it with: `insert into public.til_admin_users(user_id) values ('YOUR-AUTH-USER-UUID');`
+4. Open `admin-control.html`, sign in with that administrator account, and add vehicle listings and total stock.
+5. Ensure each player has a row in `player_finances` with a `cash_balance_kobo` value. The purchase function uses this existing in-game cash field; it does not use real-money payments.
+6. Players sign in, navigate to one of the 20 showrooms, and use the DEALERS control to browse and purchase.
+
+The SQL migration assumes the existing `player_finances` table has `user_id` and `cash_balance_kobo`, as read by `account.js`. Run the migration before testing the Admin Control or player purchases. Do not remove the existing tables or replace the current Supabase configuration.

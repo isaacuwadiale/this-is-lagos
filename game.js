@@ -1,4 +1,4 @@
-// THIS IS LAGOS v0.86-ROAD-NETWORK (v0.85-ROTATING-MINIMAP base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
+// THIS IS LAGOS v0.87-GRAND-GARAGE (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -1240,6 +1240,42 @@ blueprintAtWorld(CITY_PARKING.x, CITY_PARKING.z).facilities.push({ type: 'parkin
   }
 }
 
+
+// GRAND GARAGE NETWORK: 20 physical dealership locations, distributed across the full city.
+// Every branch shares one citywide vehicle stock pool.
+const dealerShops = [];
+{
+  const xs = [-3675, -1155, 1365, 3885];
+  const zs = [-4095, -1995, 105, 2205, 4305];
+  let n = 0;
+  for (const z of zs) for (const x of xs) {
+    n++;
+    const id = `TIL-DEALER-${String(n).padStart(2, '0')}`;
+    const w = 42, d = 30, occupied = [...buildingColliders, ...amenityColliders];
+    const offsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1],[2,0],[-2,0],[0,2],[0,-2],[1,1],[-1,1],[1,-1],[-1,-1],[3,0],[-3,0],[0,3],[0,-3]];
+    let sx=x, sz=z;
+    for (const [ox,oz] of offsets) {
+      const tx=x+ox*ROAD_SPACING, tz=z+oz*ROAD_SPACING;
+      const hitsSports=cityMapFacilities.some(f=>f.type==='sportscomplex' && Math.abs(f.x-tx)<(f.w+w)/2+5 && Math.abs(f.z-tz)<(f.d+d)/2+5);
+      const southRoadOpen=roadLive('z',Math.floor(tz/ROAD_SPACING),tx,8);
+      if (Math.abs(tx)<CITY_HALF-80 && Math.abs(tz)<CITY_HALF-80 && southRoadOpen && !overlaps(occupied,tx,tz,w,d) && !hitsSports) { sx=tx; sz=tz; break; }
+    }
+    const shop = { id, name: `Grand Garage ${String(n).padStart(2, '0')}`, x:sx, z:sz, w, d };
+    dealerShops.push(shop);
+    // Collision strips form the showroom walls but leave a wide vehicle entrance at the front.
+    amenityColliders.push(
+      { minX:sx-20.5,maxX:sx-19.2,minZ:sz-15,maxZ:sz+15 },
+      { minX:sx+19.2,maxX:sx+20.5,minZ:sz-15,maxZ:sz+15 },
+      { minX:sx-20.5,maxX:sx+20.5,minZ:sz+14.2,maxZ:sz+15.5 },
+      { minX:sx-20.5,maxX:sx-13,maxZ:sz-15.5,maxZ:sz-14.2 },
+      { minX:sx+13,maxX:sx+20.5,minZ:sz-15.5,maxZ:sz-14.2 }
+    );
+    recordCityFacility('dealer', sx, sz, shop.w, shop.d, shop.name);
+    blueprintAtWorld(sx, sz).facilities.push({ type: 'dealer', x:sx, z:sz, id, label: shop.name });
+    registerSign('GRAND GARAGE', sx, sz - 19, 12, 0x174c86, 5.2, 'street', 'x');
+  }
+}
+
 function nearestDistrictFor(x, z) {
   let best = districtDefs[0], bestD = Infinity;
   for (const d of districtDefs) { const q = (x - d[1]) ** 2 + (z - d[2]) ** 2; if (q < bestD) { bestD = q; best = d; } }
@@ -1253,6 +1289,7 @@ const detailedBlocks = new Set();   // blocks already covered by detailed buildi
 for (const c of [...buildingColliders, amenityColliders[amenityColliders.length - 1]])
   for (let bi = Math.floor(c.minX / ROAD_SPACING); bi <= Math.floor(c.maxX / ROAD_SPACING); bi++)
     for (let bj = Math.floor(c.minZ / ROAD_SPACING); bj <= Math.floor(c.maxZ / ROAD_SPACING); bj++) detailedBlocks.add(blockIndex(bi, bj));
+for (const d of dealerShops) detailedBlocks.add(blockIndex(Math.floor(d.x / ROAD_SPACING), Math.floor(d.z / ROAD_SPACING)));
 
 const infillCache = new Map();
 const markWild = k => { if (!wildBlocks.has(k)) return false; wildFinal.add(k); return true; };   // block given back to nature: no tower
@@ -1399,6 +1436,7 @@ entranceEl.addEventListener('click', e => {
 });
 const ENTRANCE_SHOW = 6, ENTRANCE_HIDE = 9;   // metres from the door: must be right at it to appear, a small step away to vanish
 function updateEntranceWindow() {
+  if (activeVehicle) { hideEntrance(); return; }
   const px = player.position.x, pz = player.position.z, bi0 = Math.floor(px / ROAD_SPACING), bj0 = Math.floor(pz / ROAD_SPACING);
   let best = null, bd = Infinity;
   const test = b => { if (!b) return; const [ex, ez] = entrancePoint(b, 2), d = Math.hypot(px - ex, pz - ez); if (d < bd) { bd = d; best = b; } };
@@ -1793,6 +1831,18 @@ function buildChunkContent(cx, cz) {
         box(16 * s, 0.16, 9 * s, C.sportRed, f.x + 9 * s, 0.18, f.z - 10 * s);
         box(19 * s, 0.16, 10 * s, C.sportBlue, f.x - 8 * s, 0.18, f.z + 5 * s);
         box(12 * s, 4.4 * s, 7 * s, C.hall, f.x + 9 * s, 0, f.z + 9 * s);
+      } else if (f.type === 'dealer') {
+        // Low modern glass-front vehicle showroom.
+        box(42, 0.45, 30, 0x9ca9b4, f.x, 0.05, f.z);
+        box(7, 6.4, 1.0, 0x243b50, f.x - 16.5, 3.25, f.z - 14.5);
+        box(7, 6.4, 1.0, 0x243b50, f.x + 16.5, 3.25, f.z - 14.5);
+        box(1.0, 6.4, 28, 0x243b50, f.x - 19.5, 3.25, f.z);
+        box(1.0, 6.4, 28, 0x243b50, f.x + 19.5, 3.25, f.z);
+        box(40, 0.7, 1.0, 0x243b50, f.x, 6.2, f.z + 14.5);
+        box(40, 0.45, 30, 0x174c86, f.x, 6.7, f.z);
+        box(35, 0.35, 0.5, 0xf3c84b, f.x, 7.1, f.z - 15.1);
+        box(0.18, 4.7, 24, 0x83b9cb, f.x - 18.9, 3.2, f.z + 1);
+        box(0.18, 4.7, 24, 0x83b9cb, f.x + 18.9, 3.2, f.z + 1);
       }
     }
   });
@@ -2297,6 +2347,83 @@ function changeZoom(factor) {
 }
 const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC'];
 const keys = {};
+
+// Vehicle visuals are intentionally lightweight procedural meshes for the first drivable-car milestone.
+const vehicleBodyGeo = new THREE.BoxGeometry(2.15, 0.62, 4.25);
+const vehicleCabinGeo = new THREE.BoxGeometry(1.68, 0.82, 2.15);
+const vehicleWheelGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.28, 12);
+const vehicleGlassMat = new THREE.MeshStandardMaterial({ color: 0x8db9c9, roughness: 0.22, metalness: 0.12 });
+const vehicleWheelMat = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
+const vehicleLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
+function makeVehicleVisual(color = 0x234f83, scale = 1) {
+  const root = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42 });
+  const bodyMesh = new THREE.Mesh(vehicleBodyGeo, paint); bodyMesh.position.y = 0.82; root.add(bodyMesh);
+  const cabin = new THREE.Mesh(vehicleCabinGeo, paint); cabin.position.set(0, 1.48, -0.22); root.add(cabin);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.62, 1.98), vehicleGlassMat); glass.position.set(0, 1.51, -0.22); root.add(glass);
+  for (const x of [-1.06, 1.06]) for (const z of [-1.35, 1.35]) {
+    const wheel = new THREE.Mesh(vehicleWheelGeo, vehicleWheelMat); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.42, z); root.add(wheel);
+  }
+  for (const x of [-0.72, 0.72]) { const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34,0.16,0.08), vehicleLightMat); lamp.position.set(x,0.83,2.14); root.add(lamp); }
+  root.scale.setScalar(scale);
+  return root;
+}
+let dealerCatalogue = [], dealerDisplayGroups = [], parkedVehicles = [], activeVehicle = null, vehicleSpeed = 0;
+function clearDealerDisplays() { for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; }
+function renderDealerDisplays(catalogue) {
+  clearDealerDisplays();
+  const display = catalogue.filter(v=>v.active && Number(v.total_stock)>Number(v.sold_count||0));
+  if (!display.length) return;
+  for (const shop of dealerShops) display.forEach((v,i)=>{
+    const col = [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
+    const g = makeVehicleVisual(col,0.72); const perRow=2;
+    g.position.set(shop.x+(i%perRow===0?-11:11),0.3,shop.z-6+Math.floor(i/perRow)*7);
+    scene.add(g); dealerDisplayGroups.push(g);
+  });
+}
+function currencyNGN(n) { return '₦'+Number(n||0).toLocaleString('en-NG'); }
+async function fetchDealerCatalogue() {
+  const sb=window.tilSupabase; if(!sb || !window.tilGetUserId?.()) throw new Error('Please sign in to view the vehicle catalogue.');
+  const {data,error}=await sb.from('til_vehicle_catalog').select('*').eq('active',true).order('name');
+  if(error) throw error; dealerCatalogue=data||[]; renderDealerDisplays(dealerCatalogue); return dealerCatalogue;
+}
+function spawnPurchasedVehicle(vehicle, shop) {
+  const point=[shop.x,shop.z+8]; const car=makeVehicleVisual(0x234f83,1);
+  car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
+  const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car};
+  parkedVehicles.push(owned); activeVehicle=owned; vehicleSpeed=0;
+  player.position.set(point[0],0,point[1]); player.rotation.y=Math.PI; lookAngle=Math.PI; player.visible=false;
+  toast('Vehicle purchased. You are now driving. WASD to drive · E to exit.');
+}
+function enterVehicle(v) { if(!v)return;activeVehicle=v;vehicleSpeed=0;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;lookAngle=player.rotation.y;player.visible=false;toast('Vehicle entered · WASD to drive · E to exit'); }
+function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+8,player.position.z+8); const root=makeVehicleVisual(0x234f83,1);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
+function exitVehicle() { if(!activeVehicle)return;activeVehicle=null;vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
+const vehicleActionButton=document.createElement('button');
+vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
+vehicleActionButton.style.cssText='position:fixed;right:18px;bottom:132px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
+document.body.appendChild(vehicleActionButton);
+vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}const near=parkedVehicles.map(v=>({v,d:Math.hypot(v.root.position.x-player.position.x,v.root.position.z-player.position.z)})).sort((a,b)=>a.d-b.d)[0];if(near&&near.d<8)enterVehicle(near.v);});
+function updateVehicleActionButton(){if(activeVehicle){vehicleActionButton.style.display='block';vehicleActionButton.textContent='EXIT VEHICLE';return;}const near=parkedVehicles.some(v=>Math.hypot(v.root.position.x-player.position.x,v.root.position.z-player.position.z)<8);vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent='ENTER VEHICLE';}
+window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
+
+function showDealerCatalogue(shop) {
+  fetchDealerCatalogue().then(list=>{
+    const available=list.filter(v=>Number(v.total_stock)>Number(v.sold_count||0));
+    const cash=Number(window.tilPlayerData?.finances?.cash_balance_kobo||0)/100;
+    const rows=available.length?available.map(v=>`<div style="padding:12px;border:1px solid rgba(255,255,255,.15);border-radius:12px;margin:8px 0"><div style="display:flex;justify-content:space-between;gap:12px"><b>${String(v.name).replace(/[&<>"']/g,'')}</b><b>${currencyNGN(v.price_ngn)}</b></div><div style="font-size:12px;opacity:.72;margin:5px 0">${v.vehicle_type} · ${v.top_speed} km/h · ${v.power_hp} HP · ${Math.max(0,v.total_stock-v.sold_count)} available citywide</div><button data-buy-vehicle="${v.id}">Purchase vehicle</button></div>`).join(''):'<p>No vehicles are currently available. Check back later.</p>';
+    modal(shop.name,`<p>One display vehicle per model. All 20 dealerships share the same stock.</p><p><b>Your game cash:</b> ${currencyNGN(cash)}</p><div style="max-height:48vh;overflow:auto">${rows}</div>`,[['Close',null,true]]);
+    document.querySelectorAll('[data-buy-vehicle]').forEach(btn=>btn.onclick=async()=>{
+      const vehicle=list.find(v=>v.id===btn.dataset.buyVehicle);if(!vehicle)return;
+      if(!window.tilGetUserId?.()){toast('Sign in before purchasing a vehicle.');return;}
+      btn.disabled=true;btn.textContent='Processing…';
+      try{const {data,error}=await window.tilSupabase.rpc('til_purchase_vehicle',{p_vehicle_id:vehicle.id});if(error)throw error;
+        await window.tilRefreshPlayerData?.();
+        const owned={id:data?.owned_vehicle_id,name:vehicle.name,vehicle_name:vehicle.name};
+        closeModal();spawnPurchasedVehicle(owned,shop);await fetchDealerCatalogue();
+      }catch(e){btn.disabled=false;btn.textContent='Purchase vehicle';alert(e.message||'Purchase could not be completed.');}
+    });
+  }).catch(e=>modal('Grand Garage',`<p>${String(e.message||e)}</p><p>To activate online dealership purchases, run <b>vehicle-dealership-setup.sql</b> in the Supabase SQL Editor and sign in to your player account.</p>`,[['Close',null,true]]));
+}
 camera.rotation.order = 'YXZ';
 function updateCamera() {
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
@@ -2392,12 +2519,21 @@ on('#weatherBtn', () => {
 on('#activityBtn', () => document.querySelector('#activityPanel')?.classList.toggle('panel-open'));
 on('#feedClose', () => document.querySelector('#activityPanel')?.classList.remove('panel-open'));
 on('#transportBtn', () => modal('Transport', 'Select Taxi, Danfo, Okada, or Boat to travel across Lagos.', [['Close', null, true]]));
-on('#dealerBtn', () => modal('Grand Dealership · Isaac Uwadiale Road', 'Browse compact cars, SUVs, commercial danfos, and speedboats.', [['Close', null, true]]));
+on('#dealerBtn', () => {
+  const nearest = [...dealerShops].sort((a,b)=>Math.hypot(a.x-player.position.x,a.z-player.position.z)-Math.hypot(b.x-player.position.x,b.z-player.position.z));
+  const closeShop=nearest.find(d=>Math.hypot(d.x-player.position.x,d.z-player.position.z)<150);
+  if(closeShop){showDealerCatalogue(closeShop);return;}
+  const rows = nearest.map(d=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid rgba(255,255,255,.13);border-radius:10px;margin:7px 0"><div><b>${d.name}</b><div style="opacity:.7;font-size:12px">${mapNearestDistrict(d.x,d.z)} · ${Math.round(Math.hypot(d.x-player.position.x,d.z-player.position.z))} m away</div></div><button data-dealer-go="${d.id}" style="padding:8px 11px">Navigate</button></div>`).join('');
+  modal('20 Grand Garage Dealerships', `<p>Twenty showrooms are distributed across the city. All branches share one vehicle inventory and stock pool. Visit a showroom to browse and purchase.</p><div style="max-height:48vh;overflow:auto">${rows}</div>`, [['Close', null, true]]);
+  document.querySelectorAll('[data-dealer-go]').forEach(b=>b.onclick=()=>{const d=dealerShops.find(x=>x.id===b.dataset.dealerGo);closeModal();if(d){const dest=navFree(d.x,d.z);navPlanTo({name:d.name,x:dest[0],z:dest[1]});}});
+});
 on('#vehiclesBtn', () => {
-  const rows = window.tilPlayerData?.vehicles || [];
+  const rows = [...(window.tilPlayerData?.ownedVehicles || []), ...(window.tilPlayerData?.vehicles || [])];
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const body = rows.length ? `<div style="display:grid;gap:9px">${rows.map(v => `<div style="padding:11px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.06)"><b>${esc(v.vehicle_name)}</b><div style="opacity:.75;font-size:12px;margin-top:4px">${esc(v.vehicle_type || 'Vehicle')} · ${esc(v.ownership_status || 'Registered')}</div>${v.registration_number ? `<div style="font-size:12px;margin-top:3px">Plate: ${esc(v.registration_number)}</div>` : ''}</div>`).join('')}</div>` : '<p>No vehicles are saved to your account yet. Vehicles you own will appear here after they are registered to your player account.</p>';
+  const owned = window.tilPlayerData?.ownedVehicles || [];
+  const body = rows.length ? `<div style="display:grid;gap:9px">${rows.map(v => `<div style="padding:11px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.06)"><b>${esc(v.vehicle_name || v.name || 'Vehicle')}</b><div style="opacity:.75;font-size:12px;margin-top:4px">${esc(v.vehicle_type || 'Vehicle')} · ${esc(v.status || v.ownership_status || 'Owned')}</div>${v.registration_number ? `<div style="font-size:12px;margin-top:3px">Plate: ${esc(v.registration_number)}</div>` : ''}${v.catalog_vehicle_id ? `<button data-drive-owned="${esc(v.id)}">Drive this vehicle</button>` : ''}</div>`).join('')}</div>` : '<p>No vehicles are saved to your account yet. Purchase a vehicle from any Grand Garage showroom to add it here.</p>';
   modal('Vehicle Garage', body, [['Close', null, true]]);
+  document.querySelectorAll('[data-drive-owned]').forEach(b=>b.onclick=()=>{const v=owned.find(x=>x.id===b.dataset.driveOwned);if(v){closeModal();spawnOwnedVehicle(v);}});
 });
 on('#menuBtn', () => modal('THIS IS LAGOS', 'Mobile-optimized Lagos city prototype. Use WASD / touch pad to move and drag to look around.', [['Continue', null]]));
 
@@ -2467,7 +2603,7 @@ const mapTrail = [];
 // ---- look-ups ---------------------------------------------------------------
 const MAP_KIND_LABEL = { office: 'Office tower', apartment: 'Apartment tower', mixed: 'Mixed-use tower', residential: 'Residential tower', tenement: 'Residential block', shop: 'Retail building', duplex: 'Duplex block', market: 'Market building' };
 const MAP_FACADE_LABEL = { curtain: 'Glass curtain wall', fins: 'Glass with vertical fins', ribbon: 'Ribbon windows', punched: 'Punched windows', grid: 'Deep window grid', bands: 'Glazed bands' };
-const MAP_FACILITY_LABEL = { football: 'Football arena', tennis: 'Tennis courts', basketball: 'Basketball court', sportscomplex: 'Sports centre', market: 'Market', parking: 'Car park' };
+const MAP_FACILITY_LABEL = { football: 'Football arena', tennis: 'Tennis courts', basketball: 'Basketball court', sportscomplex: 'Sports centre', market: 'Market', parking: 'Car park', dealer: 'Vehicle dealership' };
 const MAP_FACE_NAME = ['south', 'north', 'east', 'west'];
 const mapHexCss = h => '#' + h.toString(16).padStart(6, '0');
 const mapBlend = (hex, mixHex, t, f = 1) => { const a = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255], b = [(mixHex >> 16) & 255, (mixHex >> 8) & 255, mixHex & 255]; return `rgb(${a.map((v, i) => Math.min(255, Math.round((v + (b[i] - v) * t) * f))).join(',')})`; };
@@ -2483,9 +2619,9 @@ function mapPresetColors(pi) {   // soft map tones taken from the real facade of
 }
 const mapFacilityStyle = {
   football: ['#cdebc2', '#9fd18f'], tennis: ['#cdebc2', '#9fd18f'], basketball: ['#cdebc2', '#9fd18f'], sportscomplex: ['#d4edc9', '#a8d79a'],
-  market: ['#fbe6c2', '#e9c98b'], parking: ['#d9e6f8', '#a9c3ea']
+  market: ['#fbe6c2', '#e9c98b'], parking: ['#d9e6f8', '#a9c3ea'], dealer: ['#d9e9f5', '#4b83ad']
 };
-const mapFacilityIcon = { football: '⚽', tennis: '🎾', basketball: '🏀', sportscomplex: '🏟', market: '🛍', parking: 'P' };
+const mapFacilityIcon = { football: '⚽', tennis: '🎾', basketball: '🏀', sportscomplex: '🏟', market: '🛍', parking: 'P', dealer: '🚘' };
 
 // ---- view helpers -----------------------------------------------------------
 function mapResize() {
@@ -3096,6 +3232,16 @@ function drawCityMap() {
     ctx.fillStyle = '#fff'; ctx.fillRect(px - r * 0.35, py + r * 0.28, r * 0.2, r * 0.2); ctx.fillRect(px + r * 0.15, py + r * 0.28, r * 0.2, r * 0.2);
   }
 
+  // Dealerships stay discoverable even at the full-city overview zoom.
+  if (S < 0.15) {
+    for (const f of cityMapFacilities) if (f.type === 'dealer' && vis(f.x, f.z, 8, 8)) {
+      const px = X(f.x), py = Y(f.z);
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fillStyle = '#174c86'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      if (S >= 0.075) { ctx.font = '10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#174c86'; ctx.fillText('🚘', px, py - 10); }
+    }
+  }
+
   // 7. labels (priority order: districts, places, water, street names)
   const dAlpha = S < 0.35 ? 1 : Math.max(0, 1 - (S - 0.35) / 0.45);
   if (dAlpha > 0.02) {
@@ -3117,7 +3263,7 @@ function drawCityMap() {
       if (f.type === 'sportscomplex' && S < 0.5) continue;
       const px = X(f.x), py = Y(f.z);
       const ic = mapFacilityIcon[f.type] || '•';
-      ctx.fillStyle = f.type === 'parking' ? '#4285f4' : f.type === 'market' ? '#f29900' : '#34a853';
+      ctx.fillStyle = f.type === 'parking' ? '#4285f4' : f.type === 'market' ? '#f29900' : f.type === 'dealer' ? '#174c86' : '#34a853';
       if (label(ic, px, py, 18, 18)) {
         ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
@@ -3231,7 +3377,7 @@ function mapShowCard(hit) {
   } else if (hit.f) {
     const f = hit.f;
     title.textContent = f.label || MAP_FACILITY_LABEL[f.type];
-    body.innerHTML = `<p>${MAP_FACILITY_LABEL[f.type] || f.type} · ${Math.round(f.w)} × ${Math.round(f.d)} m</p><p>Near ${mapNearestDistrict(f.x, f.z)}</p>`;
+    body.innerHTML = `<p>${MAP_FACILITY_LABEL[f.type] || f.type} · ${Math.round(f.w)} × ${Math.round(f.d)} m</p><p>Near ${mapNearestDistrict(f.x, f.z)}</p>${f.type === 'dealer' ? '<p>Shared citywide vehicle stock · Browse and purchase at the showroom</p>' : ''}`;
     mapCardEl._go = [f.x, f.z, Math.max(mapView.scale, 1.2)];
     const fp = navFree(f.x, f.z); mapSelDest = { name: title.textContent, x: fp[0], z: fp[1] };
   } else if (hit.s) {                                           // a search result (district, facility or street)
@@ -3263,7 +3409,7 @@ function searchLev(a, b) {   // tiny edit distance, for close-spelling suggestio
 function mapSearchBuild() {
   mapSearchIndex = [];
   for (const d of districtDefs) mapSearchIndex.push({ type: 'place', name: d[0], sub: 'District', x: d[1], z: d[2], s: 0.3 });
-  for (const f of cityMapFacilities) if (f.label) mapSearchIndex.push({ type: 'place', name: f.label, sub: MAP_FACILITY_LABEL[f.type] || 'Place', x: f.x, z: f.z, s: 1.4 });
+  for (const f of cityMapFacilities) if (f.label) mapSearchIndex.push({ type: 'place', name: f.label, alias: f.type === 'dealer' ? 'car dealership grand garage cars vehicle dealer' : '', sub: MAP_FACILITY_LABEL[f.type] || 'Place', x: f.x, z: f.z, s: 1.4 });
   mapSearchIndex.push({ type: 'place', name: 'Lagos Lagoon', alias: 'river water creek sea waterfront', sub: 'Lagoon · river', x: 610, z: 930, s: 0.4 });
   mapSearchIndex.push({ type: 'place', name: 'Lagoon Beach', alias: 'sand shore waterfront river', sub: 'Beach', x: 590, z: 805, s: 0.9 });
   for (const axis of ['x', 'z']) for (let idx = -24; idx <= 24; idx++) for (let part = 0; part < 2; part++)
@@ -3350,7 +3496,7 @@ mapSearchEl.addEventListener('input', () => {
   const items = mapSearchItems(mapSearchEl.value);
   mapResultsEl.innerHTML = '';
   items.forEach(it => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${it.name}<small>${it.sub}</small>`; b.addEventListener('click', () => mapGoSearch(it)); mapResultsEl.appendChild(b); });
-  if (!items.length && mapSearchEl.value.trim()) { const d = document.createElement('div'); d.style.cssText = 'padding:10px 14px;color:#5f6368;font-size:13px'; d.textContent = 'No places or addresses found. Try a street, district, sports centre or "11 Allen Avenue".'; mapResultsEl.appendChild(d); }
+  if (!items.length && mapSearchEl.value.trim()) { const d = document.createElement('div'); d.style.cssText = 'padding:10px 14px;color:#5f6368;font-size:13px'; d.textContent = 'No places or addresses found. Try a street, district, car dealership, sports centre or "11 Allen Avenue".'; mapResultsEl.appendChild(d); }
   mapResultsEl.style.display = items.length || mapSearchEl.value.trim() ? 'block' : 'none';
 });
 mapSearchEl.addEventListener('keydown', e => {
@@ -3471,7 +3617,7 @@ renderer.domElement.addEventListener('wheel', e => {
 // ============================================================================
 // INPUT
 // ============================================================================
-window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
+window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else{const near=parkedVehicles.map(v=>({v,d:Math.hypot(v.root.position.x-player.position.x,v.root.position.z-player.position.z)})).sort((a,b)=>a.d-b.d)[0];if(near&&near.d<8)enterVehicle(near.v);}} if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
 window.addEventListener('keyup', e => { keys[(e.key || '').toLowerCase()] = false; });
 let pointer = null;
 renderer.domElement.style.touchAction = 'none';
@@ -3536,6 +3682,7 @@ function animate() {
       districtEl.textContent = n[0];
     }
     updateEntranceWindow();
+    updateVehicleActionButton();
     setDay();
   }
 
@@ -3566,12 +3713,28 @@ function animate() {
     }
   }
 
-  if (moving) {
+  if (activeVehicle) {
+    const throttle = forward;
+    vehicleSpeed += throttle * 24 * frameDt;
+    vehicleSpeed *= Math.pow(0.985, frameDt * 60);
+    vehicleSpeed = Math.max(-8, Math.min(24, vehicleSpeed));
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * Math.min(1.7, 0.22 + Math.abs(vehicleSpeed) * 0.055) * Math.sign(vehicleSpeed);
+    const dx = Math.sin(player.rotation.y) * vehicleSpeed * frameDt;
+    const dz = Math.cos(player.rotation.y) * vehicleSpeed * frameDt;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx,dz) / 0.25));
+    for (let i=0;i<steps;i++) {
+      const nx=Math.max(-5210,Math.min(5210,player.position.x+dx/steps));
+      const nz=Math.max(-5210,Math.min(5210,player.position.z+dz/steps));
+      if(!collidesWithBuilding(nx,player.position.z))player.position.x=nx;
+      if(!collidesWithBuilding(player.position.x,nz))player.position.z=nz;
+    }
+    activeVehicle.root.position.set(player.position.x,0.3,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle=player.rotation.y;
+  } else if (moving) {
     let ix = Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side;
     let iz = Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
     const len = Math.hypot(ix, iz) || 1;
     ix /= len; iz /= len;
-    const rideSpeed = nav.active && NAV_SPEEDS[nav.mode] > NAV_SPEEDS.walk ? NAV_SPEEDS[nav.mode] : 0;   // Bus / Drive: faster travel while navigating
+    const rideSpeed = nav.active && NAV_SPEEDS[nav.mode] > NAV_SPEEDS.walk ? NAV_SPEEDS[nav.mode] : 0;
     const distance = (rideSpeed || (running ? 5.0 : 2.3)) * frameDt, dx = ix * distance, dz = iz * distance;
     const steps = Math.max(1, Math.ceil(distance / 0.2));
     for (let i = 0; i < steps; i++) {

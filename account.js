@@ -52,7 +52,7 @@ let characterLoaded = false;   // true only after the saved character row has re
 // Authenticated player's Supabase records. Tables are loaded individually so one
 // optional table/policy issue does not prevent the rest of the game data loading.
 const emptyPlayerData = () => ({
-  apartments: [], vehicles: [], inventory: [], finances: null, wallet: null,
+  apartments: [], vehicles: [], ownedVehicles: [], inventory: [], finances: null, wallet: null,
   progress: null, missions: [], achievements: [], unlockedLocations: [],
   jobs: [], statistics: [], loadedAt: null
 });
@@ -64,6 +64,7 @@ async function loadPlayerData() {
   const specs = [
     ['apartments', 'player_apartments', 'many'],
     ['vehicles', 'player_vehicles', 'many'],
+    ['ownedVehicles', 'til_owned_vehicles', 'many'],
     ['inventory', 'player_inventory', 'many'],
     ['finances', 'player_finances', 'one'],
     ['wallet', 'wallet_accounts', 'one'],
@@ -213,7 +214,7 @@ function renderProfile() {
     <label>Player ID</label><div id="tilAccountId">${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</div>
     <label>Saved game data</label>
     <div style="padding:11px;border:1px solid #263449;border-radius:10px;background:#0a111d;color:#dbe4f0;font-size:12px;line-height:1.8">
-      Apartments: <b>${pd.apartments.length}</b> · Vehicles: <b>${pd.vehicles.length}</b> · Inventory items: <b>${pd.inventory.length}</b><br>
+      Apartments: <b>${pd.apartments.length}</b> · Vehicles: <b>${pd.vehicles.length + (pd.ownedVehicles?.length || 0)}</b> · Inventory items: <b>${pd.inventory.length}</b><br>
       Game cash: <b>${money(cash)}</b> · Game bank: <b>${money(bank)}</b><br>
       Real-money wallet: <b>${money(deposited + earned)}</b><br>
       Level: <b>${Number(pd.progress?.player_level || 1)}</b> · Missions: <b>${pd.missions.length}</b> · Achievements: <b>${pd.achievements.length}</b>
