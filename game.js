@@ -2074,6 +2074,7 @@ document.body.appendChild(loadingBadge);
 const AVATAR_FULL = './models/The_Miami_Dealer.glb';
 const AVATAR_MOBILE = './models/The_Miami_Dealer_mobile.glb';
 const FEMALE_AVATAR = './models/Athletic_woman.glb'; // one optimised GLB serves desktop and mobile
+const FEMALE_ANIM_SPEED = 0.85;   // playback speed of the female walk/run/idle animations (1 = original; lower = slower)
 const AVATAR_MAX_BYTES = IS_MOBILE ? 12 * 1048576 : Infinity;
 let avatarInfo = 'not loaded yet';
 let avatarLoadToken = 0;
@@ -2245,6 +2246,7 @@ async function loadAvatarForGender(gender = 'male') {
       settled = true; restoreDecode(); return;
     }
     try { attachAvatar(gltf); } catch (err) { fail(err); return; }
+    if (gender === 'female') for (const a of Object.values(avatarActions)) a.setEffectiveTimeScale(FEMALE_ANIM_SPEED);
     settled = true; restoreDecode();
     loadedAvatarGender = gender;
     avatarInfo += ' - loaded; textures: ' + ([...avatarTexReport].join(', ') || 'none');
