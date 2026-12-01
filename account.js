@@ -21,8 +21,8 @@ style.textContent = `
 #tilAccountMsg{margin-top:12px;min-height:20px;color:#f5d86a;overflow-wrap:anywhere}
 #tilAccountId{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:13px;background:#092d20;border:1px solid #168653;color:#65e6a3;font-size:clamp(16px,1.8vw,23px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere}
 #tilAccountId button{flex:none;background:#126b43;padding:9px 12px}
-.tilAccCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
-.tilAccCard{border:1px solid rgba(255,255,255,.14);border-radius:17px;overflow:hidden;min-width:0;box-shadow:0 8px 22px rgba(0,0,0,.18)}
+.tilAccCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;align-items:start;gap:14px;margin-top:16px}
+.tilAccCard{align-self:start;height:max-content;border:1px solid rgba(255,255,255,.14);border-radius:17px;overflow:hidden;min-width:0;box-shadow:0 8px 22px rgba(0,0,0,.18)}
 .tilAccCardHead{width:100%;display:flex;align-items:center;gap:13px;text-align:left;padding:18px;background:transparent;color:#fff;border:0;border-radius:0;font:inherit;cursor:pointer;min-height:104px}
 .tilAccIcon{width:52px;height:52px;display:grid;place-items:center;flex:none;border-radius:15px;background:rgba(255,255,255,.13);font-size:27px}
 .tilAccCardTitle{font-size:clamp(16px,1.5vw,21px);font-weight:900;display:block}
@@ -248,13 +248,22 @@ function renderProfile() {
   content.innerHTML = `
     <div id="tilAccountId"><span><small style="display:block;font-size:10px;letter-spacing:.12em;color:#8ce9b8">PLAYER USER ID</small>${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</span><button type="button" id="tilCopyPlayerId" title="Copy Player ID" aria-label="Copy Player ID">▢ Copy</button></div>
     <div class="tilAccCards">
-      ${card('status','🎮','Game Status',`Active · Level ${level}`,'linear-gradient(135deg,#173b63,#245b91)','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Game cash',money(cash)],['Game bank',money(bank)],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
-      ${card('wallet','💳','Wallet Balance',money(deposited+earned),'linear-gradient(135deg,#176044,#16865a)','#a5f3c6',`<div class="tilAccDetail"><span class="tilAccMuted">Available wallet balance</span><br><b style="font-size:22px">${money(deposited+earned)}</b></div>${details([['Deposited balance',money(deposited)],['Earned balance',money(earned)]])}${txBody}`)}
-      ${card('vehicles','🚘','My Vehicles',`${vehicles.length} vehicles owned`,'linear-gradient(135deg,#60451a,#94631d)','#ffe09b',vehicleBody)}
-      ${card('inventory','🎒','Inventory',`${pd.inventory.length} items owned`,'linear-gradient(135deg,#513477,#7650a5)','#e1c7ff',inventoryBody)}
-      ${card('mailbox','✉️','Mailbox',`${unread} unread message${unread===1?'':'s'}`,'linear-gradient(135deg,#174e59,#167b86)','#a8f3f5',messageBody,unread ? ` <span class="tilAccPill" style="background:#e53e52;color:white;vertical-align:middle">${unread}</span>` : '')}
-      ${card('offers','🎁','Offers & Activities',`${pd.offers.length} available`,'linear-gradient(135deg,#71364b,#a34c6b)','#ffc3d5',offersBody)}
-      ${card('profile','👤','My Profile','Account and character settings','linear-gradient(135deg,#414a58,#596779)','#e1e9f2',details([['Player name',escapeHtml(displayName)],['Email',escapeHtml(currentUser?.email || '—')],['Gender',escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))],['Account created',date(currentProfile?.created_at)]]))}
+      ${card('status','🎮','Game Status',`Active · Level ${level}`, 'linear-gradient(135deg,rgba(23,59,99,.30),rgba(36,91,145,.30))','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Game cash',money(cash)],['Game bank',money(bank)],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
+      ${card('wallet','💳','Wallet Balance',money(deposited+earned), 'linear-gradient(135deg,rgba(23,96,68,.30),rgba(22,134,90,.30))','#a5f3c6',`<div class="tilAccDetail"><span class="tilAccMuted">Available wallet balance</span><br><b style="font-size:22px">${money(deposited+earned)}</b></div>${details([['Deposited balance',money(deposited)],['Earned balance',money(earned)]])}
+    <div class="tilAccDetail">
+      <b>Redeem a voucher</b>
+      <div class="tilAccMuted" style="margin:5px 0 9px">Enter a voucher code purchased for This Is Lagos to recharge your wallet.</div>
+      <form id="tilVoucherRedeemForm" style="display:flex;gap:8px;flex-wrap:wrap">
+        <input id="tilVoucherCode" type="text" autocomplete="off" autocapitalize="characters" maxlength="100" placeholder="Enter voucher code" required style="flex:1;min-width:160px">
+        <button type="submit" id="tilVoucherRedeemButton">Redeem</button>
+      </form>
+      <div id="tilVoucherRedeemMsg" role="status" aria-live="polite" class="tilAccMuted" style="margin-top:7px"></div>
+    </div>${txBody}`)}
+      ${card('vehicles','🚘','My Vehicles',`${vehicles.length} vehicles owned`, 'linear-gradient(135deg,rgba(96,69,26,.30),rgba(148,99,29,.30))','#ffe09b',vehicleBody)}
+      ${card('inventory','🎒','Inventory',`${pd.inventory.length} items owned`, 'linear-gradient(135deg,rgba(81,52,119,.30),rgba(118,80,165,.30))','#e1c7ff',inventoryBody)}
+      ${card('mailbox','✉️','Mailbox',`${unread} unread message${unread===1?'':'s'}`, 'linear-gradient(135deg,rgba(23,78,89,.30),rgba(22,123,134,.30))','#a8f3f5',messageBody,unread ? ` <span class="tilAccPill" style="background:#e53e52;color:white;vertical-align:middle">${unread}</span>` : '')}
+      ${card('offers','🎁','Offers & Activities',`${pd.offers.length} available`, 'linear-gradient(135deg,rgba(113,54,75,.30),rgba(163,76,107,.30))','#ffc3d5',offersBody)}
+      ${card('profile','👤','My Profile','Account and character settings', 'linear-gradient(135deg,rgba(65,74,88,.30),rgba(89,103,121,.30))','#e1e9f2',details([['Player name',escapeHtml(displayName)],['Email',escapeHtml(currentUser?.email || '—')],['Gender',escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))],['Account created',date(currentProfile?.created_at)]]))}
     </div>
     <div class="tilAccButtons"><button class="secondary" id="tilAccRefresh">Refresh account</button><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
   content.querySelector('#tilCopyPlayerId').addEventListener('click', async () => {
@@ -268,6 +277,39 @@ function renderProfile() {
     const opening = body.hidden; body.hidden = !opening; button.setAttribute('aria-expanded', String(opening));
     button.querySelector('.tilAccChevron').textContent = opening ? '⌃' : '⌄';
   }));
+  const voucherForm = content.querySelector('#tilVoucherRedeemForm');
+  voucherForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const input = content.querySelector('#tilVoucherCode');
+    const button = content.querySelector('#tilVoucherRedeemButton');
+    const status = content.querySelector('#tilVoucherRedeemMsg');
+    const code = input.value.trim().replace(/\\s+/g, '').toUpperCase();
+    if (!code) return;
+    button.disabled = true;
+    status.textContent = 'Validating voucher…';
+    status.style.color = '#f5d86a';
+    try {
+      // The secure database RPC validates and redeems the code atomically.
+      const { data, error } = await supabase.rpc('redeem_wallet_voucher', { p_voucher_code: code });
+      if (error) throw error;
+      const result = Array.isArray(data) ? data[0] : data;
+      if (result?.success === false) throw new Error(result.message || 'Voucher could not be redeemed.');
+      await loadPlayerData();
+      status.textContent = result?.message || 'Voucher redeemed successfully. Your wallet has been refreshed.';
+      status.style.color = '#8ce9b8';
+      input.value = '';
+      renderProfile();
+      const walletCard = content.querySelector('[data-til-expand="wallet"]');
+      const walletBody = content.querySelector('[data-til-body="wallet"]');
+      if (walletBody) { walletBody.hidden = false; walletCard?.setAttribute('aria-expanded','true'); }
+    } catch (error) {
+      status.textContent = error.message || 'Voucher redemption failed.';
+      status.style.color = '#ff9b9b';
+    } finally {
+      const currentButton = content.querySelector('#tilVoucherRedeemButton');
+      if (currentButton) currentButton.disabled = false;
+    }
+  });
   content.querySelector('#tilAccRefresh').addEventListener('click', async () => { const b=content.querySelector('#tilAccRefresh');b.disabled=true;try{await loadPlayerData();renderProfile();setMessage('Account refreshed.')}catch(e){setMessage(e.message,true)} });
   content.querySelector('#tilAccLogout').addEventListener('click', async () => {
     await saveCurrentGameState();
