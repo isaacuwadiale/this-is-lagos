@@ -123,6 +123,9 @@ export function makeGLECoupe(color = 0x234f83) {
 
   // underbody shadow block so nothing looks hollow from low angles
   root.add(box(1.6, 0.16, 3.2, black, 0, 0.30, 0));
+  // The city's asphalt uses a polygon offset that makes it win depth tests at low camera angles and "swallow" the tyre bottoms.
+  // Give every car material a stronger offset so the wheels always draw on top of the road.
+  root.traverse(o => { const m = o.material; if (m) { m.polygonOffset = true; m.polygonOffsetFactor = -6; m.polygonOffsetUnits = -6; } });
   root.userData.dimensions = GLE_DIMENSIONS;
   return root;
 }

@@ -2525,7 +2525,10 @@ const VEHICLE_HALF_W = 1.05 * VEHICLE_SCALE, VEHICLE_HALF_L = 2.4 * VEHICLE_SCAL
 function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
   const root = new THREE.Group();
   if (/gle|mercedes|benz|coupe/i.test(String(vehicleName))) {
-    root.add(makeGLECoupe(color));                     // Mercedes-Benz GLE Coupe, built procedurally (see vehicles.js)
+    const gle = makeGLECoupe(color);                   // Mercedes-Benz GLE Coupe, built procedurally (see vehicles.js)
+    root.add(gle);
+    root.userData.wheels = gle.userData.wheels;        // the driving code reads wheels / lamps from the wrapper group
+    root.userData.setLights = gle.userData.setLights;
     root.userData.realisticModelLoaded = true;
   } else {
     const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42 });
@@ -2560,7 +2563,7 @@ function renderDealerDisplays(catalogue) {
   for (const shop of dealerShops) display.slice(0, 12).forEach((v,i)=>{
     const col = [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
     const g = makeVehicleVisual(col,1,v.name);
-    g.position.set(shop.x + (-50 + (i%6)*20), 0.12, shop.z - 20 + Math.floor(i/6)*34);
+    g.position.set(shop.x + (-50 + (i%6)*20), 0.3, shop.z - 20 + Math.floor(i/6)*34);
     g.rotation.y = Math.PI; g.userData.shop = shop; g.userData.home = { x:g.position.x, y:g.position.y, z:g.position.z, ry:Math.PI }; g.visible = false;   // cars face the entrance (-Z)
     scene.add(g); dealerDisplayGroups.push(g);
     displayVehicles.push({ id:`display-${shop.id}-${v.id||i}`, name:v.name, root:g, display:true, catalogue:v });
@@ -2576,7 +2579,7 @@ async function fetchDealerCatalogue() {
 }
 function spawnPurchasedVehicle(vehicle, shop) {
   const point=[shop.x,shop.z-GARAGE_D/2-20]; const car=makeVehicleVisual(0x234f83,1,vehicle.name||vehicle.vehicle_name);   // appears on the forecourt in front of the entrance, facing the road
-  car.position.set(point[0],0.12,point[1]); car.rotation.y=Math.PI; scene.add(car);
+  car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
   const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car};
   parkedVehicles.push(owned); activeVehicle=owned; vehicleSpeed=0; vehSteer=0;
   player.position.set(point[0],0,point[1]); player.rotation.y=Math.PI; chaseCamBehind(Math.PI); player.visible=false;
@@ -2603,22 +2606,22 @@ function nearestVehicle() {   // closest parked OR showroom display car within r
   return best;
 }
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;toast('Engine started · WASD to drive · E to exit'); }
-function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(0x234f83,1,v.vehicle_name||v.name);root.position.set(p[0],0.12,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
+function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(0x234f83,1,v.vehicle_name||v.name);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
 function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;activeVehicle=null;was.root.userData.setLights?.({});{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
     for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(!collidesWithBuilding(tx,tz)){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
   if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast('Demo car returned to its showroom spot.'); vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
 const vehicleActionButton=document.createElement('button');
 vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
-vehicleActionButton.style.cssText='position:fixed;right:18px;bottom:132px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
+vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
 document.body.appendChild(vehicleActionButton);
 const vehicleLightsButton=document.createElement('button');
 vehicleLightsButton.type='button';vehicleLightsButton.textContent='HEADLIGHTS (H)';
-vehicleLightsButton.style.cssText=vehicleActionButton.style.cssText.replace('bottom:132px','bottom:184px');
+vehicleLightsButton.style.cssText=vehicleActionButton.style.cssText.replace('bottom:76px','bottom:76px').replace('translateX(-50%)','translateX(calc(-50% - 150px))');
 document.body.appendChild(vehicleLightsButton);
 vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
 const vehicleBrakeButton=document.createElement('button');
 vehicleBrakeButton.type='button';vehicleBrakeButton.textContent='BRAKE (SPACE)';
-vehicleBrakeButton.style.cssText=vehicleActionButton.style.cssText.replace('bottom:132px','bottom:236px');
+vehicleBrakeButton.style.cssText=vehicleActionButton.style.cssText.replace('bottom:76px','bottom:76px').replace('translateX(-50%)','translateX(calc(-50% + 150px))');
 document.body.appendChild(vehicleBrakeButton);
 vehicleBrakeButton.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs.brake=true;});
 for(const ev of ['pointerup','pointerleave','pointercancel'])vehicleBrakeButton.addEventListener(ev,()=>{touchDirs.brake=false;});
@@ -3997,7 +4000,7 @@ function animate() {
         L.intensity = headlightsOn ? 1400 : 0;
       });
     }
-    activeVehicle.root.position.set(player.position.x,0.12,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
+    activeVehicle.root.position.set(player.position.x,0.3,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
   } else if (moving) {
     let ix = Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side;
     let iz = Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
