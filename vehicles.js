@@ -44,8 +44,9 @@ export function makeGLECoupe(color = 0x234f83) {
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd7dade, roughness: 0.18, metalness: 0.95 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xbfc4ca, roughness: 0.25, metalness: 0.9 });
   const tyreMat = new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.92 });
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xf4fbff });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xe0121f });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0x9aa6ad });     // headlights: grey when off, bright white when on
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0x5a0a10 });     // tail lights: dark red off, red with lights on, bright red when braking
+  const reverseMat = new THREE.MeshBasicMaterial({ color: 0x8a8f94 });  // reverse lamps: white when reversing
 
   // ---- lower body: bumpers, wide rear haunches, long high bonnet ----
   root.add(loft([
@@ -87,9 +88,10 @@ export function makeGLECoupe(color = 0x234f83) {
   }
 
   // ---- rear: full-width LED light bar, exhaust tips, number plate ----
-  root.add(box(1.48, 0.05, 0.06, tailMat, 0, 1.00, -2.38));
-  for (const sg of [-1, 1]) { const t = box(0.34, 0.14, 0.06, tailMat, sg * 0.70, 0.98, -2.36); t.rotation.y = sg * 0.18; root.add(t); }
+  root.add(box(1.10, 0.05, 0.05, tailMat, 0, 0.95, -2.455));
+  for (const sg of [-1, 1]) { const t = box(0.40, 0.18, 0.08, tailMat, sg * 0.66, 0.93, -2.44); t.rotation.y = sg * 0.12; root.add(t); }
   root.add(box(0.52, 0.12, 0.02, new THREE.MeshStandardMaterial({ color: 0xe9edf0 }), 0, 0.72, -2.485));
+  for (const sg of [-1, 1]) root.add(box(0.14, 0.07, 0.05, reverseMat, sg * 0.98, 0.62, -2.40));   // reverse lamps
   root.add(box(1.3, 0.12, 0.06, black, 0, 0.46, -2.44));               // rear diffuser
   for (const sg of [-1, 1]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), chrome); e.rotation.x = Math.PI / 2; e.position.set(sg * 0.55, 0.43, -2.50); root.add(e); }
 
@@ -98,15 +100,26 @@ export function makeGLECoupe(color = 0x234f83) {
 
   // ---- wheels: wide tyres + multi-spoke rims, with dark arch discs behind them ----
   const wheelR = 0.40, wheelW = 0.32;
+  const wheels = { spin: [], steer: [], radius: wheelR };   // spin = groups that roll, steer = front pivots that turn left/right
   for (const z of [1.46, -1.46]) for (const sg of [-1, 1]) {
-    const w = new THREE.Group();
     const arch = new THREE.Mesh(new THREE.CylinderGeometry(0.50, 0.50, 0.04, 28), black); arch.rotation.z = Math.PI / 2; arch.position.set(sg * 0.995, wheelR + 0.02, z); root.add(arch);
+    const pivot = new THREE.Group(); pivot.position.set(sg * 0.93, wheelR, z);      // steering pivot (front wheels turn about Y)
+    const w = new THREE.Group();                                                   // rolling group (spins about X)
     const tyre = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 28), tyreMat); tyre.rotation.z = Math.PI / 2; w.add(tyre);
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, wheelW + 0.02, 24), rimMat); rim.rotation.z = Math.PI / 2; w.add(rim);
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, wheelW + 0.05, 12), chrome); hub.rotation.z = Math.PI / 2; w.add(hub);
     for (let k = 0; k < 5; k++) { const sp = box(wheelW + 0.03, 0.04, 0.5, black, 0, 0, 0); sp.rotation.x = (k / 5) * Math.PI; w.add(sp); }
-    w.position.set(sg * 0.93, wheelR, z); root.add(w);
+    pivot.add(w); root.add(pivot);
+    wheels.spin.push(w); if (z > 0) wheels.steer.push(pivot);
   }
+  root.userData.wheels = wheels;
+
+  // lamp control: head (headlights + tail position lights), brake, reverse
+  root.userData.setLights = ({ head = false, brake = false, reverse = false } = {}) => {
+    headMat.color.setHex(head ? 0xffffff : 0x9aa6ad);
+    tailMat.color.setHex(brake ? 0xff2a2a : head ? 0xb0121c : 0x5a0a10);
+    reverseMat.color.setHex(reverse ? 0xffffff : 0x8a8f94);
+  };
 
   // underbody shadow block so nothing looks hollow from low angles
   root.add(box(1.6, 0.16, 3.2, black, 0, 0.30, 0));
