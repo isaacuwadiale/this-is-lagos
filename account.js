@@ -19,7 +19,11 @@ style.textContent = `
 #tilAccountBox button.secondary{background:#263449;color:#e5edf8}
 #tilAccountBox button.close{position:absolute;right:17px;top:15px;padding:5px 11px;background:transparent;color:#cbd5e1;font-size:27px}
 #tilAccountMsg{margin-top:12px;min-height:20px;color:#f5d86a;overflow-wrap:anywhere}
-#tilAccountId{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:13px;background:#092d20;border:1px solid #168653;color:#65e6a3;font-size:clamp(16px,1.8vw,23px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere}
+#tilAccountId{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:13px;background:linear-gradient(120deg,rgba(8,105,63,.42),rgba(9,22,213,.18));border:1px solid rgba(101,230,163,.58);color:#65e6a3;font-size:clamp(16px,1.8vw,23px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+#tilPlayerIdentity{display:flex;flex-direction:column;gap:5px;min-width:0}
+#tilPlayerName{display:block;color:#f5fff9;font-size:clamp(16px,1.45vw,20px);font-weight:850;letter-spacing:0;line-height:1.2;overflow-wrap:anywhere}
+#tilPlayerIdValue{display:block;color:#65e6a3;font-size:clamp(15px,1.65vw,22px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere}
+
 #tilAccountId button{flex:none;background:#126b43;padding:9px 12px}
 .tilAccCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;align-items:start;gap:14px;margin-top:16px}
 .tilAccCard{align-self:start;height:max-content;border:1px solid rgba(255,255,255,.14);border-radius:17px;overflow:hidden;min-width:0;box-shadow:0 8px 22px rgba(0,0,0,.18)}
@@ -246,10 +250,10 @@ function renderProfile() {
   const offersBody = (pd.offers || []).length ? pd.offers.map(o=>`<div class="tilAccDetail"><b>${escapeHtml(o.title || o.name || 'Lagos offer')}</b><br>${escapeHtml(o.description || '')}<br><span class="tilAccMuted">${escapeHtml(o.status || 'Available')}</span></div>`).join('') : '<div class="tilAccDetail">There are no current offers. New activities and promotions will appear here.</div>';
   const level = Number(pd.progress?.player_level || 1);
   content.innerHTML = `
-    <div id="tilAccountId"><span><small style="display:block;font-size:10px;letter-spacing:.12em;color:#8ce9b8">PLAYER USER ID</small>${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</span><button type="button" id="tilCopyPlayerId" title="Copy Player ID" aria-label="Copy Player ID">▢ Copy</button></div>
+    <div id="tilAccountId"><span id="tilPlayerIdentity"><span id="tilPlayerName">${escapeHtml(displayName || 'Player')}</span><small style="display:block;font-size:10px;letter-spacing:.12em;color:#8ce9b8">PLAYER USER ID</small><span id="tilPlayerIdValue">${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</span></span><button type="button" id="tilCopyPlayerId" title="Copy Player ID" aria-label="Copy Player ID">▢ Copy</button></div>
     <div class="tilAccCards">
-      ${card('status','🎮','Game Status',`Active · Level ${level}`, 'linear-gradient(135deg,rgba(23,59,99,.30),rgba(36,91,145,.30))','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Game cash',money(cash)],['Game bank',money(bank)],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
-      ${card('wallet','💳','Wallet Balance',money(deposited+earned), 'linear-gradient(135deg,rgba(23,96,68,.30),rgba(22,134,90,.30))','#a5f3c6',`<div class="tilAccDetail"><span class="tilAccMuted">Available wallet balance</span><br><b style="font-size:22px">${money(deposited+earned)}</b></div>${details([['Deposited balance',money(deposited)],['Earned balance',money(earned)]])}
+      ${card('status','🎮','Game Status',`Active · Level ${level}`, 'linear-gradient(135deg,rgba(35,112,190,.30),rgba(45,145,220,.30))','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Game cash',money(cash)],['Game bank',money(bank)],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
+      ${card('wallet','💳','Wallet Balance',money(deposited+earned), 'linear-gradient(135deg,rgba(20,166,100,.30),rgba(25,205,130,.30))','#a5f3c6',`<div class="tilAccDetail"><span class="tilAccMuted">Available wallet balance</span><br><b style="font-size:22px">${money(deposited+earned)}</b></div>${details([['Deposited balance',money(deposited)],['Earned balance',money(earned)]])}
     <div class="tilAccDetail">
       <b>Redeem a voucher</b>
       <div class="tilAccMuted" style="margin:5px 0 9px">Enter a voucher code purchased for This Is Lagos to recharge your wallet.</div>
@@ -259,11 +263,11 @@ function renderProfile() {
       </form>
       <div id="tilVoucherRedeemMsg" role="status" aria-live="polite" class="tilAccMuted" style="margin-top:7px"></div>
     </div>${txBody}`)}
-      ${card('vehicles','🚘','My Vehicles',`${vehicles.length} vehicles owned`, 'linear-gradient(135deg,rgba(96,69,26,.30),rgba(148,99,29,.30))','#ffe09b',vehicleBody)}
-      ${card('inventory','🎒','Inventory',`${pd.inventory.length} items owned`, 'linear-gradient(135deg,rgba(81,52,119,.30),rgba(118,80,165,.30))','#e1c7ff',inventoryBody)}
-      ${card('mailbox','✉️','Mailbox',`${unread} unread message${unread===1?'':'s'}`, 'linear-gradient(135deg,rgba(23,78,89,.30),rgba(22,123,134,.30))','#a8f3f5',messageBody,unread ? ` <span class="tilAccPill" style="background:#e53e52;color:white;vertical-align:middle">${unread}</span>` : '')}
-      ${card('offers','🎁','Offers & Activities',`${pd.offers.length} available`, 'linear-gradient(135deg,rgba(113,54,75,.30),rgba(163,76,107,.30))','#ffc3d5',offersBody)}
-      ${card('profile','👤','My Profile','Account and character settings', 'linear-gradient(135deg,rgba(65,74,88,.30),rgba(89,103,121,.30))','#e1e9f2',details([['Player name',escapeHtml(displayName)],['Email',escapeHtml(currentUser?.email || '—')],['Gender',escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))],['Account created',date(currentProfile?.created_at)]]))}
+      ${card('vehicles','🚘','My Vehicles',`${vehicles.length} vehicles owned`, 'linear-gradient(135deg,rgba(205,137,28,.30),rgba(245,174,45,.30))','#ffe09b',vehicleBody)}
+      ${card('inventory','🎒','Inventory',`${pd.inventory.length} items owned`, 'linear-gradient(135deg,rgba(143,83,220,.30),rgba(177,111,245,.30))','#e1c7ff',inventoryBody)}
+      ${card('mailbox','✉️','Mailbox',`${unread} unread message${unread===1?'':'s'}`, 'linear-gradient(135deg,rgba(20,153,170,.30),rgba(35,195,205,.30))','#a8f3f5',messageBody,unread ? ` <span class="tilAccPill" style="background:#e53e52;color:white;vertical-align:middle">${unread}</span>` : '')}
+      ${card('offers','🎁','Offers & Activities',`${pd.offers.length} available`, 'linear-gradient(135deg,rgba(205,70,120,.30),rgba(240,95,150,.30))','#ffc3d5',offersBody)}
+      ${card('profile','👤','My Profile','Account and character settings', 'linear-gradient(135deg,rgba(105,125,150,.30),rgba(140,160,185,.30))','#e1e9f2',details([['Player name',escapeHtml(displayName)],['Email',escapeHtml(currentUser?.email || '—')],['Gender',escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))],['Account created',date(currentProfile?.created_at)]]))}
     </div>
     <div class="tilAccButtons"><button class="secondary" id="tilAccRefresh">Refresh account</button><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
   content.querySelector('#tilCopyPlayerId').addEventListener('click', async () => {
