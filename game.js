@@ -2,6 +2,7 @@
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { makeGLECoupe } from './vehicles.js';
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
@@ -2516,53 +2517,48 @@ const vehicleWheelGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.28, 12);
 const vehicleGlassMat = new THREE.MeshStandardMaterial({ color: 0x8db9c9, roughness: 0.22, metalness: 0.12 });
 const vehicleWheelMat = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
 const vehicleLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
-const GLE_MODEL_URL = new URL('./models/mercedes-gle.glb', import.meta.url).href;
-let gleModelPromise = null;
-function loadGLEModel() {
-  if (!gleModelPromise) gleModelPromise = new Promise((resolve, reject) => {
-    new GLTFLoader().load(GLE_MODEL_URL, gltf => resolve(gltf.scene), undefined, reject);
-  });
-  return gleModelPromise;
-}
+// All vehicles are drawn at VEHICLE_SCALE x their real-world metre size so they match the oversized city
+// (showroom door = 26 wide x 13 high, avenue = 48 wide). 5 -> GLE Coupe is ~25 long / ~11 wide / ~9 tall and still fits the door.
+const VEHICLE_SCALE = 5;
+const VEHICLE_ENTER_RANGE = 3.4 * VEHICLE_SCALE;     // how close (to the car's centre) you must stand to press E
+const VEHICLE_HALF_W = 1.0 * VEHICLE_SCALE, VEHICLE_HALF_L = 2.2 * VEHICLE_SCALE;   // collision footprint
 function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
   const root = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42 });
-  const bodyMesh = new THREE.Mesh(vehicleBodyGeo, paint); bodyMesh.position.y = 0.82; root.add(bodyMesh);
-  const cabin = new THREE.Mesh(vehicleCabinGeo, paint); cabin.position.set(0, 1.48, -0.22); root.add(cabin);
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.62, 1.98), vehicleGlassMat); glass.position.set(0, 1.51, -0.22); root.add(glass);
-  for (const x of [-1.06, 1.06]) for (const z of [-1.35, 1.35]) {
-    const wheel = new THREE.Mesh(vehicleWheelGeo, vehicleWheelMat); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.42, z); root.add(wheel);
+  if (/gle|mercedes|benz|coupe/i.test(String(vehicleName))) {
+    root.add(makeGLECoupe(color));                     // Mercedes-Benz GLE Coupe, built procedurally (see vehicles.js)
+    root.userData.realisticModelLoaded = true;
+  } else {
+    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42 });
+    const bodyMesh = new THREE.Mesh(vehicleBodyGeo, paint); bodyMesh.position.y = 0.82; root.add(bodyMesh);
+    const cabin = new THREE.Mesh(vehicleCabinGeo, paint); cabin.position.set(0, 1.48, -0.22); root.add(cabin);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.62, 1.98), vehicleGlassMat); glass.position.set(0, 1.51, -0.22); root.add(glass);
+    for (const x of [-1.06, 1.06]) for (const z of [-1.35, 1.35]) {
+      const wheel = new THREE.Mesh(vehicleWheelGeo, vehicleWheelMat); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.42, z); root.add(wheel);
+    }
+    for (const x of [-0.72, 0.72]) { const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34,0.16,0.08), vehicleLightMat); lamp.position.set(x,0.83,2.14); root.add(lamp); }
   }
-  for (const x of [-0.72, 0.72]) { const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34,0.16,0.08), vehicleLightMat); lamp.position.set(x,0.83,2.14); root.add(lamp); }
-  root.scale.setScalar(scale);
-  if (/\bgle\b|mercedes[- ]?benz/i.test(String(vehicleName))) {
-    loadGLEModel().then(model => {
-      // Keep the wrapper transform so showroom placement, parking and driving controls stay unchanged.
-      while (root.children.length) root.remove(root.children[0]);
-      const detailed = model.clone(true);
-      detailed.scale.setScalar(0.9);
-      root.add(detailed);
-      root.userData.realisticModelLoaded = true;
-    }).catch(err => console.warn('Mercedes GLE model could not be loaded; using fallback vehicle visual.', err));
-  }
+  root.scale.setScalar(scale * VEHICLE_SCALE);
   return root;
 }
-let dealerCatalogue = [], dealerDisplayGroups = [], parkedVehicles = [], activeVehicle = null, vehicleSpeed = 0;
-function clearDealerDisplays() { for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; }
+let dealerCatalogue = [], dealerDisplayGroups = [], displayVehicles = [], parkedVehicles = [], activeVehicle = null, vehicleSpeed = 0;
+function clearDealerDisplays() { for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; displayVehicles=[]; }
 function renderDealerDisplays(catalogue) {
   clearDealerDisplays();
   const display = catalogue.filter(v=>v.active && Number(v.total_stock)>Number(v.sold_count||0));
   if (!display.length) return;
-  for (const shop of dealerShops) display.forEach((v,i)=>{
+  // One display car per catalogue model (only while stock remains: total_stock > sold_count), same on all 20 branches.
+  // 6 cars per row, 2 rows (cars are ~25 long); every display car can be entered with E and test-driven.
+  for (const shop of dealerShops) display.slice(0, 12).forEach((v,i)=>{
     const col = [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
-    const g = makeVehicleVisual(col,0.9,v.name); const perRow=6;   // grid inside the big showroom, cars face the entrance (-Z)
-    g.position.set(shop.x + (-45 + (i%perRow)*18), 0.12, shop.z - 6 + Math.floor(i/perRow)*16);
-    g.rotation.y = Math.PI; g.userData.shop = shop; g.visible = false;
+    const g = makeVehicleVisual(col,1,v.name);
+    g.position.set(shop.x + (-50 + (i%6)*20), 0.12, shop.z - 20 + Math.floor(i/6)*34);
+    g.rotation.y = Math.PI; g.userData.shop = shop; g.userData.home = { x:g.position.x, y:g.position.y, z:g.position.z, ry:Math.PI }; g.visible = false;   // cars face the entrance (-Z)
     scene.add(g); dealerDisplayGroups.push(g);
+    displayVehicles.push({ id:`display-${shop.id}-${v.id||i}`, name:v.name, root:g, display:true, catalogue:v });
   });
 }
 // Showroom cars only exist visually while their showroom is near (otherwise they would hover over empty ground).
-setInterval(() => { const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420; } }, 700);
+setInterval(() => { const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = g.userData.driven || (Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420); } }, 700);
 function currencyNGN(n) { return '₦'+Number(n||0).toLocaleString('en-NG'); }
 async function fetchDealerCatalogue() {
   const sb=window.tilSupabase; if(!sb || !window.tilGetUserId?.()) throw new Error('Please sign in to view the vehicle catalogue.');
@@ -2570,22 +2566,32 @@ async function fetchDealerCatalogue() {
   if(error) throw error; dealerCatalogue=data||[]; renderDealerDisplays(dealerCatalogue); return dealerCatalogue;
 }
 function spawnPurchasedVehicle(vehicle, shop) {
-  const point=[shop.x,shop.z-GARAGE_D/2-8]; const car=makeVehicleVisual(0x234f83,1,vehicle.name||vehicle.vehicle_name);   // appears on the forecourt in front of the entrance, facing the road
-  car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
+  const point=[shop.x,shop.z-GARAGE_D/2-20]; const car=makeVehicleVisual(0x234f83,1,vehicle.name||vehicle.vehicle_name);   // appears on the forecourt in front of the entrance, facing the road
+  car.position.set(point[0],0.12,point[1]); car.rotation.y=Math.PI; scene.add(car);
   const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car};
   parkedVehicles.push(owned); activeVehicle=owned; vehicleSpeed=0;
   player.position.set(point[0],0,point[1]); player.rotation.y=Math.PI; lookAngle=Math.PI; player.visible=false;
   toast('Vehicle purchased. You are now driving. WASD to drive · E to exit.');
 }
-function enterVehicle(v) { if(!v)return;activeVehicle=v;vehicleSpeed=0;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;lookAngle=player.rotation.y;player.visible=false;toast('Vehicle entered · WASD to drive · E to exit'); }
-function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+8,player.position.z+8); const root=makeVehicleVisual(0x234f83,1,v.vehicle_name||v.name);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
-function exitVehicle() { if(!activeVehicle)return;activeVehicle=null;vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
+function nearestVehicle() {   // closest parked OR showroom display car within reach
+  let best = null, bd = VEHICLE_ENTER_RANGE;
+  for (const v of [...parkedVehicles, ...displayVehicles]) {
+    if (!v.root.visible) continue;
+    const d = Math.hypot(v.root.position.x - player.position.x, v.root.position.z - player.position.z);
+    if (d < bd) { bd = d; best = v; }
+  }
+  return best;
+}
+function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;vehicleSpeed=0;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;lookAngle=player.rotation.y;player.visible=false;toast('Engine started · WASD to drive · E to exit'); }
+function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(0x234f83,1,v.vehicle_name||v.name);root.position.set(p[0],0.12,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
+function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;activeVehicle=null;
+  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast('Demo car returned to its showroom spot.'); vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
 const vehicleActionButton=document.createElement('button');
 vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
 vehicleActionButton.style.cssText='position:fixed;right:18px;bottom:132px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
 document.body.appendChild(vehicleActionButton);
-vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}const near=parkedVehicles.map(v=>({v,d:Math.hypot(v.root.position.x-player.position.x,v.root.position.z-player.position.z)})).sort((a,b)=>a.d-b.d)[0];if(near&&near.d<8)enterVehicle(near.v);});
-function updateVehicleActionButton(){if(activeVehicle){vehicleActionButton.style.display='block';vehicleActionButton.textContent='EXIT VEHICLE';return;}const near=parkedVehicles.some(v=>Math.hypot(v.root.position.x-player.position.x,v.root.position.z-player.position.z)<8);vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent='ENTER VEHICLE';}
+vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}enterVehicle(nearestVehicle());});
+function updateVehicleActionButton(){if(activeVehicle){vehicleActionButton.style.display='block';vehicleActionButton.textContent='EXIT VEHICLE (E)';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
 function showDealerCatalogue(shop) {
@@ -3801,7 +3807,7 @@ renderer.domElement.addEventListener('wheel', e => {
 // ============================================================================
 // INPUT
 // ============================================================================
-window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else{const near=parkedVehicles.map(v=>({v,d:Math.hypot(v.root.position.x-player.position.x,v.root.position.z-player.position.z)})).sort((a,b)=>a.d-b.d)[0];if(near&&near.d<8)enterVehicle(near.v);}} if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
+window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else enterVehicle(nearestVehicle());} if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
 window.addEventListener('keyup', e => { keys[(e.key || '').toLowerCase()] = false; });
 let pointer = null;
 renderer.domElement.style.touchAction = 'none';
@@ -3899,20 +3905,24 @@ function animate() {
 
   if (activeVehicle) {
     const throttle = forward;
-    vehicleSpeed += throttle * 24 * frameDt;
+    vehicleSpeed += throttle * 55 * frameDt;
     vehicleSpeed *= Math.pow(0.985, frameDt * 60);
-    vehicleSpeed = Math.max(-8, Math.min(24, vehicleSpeed));
-    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * Math.min(1.7, 0.22 + Math.abs(vehicleSpeed) * 0.055) * Math.sign(vehicleSpeed);
+    vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);
     const dx = Math.sin(player.rotation.y) * vehicleSpeed * frameDt;
     const dz = Math.cos(player.rotation.y) * vehicleSpeed * frameDt;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx,dz) / 0.25));
+    const rotY = player.rotation.y, fx = Math.sin(rotY), fz = Math.cos(rotY), rx = Math.cos(rotY), rz = -Math.sin(rotY);
+    // the whole car footprint (4 corners + 2 side-middles) must be clear, not just its centre point
+    const carBlocked = (cx, cz) => { for (const [l, w] of [[1,1],[1,-1],[-1,1],[-1,-1],[0,1],[0,-1]]) if (collidesWithBuilding(cx + fx*l*VEHICLE_HALF_L + rx*w*VEHICLE_HALF_W, cz + fz*l*VEHICLE_HALF_L + rz*w*VEHICLE_HALF_W)) return true; return false; };
+    const startedBlocked = carBlocked(player.position.x, player.position.z);   // never trap a car that spawned touching something
     for (let i=0;i<steps;i++) {
       const nx=Math.max(-5210,Math.min(5210,player.position.x+dx/steps));
       const nz=Math.max(-5210,Math.min(5210,player.position.z+dz/steps));
-      if(!collidesWithBuilding(nx,player.position.z))player.position.x=nx;
-      if(!collidesWithBuilding(player.position.x,nz))player.position.z=nz;
+      if(startedBlocked || !carBlocked(nx,player.position.z))player.position.x=nx;
+      if(startedBlocked || !carBlocked(player.position.x,nz))player.position.z=nz;
     }
-    activeVehicle.root.position.set(player.position.x,0.3,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle=player.rotation.y;
+    activeVehicle.root.position.set(player.position.x,0.12,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle=player.rotation.y;
   } else if (moving) {
     let ix = Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side;
     let iz = Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
