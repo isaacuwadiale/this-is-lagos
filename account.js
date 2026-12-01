@@ -6,20 +6,40 @@ window.tilSupabase = supabase; // Shared client for later game features; publish
 
 const style = document.createElement('style');
 style.textContent = `
-#tilAccountShade{position:fixed;inset:0;z-index:20000;background:rgba(3,8,18,.72);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;padding:16px;font:14px/1.45 "DM Sans",system-ui,sans-serif;color:#f8fafc}
+#tilAccountShade{position:fixed;inset:0;z-index:20000;background:rgba(3,8,18,.78);backdrop-filter:blur(9px);display:none;align-items:center;justify-content:center;padding:2vh 2vw;font:14px/1.45 "DM Sans",system-ui,sans-serif;color:#f8fafc}
 #tilAccountShade.open{display:flex}
-#tilAccountBox{width:min(440px,100%);max-height:90vh;overflow:auto;background:#101827;border:1px solid rgba(255,255,255,.15);border-radius:18px;padding:22px;box-shadow:0 24px 80px rgba(0,0,0,.5)}
-#tilAccountBox h2{margin:0 40px 8px 0;font-size:23px}
-#tilAccountBox p{color:#b8c2d3;margin:8px 0 16px}
+#tilAccountBox{position:relative;width:80vw;height:80vh;max-width:1500px;max-height:1000px;min-width:min(94vw,360px);overflow:auto;background:#101827;border:1px solid rgba(255,255,255,.16);border-radius:22px;padding:clamp(16px,2vw,30px);box-shadow:0 24px 80px rgba(0,0,0,.55)}
+#tilAccountBox h2{margin:0 48px 5px 0;font-size:clamp(22px,2vw,30px)}
+#tilAccountBox p{color:#b8c2d3;margin:7px 0 16px}
 #tilAccountBox label{display:block;color:#dbe4f0;font-size:12px;font-weight:700;margin:12px 0 5px}
-#tilAccountBox input{box-sizing:border-box;width:100%;border:1px solid #344256;border-radius:10px;background:#0a111d;color:#fff;padding:12px;font:inherit;outline:none}
+#tilAccountBox input,#tilAccountBox select{box-sizing:border-box;width:100%;border:1px solid #344256;border-radius:10px;background:#0a111d;color:#fff;padding:12px;font:inherit;outline:none}
 #tilAccountBox input:focus{border-color:#8799ff}
 #tilAccountBox .tilAccButtons{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 #tilAccountBox button{border:0;border-radius:10px;padding:11px 14px;font:700 13px "DM Sans",system-ui;cursor:pointer;background:#0916d5;color:white}
 #tilAccountBox button.secondary{background:#263449;color:#e5edf8}
-#tilAccountBox button.close{float:right;padding:5px 10px;background:transparent;color:#cbd5e1;font-size:24px}
+#tilAccountBox button.close{position:absolute;right:17px;top:15px;padding:5px 11px;background:transparent;color:#cbd5e1;font-size:27px}
 #tilAccountMsg{margin-top:12px;min-height:20px;color:#f5d86a;overflow-wrap:anywhere}
-#tilAccountId{padding:10px;border-radius:9px;background:#07101b;border:1px solid #263449;word-break:break-all;font-weight:800;letter-spacing:.06em}
+#tilAccountId{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:13px;background:#092d20;border:1px solid #168653;color:#65e6a3;font-size:clamp(16px,1.8vw,23px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere}
+#tilAccountId button{flex:none;background:#126b43;padding:9px 12px}
+.tilAccCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
+.tilAccCard{border:1px solid rgba(255,255,255,.14);border-radius:17px;overflow:hidden;min-width:0;box-shadow:0 8px 22px rgba(0,0,0,.18)}
+.tilAccCardHead{width:100%;display:flex;align-items:center;gap:13px;text-align:left;padding:18px;background:transparent;color:#fff;border:0;border-radius:0;font:inherit;cursor:pointer;min-height:104px}
+.tilAccIcon{width:52px;height:52px;display:grid;place-items:center;flex:none;border-radius:15px;background:rgba(255,255,255,.13);font-size:27px}
+.tilAccCardTitle{font-size:clamp(16px,1.5vw,21px);font-weight:900;display:block}
+.tilAccSummary{display:block;font-size:13px;margin-top:4px;opacity:.88;overflow-wrap:anywhere}
+.tilAccChevron{margin-left:auto;font-size:23px;opacity:.9}
+.tilAccCardBody{padding:0 18px 18px;border-top:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.10)}
+.tilAccDetail{padding:10px 0;border-bottom:1px solid rgba(255,255,255,.13);font-size:13px;overflow-wrap:anywhere}
+.tilAccDetail:last-child{border-bottom:0}
+.tilAccMuted{opacity:.78;font-size:12px}
+.tilAccTableWrap{overflow-x:auto;margin-top:8px}
+.tilAccTable{width:100%;border-collapse:collapse;font-size:12px;min-width:440px}
+.tilAccTable th,.tilAccTable td{text-align:left;padding:9px 7px;border-bottom:1px solid rgba(255,255,255,.14)}
+.tilAccPill{display:inline-block;padding:3px 8px;border-radius:30px;background:rgba(255,255,255,.17);font-size:11px;font-weight:800}
+.tilAccMessage{padding:11px 0;border-bottom:1px solid rgba(255,255,255,.14)}
+.tilAccMessage:last-child{border-bottom:0}
+@media(max-width:700px){#tilAccountShade{padding:8px}#tilAccountBox{width:96vw;height:90vh;max-height:90vh;padding:15px;border-radius:17px}.tilAccCards{grid-template-columns:1fr;gap:10px}.tilAccCardHead{min-height:82px;padding:13px}.tilAccIcon{width:44px;height:44px}.tilAccCardBody{padding:0 13px 13px}}
+@media(min-width:701px) and (max-width:950px){#tilAccountBox{width:90vw}.tilAccCards{gap:10px}}
 `;
 document.head.appendChild(style);
 
@@ -53,7 +73,7 @@ let characterLoaded = false;   // true only after the saved character row has re
 // optional table/policy issue does not prevent the rest of the game data loading.
 const emptyPlayerData = () => ({
   apartments: [], vehicles: [], ownedVehicles: [], inventory: [], finances: null, wallet: null,
-  progress: null, missions: [], achievements: [], unlockedLocations: [],
+  walletTransactions: [], messages: [], offers: [], progress: null, missions: [], achievements: [], unlockedLocations: [],
   jobs: [], statistics: [], loadedAt: null
 });
 window.tilPlayerData = emptyPlayerData();
@@ -68,6 +88,9 @@ async function loadPlayerData() {
     ['inventory', 'player_inventory', 'many'],
     ['finances', 'player_finances', 'one'],
     ['wallet', 'wallet_accounts', 'one'],
+    ['walletTransactions', 'wallet_transactions', 'many'],
+    ['messages', 'til_player_messages', 'many'],
+    ['offers', 'til_player_offers', 'many'],
     ['progress', 'player_progress', 'one'],
     ['missions', 'player_missions', 'many'],
     ['achievements', 'player_achievements', 'many'],
@@ -202,26 +225,50 @@ function renderAuth() {
 }
 function renderProfile() {
   title.textContent = 'Your Lagos account';
-  intro.textContent = 'Your account and Player ID are saved online.';
+  intro.textContent = 'Your personal control centre for life in Lagos.';
   const displayName = currentProfile?.display_name || currentUser?.user_metadata?.display_name || 'New Lagosian';
   const pd = window.tilPlayerData || emptyPlayerData();
   const cash = Number(pd.finances?.cash_balance_kobo || 0) / 100;
   const bank = Number(pd.finances?.bank_balance_kobo || 0) / 100;
   const deposited = Number(pd.wallet?.deposited_available_kobo || 0) / 100;
   const earned = Number(pd.wallet?.earned_available_kobo || 0) / 100;
-  const money = n => '₦' + n.toLocaleString('en-NG', { maximumFractionDigits: 2 });
+  const money = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+  const date = value => value ? new Date(value).toLocaleString('en-NG', { dateStyle:'medium', timeStyle:'short' }) : '—';
+  const vehicles = [...(pd.ownedVehicles || []), ...(pd.vehicles || [])];
+  const unread = (pd.messages || []).filter(m => !m.read_at && m.is_read !== true).length;
+  const tx = [...(pd.walletTransactions || [])].sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0)).slice(0,8);
+  const card = (key,icon,name,summary,bg,accent,body,badge='') => `<article class="tilAccCard" style="background:${bg}"><button class="tilAccCardHead" type="button" data-til-expand="${key}" aria-expanded="false"><span class="tilAccIcon" style="color:${accent}">${icon}</span><span style="min-width:0;flex:1"><span class="tilAccCardTitle">${name}${badge}</span><span class="tilAccSummary" style="color:${accent}">${summary}</span></span><span class="tilAccChevron" aria-hidden="true">⌄</span></button><div class="tilAccCardBody" data-til-body="${key}" hidden>${body}</div></article>`;
+  const details = rows => rows.map(([k,v])=>`<div class="tilAccDetail"><span class="tilAccMuted">${k}</span><br><b>${v}</b></div>`).join('');
+  const vehicleBody = vehicles.length ? vehicles.map(v=>`<div class="tilAccDetail"><b>${escapeHtml(v.vehicle_name || v.name || 'Vehicle')}</b><br><span class="tilAccMuted">${escapeHtml(v.vehicle_type || 'Vehicle')} · ${escapeHtml(v.status || v.ownership_status || 'Owned')}</span>${v.purchase_price_ngn != null ? `<br>Purchase price: <b>${money(v.purchase_price_ngn)}</b>`:''}${v.purchased_at ? `<br><span class="tilAccMuted">Purchased ${date(v.purchased_at)}</span>`:''}</div>`).join('') : '<div class="tilAccDetail">No vehicles owned yet. Visit a Grand Garage showroom to purchase a vehicle.</div>';
+  const inventoryBody = (pd.inventory || []).length ? pd.inventory.map(v=>`<div class="tilAccDetail"><b>${escapeHtml(v.item_name || v.name || v.title || 'Inventory item')}</b><br><span class="tilAccMuted">${escapeHtml(v.category || v.item_type || 'Item')} · Quantity: ${Number(v.quantity ?? 1)}</span></div>`).join('') : '<div class="tilAccDetail">Your inventory is currently empty.</div>';
+  const txBody = tx.length ? `<div class="tilAccTableWrap"><table class="tilAccTable"><thead><tr><th>Transaction</th><th>Amount</th><th>Date</th></tr></thead><tbody>${tx.map(t=>`<tr><td>${escapeHtml(t.description || t.transaction_type || t.type || 'Wallet activity')}<br><span class="tilAccMuted">${escapeHtml(t.status || 'Recorded')}</span></td><td>${money(Number(t.amount_kobo ?? t.amount ?? 0)/ (t.amount_kobo != null ? 100 : 1))}</td><td>${date(t.created_at)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="tilAccDetail">No wallet transactions are available yet.</div>';
+  const messageBody = (pd.messages || []).length ? pd.messages.slice(0,30).map(m=>`<div class="tilAccMessage"><b>${escapeHtml(m.subject || m.title || 'Message')}</b>${!m.read_at && m.is_read !== true ? ' <span class="tilAccPill">NEW</span>':''}<div class="tilAccMuted">${escapeHtml(m.body || m.message || '')}</div><div class="tilAccMuted">${date(m.created_at)}</div>${m.start_code ? `<div class="tilAccDetail">Vehicle starting code: <b>${escapeHtml(m.start_code)}</b></div>`:''}</div>`).join('') : '<div class="tilAccDetail">Your mailbox is empty. Purchase confirmations and important game messages will appear here.</div>';
+  const offersBody = (pd.offers || []).length ? pd.offers.map(o=>`<div class="tilAccDetail"><b>${escapeHtml(o.title || o.name || 'Lagos offer')}</b><br>${escapeHtml(o.description || '')}<br><span class="tilAccMuted">${escapeHtml(o.status || 'Available')}</span></div>`).join('') : '<div class="tilAccDetail">There are no current offers. New activities and promotions will appear here.</div>';
+  const level = Number(pd.progress?.player_level || 1);
   content.innerHTML = `
-    <label>Player ID</label><div id="tilAccountId">${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</div>
-    <label>Saved game data</label>
-    <div style="padding:11px;border:1px solid #263449;border-radius:10px;background:#0a111d;color:#dbe4f0;font-size:12px;line-height:1.8">
-      Apartments: <b>${pd.apartments.length}</b> · Vehicles: <b>${pd.vehicles.length + (pd.ownedVehicles?.length || 0)}</b> · Inventory items: <b>${pd.inventory.length}</b><br>
-      Game cash: <b>${money(cash)}</b> · Game bank: <b>${money(bank)}</b><br>
-      Real-money wallet: <b>${money(deposited + earned)}</b><br>
-      Level: <b>${Number(pd.progress?.player_level || 1)}</b> · Missions: <b>${pd.missions.length}</b> · Achievements: <b>${pd.achievements.length}</b>
+    <div id="tilAccountId"><span><small style="display:block;font-size:10px;letter-spacing:.12em;color:#8ce9b8">PLAYER USER ID</small>${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</span><button type="button" id="tilCopyPlayerId" title="Copy Player ID" aria-label="Copy Player ID">▢ Copy</button></div>
+    <div class="tilAccCards">
+      ${card('status','🎮','Game Status',`Active · Level ${level}`,'linear-gradient(135deg,#173b63,#245b91)','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Game cash',money(cash)],['Game bank',money(bank)],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
+      ${card('wallet','💳','Wallet Balance',money(deposited+earned),'linear-gradient(135deg,#176044,#16865a)','#a5f3c6',`<div class="tilAccDetail"><span class="tilAccMuted">Available wallet balance</span><br><b style="font-size:22px">${money(deposited+earned)}</b></div>${details([['Deposited balance',money(deposited)],['Earned balance',money(earned)]])}${txBody}`)}
+      ${card('vehicles','🚘','My Vehicles',`${vehicles.length} vehicles owned`,'linear-gradient(135deg,#60451a,#94631d)','#ffe09b',vehicleBody)}
+      ${card('inventory','🎒','Inventory',`${pd.inventory.length} items owned`,'linear-gradient(135deg,#513477,#7650a5)','#e1c7ff',inventoryBody)}
+      ${card('mailbox','✉️','Mailbox',`${unread} unread message${unread===1?'':'s'}`,'linear-gradient(135deg,#174e59,#167b86)','#a8f3f5',messageBody,unread ? ` <span class="tilAccPill" style="background:#e53e52;color:white;vertical-align:middle">${unread}</span>` : '')}
+      ${card('offers','🎁','Offers & Activities',`${pd.offers.length} available`,'linear-gradient(135deg,#71364b,#a34c6b)','#ffc3d5',offersBody)}
+      ${card('profile','👤','My Profile','Account and character settings','linear-gradient(135deg,#414a58,#596779)','#e1e9f2',details([['Player name',escapeHtml(displayName)],['Email',escapeHtml(currentUser?.email || '—')],['Gender',escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))],['Account created',date(currentProfile?.created_at)]]))}
     </div>
-    <label>Player name</label><div class="til-profile-value">${escapeHtml(displayName)}</div>
-    <label>Gender</label><div class="til-profile-value">${escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))}</div>
-    <div class="tilAccButtons"><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
+    <div class="tilAccButtons"><button class="secondary" id="tilAccRefresh">Refresh account</button><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
+  content.querySelector('#tilCopyPlayerId').addEventListener('click', async () => {
+    const id = currentProfile?.player_id || '';
+    if (!id) return setMessage('Player ID is not available yet.', true);
+    try { await navigator.clipboard.writeText(id); content.querySelector('#tilCopyPlayerId').textContent='✓ Copied'; setTimeout(()=>{const b=content.querySelector('#tilCopyPlayerId');if(b)b.textContent='▢ Copy'},1400); }
+    catch (_) { setMessage('Could not copy automatically. Select the Player ID and copy it manually.', true); }
+  });
+  content.querySelectorAll('[data-til-expand]').forEach(button => button.addEventListener('click', () => {
+    const body = content.querySelector(`[data-til-body="${button.dataset.tilExpand}"]`);
+    const opening = body.hidden; body.hidden = !opening; button.setAttribute('aria-expanded', String(opening));
+    button.querySelector('.tilAccChevron').textContent = opening ? '⌃' : '⌄';
+  }));
+  content.querySelector('#tilAccRefresh').addEventListener('click', async () => { const b=content.querySelector('#tilAccRefresh');b.disabled=true;try{await loadPlayerData();renderProfile();setMessage('Account refreshed.')}catch(e){setMessage(e.message,true)} });
   content.querySelector('#tilAccLogout').addEventListener('click', async () => {
     await saveCurrentGameState();
     const { error } = await supabase.auth.signOut();

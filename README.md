@@ -74,3 +74,11 @@ The welcome slideshow uses externally hosted Unsplash images and therefore requi
 6. Players sign in, navigate to one of the 20 showrooms, and use the DEALERS control to browse and purchase.
 
 The SQL migration assumes the existing `player_finances` table has `user_id` and `cash_balance_kobo`, as read by `account.js`. Run the migration before testing the Admin Control or player purchases. Do not remove the existing tables or replace the current Supabase configuration.
+
+## Player account dashboard (v0.90 development)
+- The Account / Profile window now uses a large, approximately 80%-viewport desktop layout and adapts to a single-column layout on smaller screens.
+- The green Player ID header includes a copy control.
+- Player information is grouped into large, colour-coded expandable cards: Game Status, Wallet Balance, My Vehicles, Inventory, Mailbox, Offers & Activities, and My Profile.
+- The wallet card reads the existing `wallet_accounts` deposited and earned balance fields and is prepared to show recent rows from `wallet_transactions` when that table is installed.
+- Mailbox and offer cards are prepared to read `til_player_messages` and `til_player_offers`. Those message/offer tables and the voucher wallet backend are not created by this UI update; install the forthcoming wallet/voucher database migration before expecting live messages, unread counts, transaction history or voucher redemption.
+- Missing optional tables are handled by the existing account data loader without preventing the player from signing in or loading their saved character.
