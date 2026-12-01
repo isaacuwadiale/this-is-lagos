@@ -1,4 +1,4 @@
-// THIS IS LAGOS v0.87-GRAND-GARAGE (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
+// THIS IS LAGOS v0.88-GARAGE-SHOWROOM (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -470,8 +470,8 @@ function claimOpenBlock(x, z, minW, minD) {
   claimedBlocks.add(c.key);
   return c;
 }
-function registerSign(text, x, z, width = 22, color = 0x176b43, y = 7, type = 'board', axis = 'z') {
-  blueprintAtWorld(x, z).signs.push({ text, x, z, width, color, y, type, axis });
+function registerSign(text, x, z, width = 22, color = 0x176b43, y = 7, type = 'board', axis = 'z', extra = {}) {
+  blueprintAtWorld(x, z).signs.push({ text, x, z, width, color, y, type, axis, ...extra });
 }
 
 // ----------------------------------------------------------------------------
@@ -1243,6 +1243,9 @@ blueprintAtWorld(CITY_PARKING.x, CITY_PARKING.z).facilities.push({ type: 'parkin
 
 // GRAND GARAGE NETWORK: 20 physical dealership locations, distributed across the full city.
 // Every branch shares one citywide vehicle stock pool.
+// Each showroom is 3x longer, 3x wider and 6x taller than the first version (42 x 30 x ~7  ->  126 x 90 x 42).
+// FRONT = the -Z side (the road side): wide glass car entrance + the sign board. The block interior is 138 x 138, so it fits.
+const GARAGE_W = 126, GARAGE_D = 90, GARAGE_H = 42, GARAGE_DOOR_W = 26, GARAGE_DOOR_H = 13;
 const dealerShops = [];
 {
   const xs = [-3675, -1155, 1365, 3885];
@@ -1251,7 +1254,7 @@ const dealerShops = [];
   for (const z of zs) for (const x of xs) {
     n++;
     const id = `TIL-DEALER-${String(n).padStart(2, '0')}`;
-    const w = 42, d = 30, occupied = [...buildingColliders, ...amenityColliders];
+    const w = GARAGE_W, d = GARAGE_D, occupied = [...buildingColliders, ...amenityColliders];
     const offsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1],[2,0],[-2,0],[0,2],[0,-2],[1,1],[-1,1],[1,-1],[-1,-1],[3,0],[-3,0],[0,3],[0,-3]];
     let sx=x, sz=z;
     for (const [ox,oz] of offsets) {
@@ -1262,17 +1265,19 @@ const dealerShops = [];
     }
     const shop = { id, name: `Grand Garage ${String(n).padStart(2, '0')}`, x:sx, z:sz, w, d };
     dealerShops.push(shop);
-    // Collision strips form the showroom walls but leave a wide vehicle entrance at the front.
+    // Collision strips = the showroom walls (glass is solid to walk into) with a wide gap in the front wall for cars + people.
+    const hw = w / 2, hd = d / 2, gap = GARAGE_DOOR_W / 2;
     amenityColliders.push(
-      { minX:sx-20.5,maxX:sx-19.2,minZ:sz-15,maxZ:sz+15 },
-      { minX:sx+19.2,maxX:sx+20.5,minZ:sz-15,maxZ:sz+15 },
-      { minX:sx-20.5,maxX:sx+20.5,minZ:sz+14.2,maxZ:sz+15.5 },
-      { minX:sx-20.5,maxX:sx-13,maxZ:sz-15.5,maxZ:sz-14.2 },
-      { minX:sx+13,maxX:sx+20.5,minZ:sz-15.5,maxZ:sz-14.2 }
+      { minX: sx - hw, maxX: sx - hw + 1.2, minZ: sz - hd, maxZ: sz + hd },                  // left glass wall
+      { minX: sx + hw - 1.2, maxX: sx + hw, minZ: sz - hd, maxZ: sz + hd },                  // right glass wall
+      { minX: sx - hw, maxX: sx + hw, minZ: sz + hd - 1.2, maxZ: sz + hd },                  // back wall
+      { minX: sx - hw, maxX: sx - gap, minZ: sz - hd, maxZ: sz - hd + 1.2 },                 // front wall, left of the entrance
+      { minX: sx + gap, maxX: sx + hw, minZ: sz - hd, maxZ: sz - hd + 1.2 }                  // front wall, right of the entrance
     );
     recordCityFacility('dealer', sx, sz, shop.w, shop.d, shop.name);
     blueprintAtWorld(sx, sz).facilities.push({ type: 'dealer', x:sx, z:sz, id, label: shop.name });
-    registerSign('GRAND GARAGE', sx, sz - 19, 12, 0x174c86, 5.2, 'street', 'x');
+    // Sign board on the FRONT fascia, above the car entrance, facing the road (yaw PI = text readable from the -Z side).
+    registerSign('GRAND GARAGE', sx, sz - hd - 0.15, 44, 0x174c86, GARAGE_H - 7.6, 'board', 'z', { yaw: Math.PI, h: 11 });
   }
 }
 
@@ -1791,6 +1796,64 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   if (!IS_MOBILE) batch(pools, UNIT_PLANE_XZ, slPoolMat, group, false, 2);   // additive overdraw: desktop only
 }
 
+
+// Shared transparent glass (one material for every showroom; never disposed with a chunk).
+const garageGlassMat = new THREE.MeshStandardMaterial({ color: 0xa6d6ea, roughness: 0.06, metalness: 0.25, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide });
+function buildGrandGarage(f, box, group) {
+  const W = GARAGE_W, D = GARAGE_D, H = GARAGE_H, DW = GARAGE_DOOR_W, DH = GARAGE_DOOR_H;
+  const x = f.x, z = f.z, hw = W / 2, hd = D / 2, fz = z - hd, bz = z + hd;     // fz = front (road side), bz = back
+  const STEEL = 0x243b50, NAVY = 0x143a63, ROOF = 0x174c86, TRIM = 0xf3c84b, FLOOR = 0xb9c4cc, PLINTH = 0x34495c;
+  const ROOF_T = 1.6, FASCIA_BOT = 28.4, GLASS_BOT = 0.9;
+  // --- everything starts on the ground (y = 0) ---
+  box(W, 0.1, D, FLOOR, x, 0, z);                                   // showroom floor slab
+  box(6, 0.03, D - 10, 0xe4e9ec, x, 0.1, z);                        // light guide stripe from the entrance to the back
+  box(W, 0.06, 26, 0x8e979d, x, 0, fz - 13);                        // forecourt apron in front of the entrance
+  box(DW, 0.03, 26, 0xd8dde0, x, 0.06, fz - 13);                    // driveway strip leading to the entrance
+  box(W, H, 1.2, STEEL, x, 0, bz - 0.6);                            // solid back wall
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(2.4, H, 2.4, STEEL, x + sx * (hw - 1.2), 0, z + sz * (hd - 1.2));   // 4 corner pillars
+  box(W + 3, ROOF_T, D + 3, ROOF, x, H - ROOF_T, z);               // roof slab with overhang
+  box(W + 3, 0.5, 0.6, TRIM, x, H - 2.1, fz - 1.7);                // yellow trim along the front lip of the roof
+  // --- front facade: glass left + right of the entrance, a solid fascia band (carries the sign) and the entrance frame ---
+  const sideLen = hw - 1.2 - DW / 2 - 0.45, sideMid = DW / 2 + 0.45 + sideLen / 2;
+  box(W - 4.8, H - ROOF_T - FASCIA_BOT, 1.2, NAVY, x, FASCIA_BOT, fz + 0.6);                  // fascia band behind the sign board
+  box(sideLen, GLASS_BOT, 1.0, PLINTH, x - sideMid, 0, fz + 0.5);                              // low plinth under the front glass
+  box(sideLen, GLASS_BOT, 1.0, PLINTH, x + sideMid, 0, fz + 0.5);
+  for (const sg of [-1, 1]) {
+    const n = Math.ceil(sideLen / 8.5);
+    for (let i = 1; i < n; i++) box(0.5, FASCIA_BOT, 0.7, STEEL, x + sg * (DW / 2 + 0.45 + sideLen * i / n), 0, fz + 0.35);   // mullions
+    for (const ty of [13.5, 21]) box(sideLen, 0.35, 0.7, STEEL, x + sg * sideMid, ty, fz + 0.35);                                // transoms
+  }
+  for (const sg of [-1, 1]) box(0.9, DH, 1.2, STEEL, x + sg * DW / 2, 0, fz + 0.6);            // entrance door posts
+  box(DW + 2.7, 1.2, 1.2, STEEL, x, DH, fz + 0.6);                                              // entrance header beam
+  // --- side walls (glass) ---
+  for (const sg of [-1, 1]) {
+    const wx = x + sg * (hw - 0.6), len = D - 2.4, n = Math.ceil(len / 9);
+    box(1.0, GLASS_BOT, len, PLINTH, wx, 0, z);
+    for (let i = 0; i <= n; i++) box(0.7, H - ROOF_T, 0.5, STEEL, wx, 0, fz + 1.2 + len * i / n);
+    for (const ty of [14, 28]) box(0.7, 0.35, len, STEEL, wx, ty, z);
+  }
+  // --- interior ---
+  box(34, 1.2, 3.2, 0x2b4a63, x, 0, bz - 9);                       // reception / sales counter
+  box(34.6, 0.14, 3.8, 0xe6e9ec, x, 1.2, bz - 9);
+  for (let i = -2; i <= 2; i++) box(0.8, 0.3, D - 14, 0xfff3c4, x + i * 24, H - ROOF_T - 0.3, z);   // ceiling light bars
+  // --- glass panes (one shared transparent material, plain planes: very cheap) ---
+  const pane = (w, h, px, py, pz, ry = 0) => {
+    const m = new THREE.Mesh(UNIT_PLANE_XY, garageGlassMat);
+    m.scale.set(w, h, 1); m.position.set(px, py, pz); m.rotation.y = ry;
+    m.matrixAutoUpdate = false; m.updateMatrix(); group.add(m); return m;
+  };
+  const gH = FASCIA_BOT - GLASS_BOT;
+  pane(sideLen, gH, x - sideMid, GLASS_BOT + gH / 2, fz + 0.3);                          // front glass, left of the entrance
+  pane(sideLen, gH, x + sideMid, GLASS_BOT + gH / 2, fz + 0.3);                          // front glass, right of the entrance
+  pane(DW, FASCIA_BOT - DH - 1.2, x, DH + 1.2 + (FASCIA_BOT - DH - 1.2) / 2, fz + 0.3);  // glass above the entrance header
+  for (const sg of [-1, 1]) {                                                            // the two sliding glass door leaves, parked open
+    pane(DW / 2, DH, x + sg * (DW / 2 + DW / 4), DH / 2, fz + 1.3);
+    box(0.35, DH, 0.5, STEEL, x + sg * (DW / 2 + DW / 2), 0, fz + 1.3);                  // leaf frame (outer edge)
+    box(0.35, DH, 0.5, STEEL, x + sg * (DW / 2), 0, fz + 1.3);                           // leaf frame (inner edge)
+    pane(D - 2.4, H - ROOF_T - GLASS_BOT, x + sg * (hw - 0.6), GLASS_BOT + (H - ROOF_T - GLASS_BOT) / 2, z, Math.PI / 2);   // side wall glass
+  }
+}
+
 // A chunk is built in small jobs spread over frames, so no single frame does all the work.
 const taskQueue = [];
 function buildChunkContent(cx, cz) {
@@ -1832,17 +1895,7 @@ function buildChunkContent(cx, cz) {
         box(19 * s, 0.16, 10 * s, C.sportBlue, f.x - 8 * s, 0.18, f.z + 5 * s);
         box(12 * s, 4.4 * s, 7 * s, C.hall, f.x + 9 * s, 0, f.z + 9 * s);
       } else if (f.type === 'dealer') {
-        // Low modern glass-front vehicle showroom.
-        box(42, 0.45, 30, 0x9ca9b4, f.x, 0.05, f.z);
-        box(7, 6.4, 1.0, 0x243b50, f.x - 16.5, 3.25, f.z - 14.5);
-        box(7, 6.4, 1.0, 0x243b50, f.x + 16.5, 3.25, f.z - 14.5);
-        box(1.0, 6.4, 28, 0x243b50, f.x - 19.5, 3.25, f.z);
-        box(1.0, 6.4, 28, 0x243b50, f.x + 19.5, 3.25, f.z);
-        box(40, 0.7, 1.0, 0x243b50, f.x, 6.2, f.z + 14.5);
-        box(40, 0.45, 30, 0x174c86, f.x, 6.7, f.z);
-        box(35, 0.35, 0.5, 0xf3c84b, f.x, 7.1, f.z - 15.1);
-        box(0.18, 4.7, 24, 0x83b9cb, f.x - 18.9, 3.2, f.z + 1);
-        box(0.18, 4.7, 24, 0x83b9cb, f.x + 18.9, 3.2, f.z + 1);
+        buildGrandGarage(f, box, group);   // large glass showroom: wide glass car entrance, sign board on the front
       }
     }
   });
@@ -1888,7 +1941,7 @@ function buildChunkContent(cx, cz) {
       const tex = makeCompactSignTexture(s.text, s.color);
       const faceMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
       entry.disposables.push(tex, faceMat);
-      const yaw = s.axis === 'z' ? 0 : Math.PI / 2;
+      const yaw = s.yaw !== undefined ? s.yaw : (s.axis === 'z' ? 0 : Math.PI / 2);
       if (s.type === 'gateway') {
         const g = new THREE.Group();
         g.position.set(s.x, 0, s.z); g.rotation.y = yaw;
@@ -1899,7 +1952,7 @@ function buildChunkContent(cx, cz) {
       } else {
         if (s.type === 'street') { const pole = new THREE.Mesh(streetSignPoleGeo, streetSignPoleMat); pole.position.set(s.x, STREET_SIGN_POLE_HEIGHT / 2, s.z); group.add(pole); }
         const board = new THREE.Mesh(UNIT_PLANE_XY, faceMat);
-        board.scale.set(s.width, s.type === 'street' ? 2 : 5, 1); board.rotation.y = yaw; board.position.set(s.x, s.y, s.z);
+        board.scale.set(s.width, s.h || (s.type === 'street' ? 2 : 5), 1); board.rotation.y = yaw; board.position.set(s.x, s.y, s.z);
         group.add(board);
       }
     }
@@ -2376,11 +2429,14 @@ function renderDealerDisplays(catalogue) {
   if (!display.length) return;
   for (const shop of dealerShops) display.forEach((v,i)=>{
     const col = [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
-    const g = makeVehicleVisual(col,0.72); const perRow=2;
-    g.position.set(shop.x+(i%perRow===0?-11:11),0.3,shop.z-6+Math.floor(i/perRow)*7);
+    const g = makeVehicleVisual(col,0.9); const perRow=6;   // grid inside the big showroom, cars face the entrance (-Z)
+    g.position.set(shop.x + (-45 + (i%perRow)*18), 0.12, shop.z - 6 + Math.floor(i/perRow)*16);
+    g.rotation.y = Math.PI; g.userData.shop = shop; g.visible = false;
     scene.add(g); dealerDisplayGroups.push(g);
   });
 }
+// Showroom cars only exist visually while their showroom is near (otherwise they would hover over empty ground).
+setInterval(() => { const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420; } }, 700);
 function currencyNGN(n) { return '₦'+Number(n||0).toLocaleString('en-NG'); }
 async function fetchDealerCatalogue() {
   const sb=window.tilSupabase; if(!sb || !window.tilGetUserId?.()) throw new Error('Please sign in to view the vehicle catalogue.');
@@ -2388,7 +2444,7 @@ async function fetchDealerCatalogue() {
   if(error) throw error; dealerCatalogue=data||[]; renderDealerDisplays(dealerCatalogue); return dealerCatalogue;
 }
 function spawnPurchasedVehicle(vehicle, shop) {
-  const point=[shop.x,shop.z+8]; const car=makeVehicleVisual(0x234f83,1);
+  const point=[shop.x,shop.z-GARAGE_D/2-8]; const car=makeVehicleVisual(0x234f83,1);   // appears on the forecourt in front of the entrance, facing the road
   car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
   const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car};
   parkedVehicles.push(owned); activeVehicle=owned; vehicleSpeed=0;
@@ -2710,6 +2766,8 @@ function navSnaps(x, z) {
 const navSnap = (x, z) => navSnaps(x, z)[0];
 function navFree(x, z) {   // a walkable point: if (x,z) is inside a building, use the nearest road point instead
   x = Math.max(-5200, Math.min(5200, x)); z = Math.max(-5200, Math.min(5200, z));
+  // A Grand Garage destination = its forecourt, just outside the wide glass entrance (not the middle of the showroom).
+  for (const d of dealerShops) if (Math.abs(x - d.x) < GARAGE_W / 2 + 2 && Math.abs(z - d.z) < GARAGE_D / 2 + 2) return [d.x, d.z - GARAGE_D / 2 - 14];
   if (!collidesWithBuilding(x, z)) return [x, z];
   const s = navSnap(x, z); return [s.x, s.z];
 }
