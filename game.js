@@ -1958,10 +1958,17 @@ function buildChunkContent(cx, cz) {
     }
     // Place readable street-name signs throughout this loaded chunk, rather than at one remote city edge.
     const x0 = cx * CHUNK_SIZE, x1 = x0 + CHUNK_SIZE, z0 = cz * CHUNK_SIZE, z1 = z0 + CHUNK_SIZE;
+    // Street-name boards stand on the edge between the red walkway and the house plot (never on the road), one near the
+    // end of every block along every open road, so they are spread across the whole city and never sit at a junction or in front of a garage entrance.
+    const SIGN_OFF = AVE_HALF + BLOCK_SETBACK - 1.2;                 // road centre -> walkway / plot edge
+    const signMats = new Map();                                       // one texture per street name per chunk
     const addStreetNameSign = (label, x, z, axis) => {
-      const tex = makeCompactSignTexture(label, 0x10446f);
-      const material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-      entry.disposables.push(tex, material);
+      let material = signMats.get(label);
+      if (!material) {
+        const tex = makeCompactSignTexture(label, 0x10446f);
+        material = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+        entry.disposables.push(tex, material); signMats.set(label, material);
+      }
       const pole = new THREE.Mesh(streetSignPoleGeo, streetSignPoleMat);
       pole.position.set(x, STREET_SIGN_POLE_HEIGHT / 2, z); group.add(pole);
       const board = new THREE.Mesh(UNIT_PLANE_XY, material);
@@ -1969,14 +1976,18 @@ function buildChunkContent(cx, cz) {
       board.rotation.y = axis === 'x' ? Math.PI / 2 : 0;
       board.position.set(x, STREET_SIGN_POLE_HEIGHT - 1.1, z); group.add(board);
     };
-    for (let gx = Math.ceil(x0 / ROAD_SPACING) * ROAD_SPACING; gx < x1 && gx >= -5180 && gx <= 5180; gx += ROAD_SPACING) {
-      if (!roadLive('x', Math.round(gx / ROAD_SPACING), (z0 + z1) / 2, 6)) continue;      // no name board beside a closed road
-      addStreetNameSign(streetName('x', Math.round(gx / ROAD_SPACING)), gx + AVE_HALF + 2, (z0 + z1) / 2, 'x');
-    }
-    for (let gz = Math.ceil(z0 / ROAD_SPACING) * ROAD_SPACING; gz < z1 && gz >= -5180 && gz <= 5180; gz += ROAD_SPACING) {
-      if (!roadLive('z', Math.round(gz / ROAD_SPACING), (x0 + x1) / 2, 6)) continue;
-      addStreetNameSign(streetName('z', Math.round(gz / ROAD_SPACING)), (x0 + x1) / 2, gz + AVE_HALF + 2, 'z');
-    }
+    const SIGN_AT = ROAD_SPACING * 0.75;                                // 3/4 along each block: clear of the middle where garage entrances / shelters sit
+    const firstMid = lo => (Math.ceil((lo - SIGN_AT) / ROAD_SPACING) * ROAD_SPACING) + SIGN_AT;   // first sign position >= lo
+    for (let gx = Math.ceil(x0 / ROAD_SPACING) * ROAD_SPACING; gx < x1 && gx >= -5180 && gx <= 5180; gx += ROAD_SPACING)
+      for (let m = firstMid(z0); m < z1 && Math.abs(m) < 5180; m += ROAD_SPACING) {
+        if (!roadLive('x', Math.round(gx / ROAD_SPACING), m, 6)) continue;      // no name board beside a closed road
+        addStreetNameSign(streetName('x', Math.round(gx / ROAD_SPACING)), gx + SIGN_OFF, m, 'x');
+      }
+    for (let gz = Math.ceil(z0 / ROAD_SPACING) * ROAD_SPACING; gz < z1 && gz >= -5180 && gz <= 5180; gz += ROAD_SPACING)
+      for (let m = firstMid(x0); m < x1 && Math.abs(m) < 5180; m += ROAD_SPACING) {
+        if (!roadLive('z', Math.round(gz / ROAD_SPACING), m, 6)) continue;
+        addStreetNameSign(streetName('z', Math.round(gz / ROAD_SPACING)), m, gz + SIGN_OFF, 'z');
+      }
   });
 }
 
