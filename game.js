@@ -1,4 +1,4 @@
-// THIS IS LAGOS v0.88-GARAGE-SHOWROOM (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
+// THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -941,10 +941,7 @@ function netGenerate(protectedSegs) {
     const pw = k === 1 ? 0.36 : 0.16, nb = axis === 'x' ? [[i - 1, j], [i, j]] : [[j, i - 1], [j, i]];
     nb.forEach(([bi, bj], n) => { if (netRand(bi, bj, 700 + n) < pw) wildBlocks.add(blockIndex(bi, bj)); });
   }
-  for (const e of deadEnds) {           // "DEAD END" board beside the entrance side of the road, facing the traffic that arrives
-    const off = AVE_HALF + 3.2, back = e.q - e.dir * 9;
-    registerSign('DEAD END', e.axis === 'x' ? e.g + off : back, e.axis === 'x' ? back : e.g + off, 7.5, 0xb3261e, STREET_SIGN_POLE_HEIGHT - 1.1, 'street', e.axis === 'x' ? 'z' : 'x');
-  }
+  // "DEAD END" boards are registered further down (after the street-furniture layout), so they can slide clear of doorways.
   if (DEBUG) console.log(`[road network] ${res.acc.length} changed stretches, ${deadEnds.length} dead ends, ${wildBlocks.size} wild blocks, T share ${(res.t / (NET_W * NET_W) * 100).toFixed(1)}%`);
 }
 
@@ -1210,13 +1207,7 @@ baseDistrictDefs.forEach((d, i) => {
   }
 });
 
-for (const d of districtDefs) {   // district gateways
-  const ax = Math.max(-5040, Math.min(5040, Math.round(d[1] / 210) * 210));
-  const az = Math.max(-5040, Math.min(5040, Math.round(d[2] / 210) * 210));
-  const alongZ = Math.abs(ax - d[1]) <= Math.abs(az - d[2]);
-  const gx = alongZ ? ax : Math.floor(d[1] / ROAD_SPACING) * ROAD_SPACING + ROAD_SPACING / 2, gz = alongZ ? Math.floor(d[2] / ROAD_SPACING) * ROAD_SPACING + ROAD_SPACING / 2 : az;
-  registerSign(d[0], gx, gz, DISTRICT_POLE_OFFSET * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x');
-}
+// District gateways are registered further down (after the street-furniture layout), so their posts can slide clear of doorways.
 // Street-name signs are generated inside each active chunk below, beside its actual roads.
 
 const CITY_PARKING = { name: 'Public City Parking', x: 105, z: 105 };
@@ -1512,6 +1503,7 @@ function chunkTrees(cx, cz) {
           const off = g + side * (half + TREE_LINE + treeHash(q, g, 13) * 0.4);
           const x = axis === 'z' ? off : jq, z = axis === 'z' ? jq : off;
           if (Math.floor(x / CHUNK_SIZE) !== cx || Math.floor(z / CHUNK_SIZE) !== cz) continue;
+          if (doorBlockedAt(x, z, 1.8)) continue;                                   // tree would stand in a building / garage doorway: removed
           const gc = Math.round(jq / ROAD_SPACING) * ROAD_SPACING;                // nearest crossing avenue
           if (Math.abs(jq - gc) < roadHalfAt(gc) + CORNER_PAD) continue;           // keep the corner walkways clear
           if (!roadLive(rAxis, gI, jq, 7)) continue;                                // no roadside trees along closed roads
@@ -1561,30 +1553,129 @@ const BUS_STOP_EVERY = 3;                      // a stop pair in every 3rd local
 const TREE_LINE = 8.9, POLE_LINE = 10.7;       // tree trunks / lamp poles, from the road edge (house side of the walkway)
 const AVE_ARM = 9.5, LOCAL_ARM = 8.5;          // lamp arm lengths: they reach out over the kerb
 const CORNER_PAD = WALK_W + 1.5;               // keep furniture out of the crossing road's own walkway
+// ---- DOOR CLEARANCE -------------------------------------------------------------------------------------------
+// Every building entrance (and every Grand Garage car door) keeps a clear corridor from its wall straight out to the road
+// edge. The corridor is wider than the door itself: the whole entrance structure (frame + canopy / portal / fins) plus
+// DOOR_PAD on each side. Trees are removed from it; bus shelters and lamps slide along the road out of it (shelters
+// toward a junction); district gateway posts, street-name boards and dead-end boards slide forward or back until clear.
+const ENTRANCE_HALF = [10, 8.6, 11.3];          // half-width of the whole entrance structure, by door style (canopy / portal / fins)
+const DOOR_PAD = 2.2;                           // extra clear margin each side of the entrance
+const GARAGE_CLEAR_HALF = GARAGE_DOOR_W / 2 + 2;
+function doorCorridorOfBuilding(s) {
+  const S = ROAD_SPACING, D = s.door, half = ENTRANCE_HALF[D.style] + DOOR_PAD, hw = (s.w + 4) / 2, hd = (s.d + 4) / 2;
+  const bI = Math.floor(s.x / S), bJ = Math.floor(s.z / S);
+  if (D.face === 0) { const c = s.x + D.off, g = (bJ + 1) * S; return { rAxis: 'z', g, side: -1, a0: c - half, a1: c + half, minX: c - half, maxX: c + half, minZ: s.z + hd, maxZ: g - AVE_HALF }; }
+  if (D.face === 1) { const c = s.x - D.off, g = bJ * S;       return { rAxis: 'z', g, side: 1,  a0: c - half, a1: c + half, minX: c - half, maxX: c + half, minZ: g + AVE_HALF, maxZ: s.z - hd }; }
+  if (D.face === 2) { const c = s.z - D.off, g = (bI + 1) * S; return { rAxis: 'x', g, side: -1, a0: c - half, a1: c + half, minX: s.x + hw, maxX: g - AVE_HALF, minZ: c - half, maxZ: c + half }; }
+  const c = s.z + D.off, g = bI * S;                             return { rAxis: 'x', g, side: 1,  a0: c - half, a1: c + half, minX: g + AVE_HALF, maxX: s.x - hw, minZ: c - half, maxZ: c + half };
+}
+function doorCorridorOfGarage(f) {   // car entrance is on the -Z (road) side
+  const half = GARAGE_CLEAR_HALF, g = Math.floor(f.z / ROAD_SPACING) * ROAD_SPACING;
+  return { rAxis: 'z', g, side: 1, a0: f.x - half, a1: f.x + half, minX: f.x - half, maxX: f.x + half, minZ: g + AVE_HALF, maxZ: f.z - GARAGE_D / 2 };
+}
+const doorRectCache = new Map();
+let detailedDoorIndex = null;
+function doorRectsInBlock(bi, bj) {
+  const key = bi + ',' + bj;
+  let list = doorRectCache.get(key);
+  if (list) return list;
+  if (!detailedDoorIndex) {
+    detailedDoorIndex = new Map();
+    const add = (x, z, rect) => { const k = Math.floor(x / ROAD_SPACING) + ',' + Math.floor(z / ROAD_SPACING); let a = detailedDoorIndex.get(k); if (!a) detailedDoorIndex.set(k, a = []); a.push(rect); };
+    for (const s of cityMapSpecs) add(s.x, s.z, doorCorridorOfBuilding(s));     // hand-placed district buildings
+    for (const f of dealerShops) add(f.x, f.z, doorCorridorOfGarage(f));         // Grand Garage showrooms
+  }
+  list = (detailedDoorIndex.get(key) || []).slice();
+  const r = infillAt(bi, bj);                                                    // the infill tower of this block, if any
+  if (r) list.push(doorCorridorOfBuilding(r));
+  doorRectCache.set(key, list);
+  return list;
+}
+function doorBlockedAt(x, z, pad = 0) {   // is this ground point inside any doorway corridor?
+  const bi = Math.floor(x / ROAD_SPACING), bj = Math.floor(z / ROAD_SPACING);
+  if (bi < -BLOCK_N || bi >= BLOCK_N || bj < -BLOCK_N || bj >= BLOCK_N) return false;
+  for (const r of doorRectsInBlock(bi, bj)) if (x > r.minX - pad && x < r.maxX + pad && z > r.minZ - pad && z < r.maxZ + pad) return true;
+  return false;
+}
+function doorSpansForRoad(axis, gi, c) {  // door corridors (both sides) that face road (axis, gi) within its along-road block c
+  const g = gi * ROAD_SPACING, out = [];
+  for (const bs of [gi - 1, gi]) for (const r of (axis === 'x' ? doorRectsInBlock(bs, c) : doorRectsInBlock(c, bs))) if (r.rAxis === axis && r.g === g) out.push(r);
+  return out;
+}
+function freeSpot(q0, lo, hi, blocked, half) {   // nearest q to q0 inside [lo, hi] whose +/-half span touches none of the blocked [a, b] intervals
+  q0 = Math.max(lo, Math.min(hi, q0));
+  const ok = q => !blocked.some(([a, b]) => q + half > a && q - half < b);
+  for (let d = 0; d <= hi - lo + 0.5; d += 0.5) {
+    if (q0 + d <= hi && ok(q0 + d)) return q0 + d;
+    if (d > 0 && q0 - d >= lo && ok(q0 - d)) return q0 - d;
+  }
+  return null;
+}
+
 // Furniture positions along road line g (a constant x or z) for along-road coordinates in [lo, hi).
 // One lamp per block on avenues (every second block on local roads); a bus stop in every second avenue block.
+// Shelters and lamps keep out of every doorway corridor: the shelter slides along the block toward a junction until it
+// clears them; a lamp is nudged to the nearest free spot. Computed once per road block and cached.
+const furnBlockCache = new Map();
+function furnBlock(axis, gi, c) {
+  const key = axis + gi + ',' + c;
+  let r = furnBlockCache.get(key);
+  if (r) return r;
+  r = { stop: null, poles: [] };
+  furnBlockCache.set(key, r);
+  const a = c * ROAD_SPACING, rec = roadSegs.get(segKey(axis, gi, c));
+  if (rec && rec.k === 1) return r;                                                   // closed road: no lamps, no shelters
+  const doors = doorSpansForRoad(axis, gi, c).map(d => [d.a0, d.a1]);
+  if (rec) {                                                                          // dead-end stubs: a couple of lamps along the road that exists
+    const add = (from, len, sgn) => { for (const d of [18, len - 14]) if (d >= 18 && d <= len - 10) { const q = from + sgn * d; if (!doors.some(([p0, p1]) => q + 1.5 > p0 && q - 1.5 < p1)) r.poles.push(q); } };
+    if (rec.k === 2 || rec.k === 4) add(a + AVE_HALF, rec.a, 1);
+    if (rec.k === 3 || rec.k === 4) add(a + ROAD_SPACING - AVE_HALF, rec.b, -1);
+    return r;
+  }
+  const l0 = a + AVE_HALF + CORNER_PAD, l1 = a + ROAD_SPACING - AVE_HALF - CORNER_PAD, mid = (l0 + l1) / 2;
+  const stop = (((c % BUS_STOP_EVERY) + BUS_STOP_EVERY) % BUS_STOP_EVERY === 0);   // a shelter pair in every 3rd block = 630 units apart
+  const SE = SHELTER_LEN / 2 + 2.5;                                                   // shelter + its round bus-stop sign
+  if (stop) r.stop = freeSpot(mid, l0 + SE, l1 - SE, doors, SE);                     // null only if doorways leave no room at all
+  const blocked = doors.slice();
+  if (r.stop !== null) blocked.push([r.stop - SHELTER_LEN / 2 - 1, r.stop + SHELTER_LEN / 2 + 1]);
+  for (const t of [0.12, 0.5, 0.88]) {                                                // three lamps per block, one beside the shelter if there is one
+    const q0 = (t === 0.5 && r.stop !== null) ? r.stop + SHELTER_LEN / 2 + 3.5 : l0 + (l1 - l0) * t;
+    const q = freeSpot(q0, l0, l1, blocked, 1.5);
+    if (q !== null) { r.poles.push(q); blocked.push([q - 4, q + 4]); }
+  }
+  return r;
+}
 function furnitureAlong(g, lo, hi, axis = 'x') {
   const out = { poles: [], stops: [], avenue: true }, gi = Math.round(g / ROAD_SPACING);
   for (let a = Math.floor(lo / ROAD_SPACING) * ROAD_SPACING - ROAD_SPACING; a < hi; a += ROAD_SPACING) {
     if (a < -5180 || a + ROAD_SPACING > 5180) continue;
-    const c = Math.round(a / ROAD_SPACING), rec = roadSegs.get(segKey(axis, gi, c));
-    if (rec && rec.k === 1) continue;                                                   // closed road: no lamps, no shelters
-    const l0 = a + AVE_HALF + CORNER_PAD, l1 = a + ROAD_SPACING - AVE_HALF - CORNER_PAD;
-    if (rec) {                                                                          // dead-end stubs: a couple of lamps along the road that exists
-      const add = (from, len, sgn) => { for (const d of [18, len - 14]) if (d >= 18 && d <= len - 10) { const q = from + sgn * d; if (q >= lo && q < hi) out.poles.push(q); } };
-      if (rec.k === 2 || rec.k === 4) add(a + AVE_HALF, rec.a, 1);
-      if (rec.k === 3 || rec.k === 4) add(a + ROAD_SPACING - AVE_HALF, rec.b, -1);
-      continue;
-    }
-    const mid = (l0 + l1) / 2;
-    const stop = (((c % BUS_STOP_EVERY) + BUS_STOP_EVERY) % BUS_STOP_EVERY === 0);   // a shelter pair in every 3rd block = 630 units apart
-    if (stop && mid >= lo && mid < hi) out.stops.push(mid);
-    for (const t of [0.12, 0.5, 0.88]) {                                              // three lamps per block, one beside the shelter if there is one
-      const q = l0 + (l1 - l0) * t + (t === 0.5 && stop ? SHELTER_LEN / 2 + 3.5 : 0);
-      if (q >= lo && q < hi) out.poles.push(q);
-    }
+    const f = furnBlock(axis, gi, Math.round(a / ROAD_SPACING));
+    if (f.stop !== null && f.stop >= lo && f.stop < hi) out.stops.push(f.stop);
+    for (const q of f.poles) if (q >= lo && q < hi) out.poles.push(q);
   }
   return out;
+}
+
+// ---- District gateways + DEAD END boards: registered here, once door corridors and shelters are known -------------
+// The gateway's two posts stand just outside the kerb on both sides of the road. Starting from the middle of the block
+// they slide forward or back along the road until neither post is in a doorway corridor or inside a bus shelter.
+for (const d of districtDefs) {
+  const S = ROAD_SPACING, ax = Math.max(-5040, Math.min(5040, Math.round(d[1] / S) * S)), az = Math.max(-5040, Math.min(5040, Math.round(d[2] / S) * S));
+  const alongZ = Math.abs(ax - d[1]) <= Math.abs(az - d[2]);
+  let gx = alongZ ? ax : Math.floor(d[1] / S) * S + S / 2, gz = alongZ ? Math.floor(d[2] / S) * S + S / 2 : az;
+  const rAxis = alongZ ? 'x' : 'z', gi = (alongZ ? ax : az) / S, c = Math.floor((alongZ ? d[2] : d[1]) / S), a = c * S;
+  const blocked = doorSpansForRoad(rAxis, gi, c).map(r => [r.a0, r.a1]);
+  for (const q of furnitureAlong(gi * S, a, a + S, rAxis).stops) blocked.push([q - SHELTER_LEN / 2 - 2.5, q + SHELTER_LEN / 2 + 2.5]);
+  const free = freeSpot(alongZ ? gz : gx, a + AVE_HALF + CORNER_PAD + 2, a + S - AVE_HALF - CORNER_PAD - 2, blocked, 1.7);
+  if (free !== null) { if (alongZ) gz = free; else gx = free; }
+  registerSign(d[0], gx, gz, DISTRICT_POLE_OFFSET * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x');
+}
+for (const e of deadEnds) {           // "DEAD END" board beside the entrance side of the road, facing the traffic that arrives
+  const S = ROAD_SPACING, off = AVE_HALF + 3.2, back0 = e.q - e.dir * 9, c = Math.floor(e.q / S);
+  const doors = doorSpansForRoad(e.axis, e.i, c).filter(r => r.side === 1).map(r => [r.a0, r.a1]);   // the board stands on the (+) side
+  const lo = e.dir === 1 ? Math.max(back0 - 14, c * S + AVE_HALF + 3) : e.q + 3, hi = e.dir === 1 ? e.q - 3 : Math.min(back0 + 14, (c + 1) * S - AVE_HALF - 3);
+  const slid = freeSpot(back0, lo, hi, doors, 1.5), back = slid === null ? back0 : slid;
+  registerSign('DEAD END', e.axis === 'x' ? e.g + off : back, e.axis === 'x' ? back : e.g + off, 7.5, 0xb3261e, STREET_SIGN_POLE_HEIGHT - 1.1, 'street', e.axis === 'x' ? 'z' : 'x');
 }
 
 function buildRoads(cx, cz, group, asphaltRecs) {
@@ -1976,17 +2067,23 @@ function buildChunkContent(cx, cz) {
       board.rotation.y = axis === 'x' ? Math.PI / 2 : 0;
       board.position.set(x, STREET_SIGN_POLE_HEIGHT - 1.1, z); group.add(board);
     };
+    const signSlide = (axis, gi, m) => {                              // slide a name board along its road, clear of every doorway on its (+) side
+      const c = Math.floor(m / ROAD_SPACING), a = c * ROAD_SPACING;
+      const doors = doorSpansForRoad(axis, gi, c).filter(r => r.side === 1).map(r => [r.a0, r.a1]);
+      const q = freeSpot(m, a + AVE_HALF + CORNER_PAD + 2, a + ROAD_SPACING - AVE_HALF - CORNER_PAD - 2, doors, 3.5);
+      return q === null ? m : q;
+    };
     const SIGN_AT = ROAD_SPACING * 0.75;                                // 3/4 along each block: clear of the middle where garage entrances / shelters sit
     const firstMid = lo => (Math.ceil((lo - SIGN_AT) / ROAD_SPACING) * ROAD_SPACING) + SIGN_AT;   // first sign position >= lo
     for (let gx = Math.ceil(x0 / ROAD_SPACING) * ROAD_SPACING; gx < x1 && gx >= -5180 && gx <= 5180; gx += ROAD_SPACING)
       for (let m = firstMid(z0); m < z1 && Math.abs(m) < 5180; m += ROAD_SPACING) {
         if (!roadLive('x', Math.round(gx / ROAD_SPACING), m, 6)) continue;      // no name board beside a closed road
-        addStreetNameSign(streetName('x', Math.round(gx / ROAD_SPACING)), gx + SIGN_OFF, m, 'x');
+        addStreetNameSign(streetName('x', Math.round(gx / ROAD_SPACING)), gx + SIGN_OFF, signSlide('x', Math.round(gx / ROAD_SPACING), m), 'x');
       }
     for (let gz = Math.ceil(z0 / ROAD_SPACING) * ROAD_SPACING; gz < z1 && gz >= -5180 && gz <= 5180; gz += ROAD_SPACING)
       for (let m = firstMid(x0); m < x1 && Math.abs(m) < 5180; m += ROAD_SPACING) {
         if (!roadLive('z', Math.round(gz / ROAD_SPACING), m, 6)) continue;
-        addStreetNameSign(streetName('z', Math.round(gz / ROAD_SPACING)), m, gz + SIGN_OFF, 'z');
+        addStreetNameSign(streetName('z', Math.round(gz / ROAD_SPACING)), signSlide('z', Math.round(gz / ROAD_SPACING), m), gz + SIGN_OFF, 'z');
       }
   });
 }
