@@ -6,43 +6,50 @@ window.tilSupabase = supabase; // Shared client for later game features; publish
 
 const style = document.createElement('style');
 style.textContent = `
-#tilAccountShade{position:fixed;inset:0;z-index:20000;background:rgba(8,12,10,.22);backdrop-filter:blur(5px) saturate(1.12);display:none;align-items:center;justify-content:center;padding:2vh 2vw;font:14px/1.45 "DM Sans",system-ui,sans-serif;color:#f8fafc}
+#tilAccountShade{position:fixed;inset:0;z-index:20000;background:rgba(8,12,10,.10);display:none;align-items:center;justify-content:center;padding:2vh 2vw;font:14px/1.45 \"DM Sans\",system-ui,sans-serif;color:#f8fafc}
 #tilAccountShade.open{display:flex}
-#tilAccountBox{position:relative;width:80vw;height:80vh;max-width:1500px;max-height:1000px;min-width:min(94vw,360px);overflow:auto;background:linear-gradient(135deg,rgba(230,213,151,.22),rgba(105,100,58,.20));backdrop-filter:blur(22px) saturate(1.28);-webkit-backdrop-filter:blur(22px) saturate(1.28);border:1px solid rgba(255,255,235,.42);border-radius:22px;padding:clamp(16px,2vw,30px);box-shadow:0 24px 80px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.22)}
+#tilAccountBox{position:relative;width:80vw;height:80vh;max-width:1500px;max-height:1000px;min-width:min(94vw,360px);overflow:auto;background:linear-gradient(145deg,rgba(255,255,255,.26),rgba(255,255,255,.10));backdrop-filter:blur(26px) saturate(1.35);-webkit-backdrop-filter:blur(26px) saturate(1.35);border:1px solid rgba(255,255,255,.38);border-radius:26px;padding:clamp(16px,2vw,30px);box-shadow:0 20px 60px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.35);scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.55) transparent}
+#tilAccountBox h2{text-shadow:0 1px 3px rgba(0,0,0,.35)}
+#tilAccountBox::-webkit-scrollbar{width:10px}#tilAccountBox::-webkit-scrollbar-thumb{background:rgba(255,255,255,.5);border-radius:10px;border:2px solid transparent;background-clip:padding-box}#tilAccountBox::-webkit-scrollbar-track{background:transparent}
 #tilAccountBox h2{margin:0 48px 5px 0;font-size:clamp(22px,2vw,30px)}
-#tilAccountBox p{color:#fff;margin:7px 0 16px}
-#tilAccountBox label{display:block;color:#dbe4f0;font-size:12px;font-weight:700;margin:12px 0 5px}
-#tilAccountBox input,#tilAccountBox select{box-sizing:border-box;width:100%;border:1px solid #344256;border-radius:10px;background:rgba(42,48,31,.42);backdrop-filter:blur(10px);color:#fff;padding:12px;font:inherit;outline:none}
-#tilAccountBox input:focus{border-color:#8799ff}
+#tilAccountBox p{color:#fff;margin:7px 0 16px;text-shadow:0 1px 2px rgba(0,0,0,.3)}
+#tilAccountBox label{display:block;color:#f1f5f9;font-size:12px;font-weight:700;margin:12px 0 5px;text-shadow:0 1px 2px rgba(0,0,0,.3)}
+#tilAccountBox input,#tilAccountBox select{box-sizing:border-box;width:100%;border:1px solid rgba(255,255,255,.32);border-radius:12px;background:rgba(30,34,24,.34);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;padding:12px;font:inherit;outline:none}
+#tilAccountBox input::placeholder{color:rgba(255,255,255,.62)}
+#tilAccountBox input:focus,#tilAccountBox select:focus{border-color:#3fd58a;box-shadow:0 0 0 2px rgba(63,213,138,.25)}
 #tilAccountBox .tilAccButtons{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
-#tilAccountBox button{border:0;border-radius:10px;padding:11px 14px;font:700 13px "DM Sans",system-ui;cursor:pointer;background:#0916d5;color:white}
-#tilAccountBox button.secondary{background:#263449;color:#e5edf8}
-#tilAccountBox button.close{position:absolute;right:17px;top:15px;padding:5px 11px;background:transparent;color:#cbd5e1;font-size:27px}
-#tilAccountMsg{margin-top:12px;min-height:20px;color:#f5d86a;overflow-wrap:anywhere}
-#tilAccountId{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:13px;background:linear-gradient(120deg,rgba(8,105,63,.42),rgba(9,22,213,.18));border:1px solid rgba(101,230,163,.58);color:#65e6a3;font-size:clamp(16px,1.8vw,23px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+#tilAccountBox button{border:0;border-radius:11px;padding:11px 16px;font:700 13px \"DM Sans\",system-ui;cursor:pointer;background:#1a8a4e;color:white;box-shadow:0 2px 8px rgba(0,0,0,.16);transition:background .15s,transform .1s}
+#tilAccountBox button:hover{background:#1fa05b}#tilAccountBox button:active{transform:scale(.97)}
+#tilAccountBox button.secondary{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.34);color:#fff;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#tilAccountBox button.secondary:hover{background:rgba(255,255,255,.28)}
+#tilAccountBox button.close{position:absolute;right:17px;top:15px;width:38px;height:38px;padding:0;display:grid;place-items:center;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.28);border-radius:12px;color:#fff;font-size:24px;line-height:1;box-shadow:none}
+#tilAccountBox button.close:hover{background:rgba(0,0,0,.42)}
+#tilAccountMsg{margin-top:12px;min-height:20px;color:#ffe9a0;text-shadow:0 1px 2px rgba(0,0,0,.4);overflow-wrap:anywhere}
+#tilAccountId{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:16px;background:rgba(40,46,32,.34);backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);border:1px solid rgba(120,240,175,.45);color:#8ff0bd;font-size:clamp(16px,1.8vw,23px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere;box-shadow:0 4px 14px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.18)}
 #tilPlayerIdentity{display:flex;flex-direction:column;gap:5px;min-width:0}
 #tilPlayerName{display:block;color:#f5fff9;font-size:clamp(16px,1.45vw,20px);font-weight:850;letter-spacing:0;line-height:1.2;overflow-wrap:anywhere}
 #tilPlayerIdValue{display:block;color:#65e6a3;font-size:clamp(15px,1.65vw,22px);font-weight:900;letter-spacing:.07em;overflow-wrap:anywhere}
 
-#tilAccountId button{flex:none;background:#126b43;padding:9px 12px}
+#tilAccountId button{flex:none;padding:9px 13px}
 .tilAccCards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:max-content;align-items:start;align-content:start;gap:10px;margin-top:12px}
-.tilAccCard{align-self:start;height:max-content;border:1px solid rgba(255,255,255,.34);border-radius:13px;overflow:hidden;min-width:0;box-shadow:0 5px 16px rgba(0,0,0,.13),inset 0 1px 0 rgba(255,255,255,.16);backdrop-filter:blur(13px) saturate(1.2);-webkit-backdrop-filter:blur(13px) saturate(1.2)}
-.tilAccCardHead{width:100%;display:flex;align-items:center;gap:13px;text-align:left;padding:9px 10px;background:transparent;color:#fff;border:0;border-radius:0;font:inherit;cursor:pointer;min-height:52px}
-.tilAccIcon{width:27px;height:27px;display:grid;place-items:center;flex:none;border-radius:9px;background:rgba(255,255,255,.19);font-size:17px}
+.tilAccCard{align-self:start;height:max-content;background:rgba(52,52,38,.34)!important;border:1px solid rgba(255,255,255,.26);border-radius:18px;overflow:hidden;min-width:0;box-shadow:0 6px 18px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.20);backdrop-filter:blur(14px) saturate(1.25);-webkit-backdrop-filter:blur(14px) saturate(1.25);transition:background .15s,border-color .15s}
+.tilAccCard:hover{background:rgba(62,62,46,.42)!important;border-color:rgba(255,255,255,.38)}
+.tilAccCardHead{width:100%;display:flex;align-items:center;gap:13px;text-align:left;padding:11px 12px;background:transparent!important;color:#fff;border:0!important;border-radius:0;font:inherit;cursor:pointer;min-height:56px;box-shadow:none!important}
+.tilAccIcon{width:30px;height:30px;display:grid;place-items:center;flex:none;border-radius:10px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.2);font-size:17px}
 .tilAccCardTitle{font-size:clamp(12px,1vw,15px);font-weight:900;display:block}
-.tilAccSummary{display:block;font-size:11px;margin-top:4px;opacity:.88;overflow-wrap:anywhere}
+.tilAccSummary{display:block;font-size:11px;font-weight:600;margin-top:4px;opacity:.95;overflow-wrap:anywhere}
 .tilAccChevron{margin-left:auto;font-size:17px;opacity:.9}
-.tilAccCardBody{padding:0 10px 10px;border-top:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.10)}
-.tilAccDetail{padding:10px 0;border-bottom:1px solid rgba(255,255,255,.13);font-size:13px;overflow-wrap:anywhere}
+.tilAccCardBody{padding:0 12px 12px;border-top:1px solid rgba(255,255,255,.22);background:rgba(20,22,14,.22);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.tilAccDetail{padding:10px 0;border-bottom:1px solid rgba(255,255,255,.16);font-size:13px;overflow-wrap:anywhere}
 .tilAccDetail:last-child{border-bottom:0}
-.tilAccMuted{opacity:.78;font-size:12px}
+.tilAccMuted{opacity:.82;font-size:12px}
 .tilAccTableWrap{overflow-x:auto;margin-top:8px}
 .tilAccTable{width:100%;border-collapse:collapse;font-size:12px;min-width:440px}
-.tilAccTable th,.tilAccTable td{text-align:left;padding:9px 7px;border-bottom:1px solid rgba(255,255,255,.14)}
-.tilAccPill{display:inline-block;padding:3px 8px;border-radius:30px;background:rgba(255,255,255,.17);font-size:11px;font-weight:800}
+.tilAccTable th,.tilAccTable td{text-align:left;padding:9px 7px;border-bottom:1px solid rgba(255,255,255,.18)}
+.tilAccPill{display:inline-block;padding:3px 9px;border-radius:30px;background:rgba(26,138,78,.75);border:1px solid rgba(255,255,255,.25);font-size:11px;font-weight:800}
 .tilAccMessage{padding:11px 0;border-bottom:1px solid rgba(255,255,255,.14)}
 .tilAccMessage:last-child{border-bottom:0}
-@media(max-width:700px){#tilAccountShade{padding:8px}#tilAccountBox{width:96vw;height:90vh;max-height:90vh;padding:15px;border-radius:17px}.tilAccCards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tilAccCardHead{min-height:52px;padding:8px}.tilAccIcon{width:26px;height:26px}.tilAccCardBody{padding:0 9px 9px}.tilAccCardTitle{font-size:12px}.tilAccSummary{font-size:10px}}
+@media(max-width:700px){#tilAccountShade{padding:8px}#tilAccountBox{width:96vw;height:90vh;max-height:90vh;padding:15px;border-radius:20px}.tilAccCards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tilAccCardHead{min-height:52px;padding:8px}.tilAccIcon{width:26px;height:26px}.tilAccCardBody{padding:0 9px 9px}.tilAccCardTitle{font-size:12px}.tilAccSummary{font-size:10px}}
 @media(min-width:701px) and (max-width:1050px){#tilAccountBox{width:90vw}.tilAccCards{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}}
 `;
 document.head.appendChild(style);
