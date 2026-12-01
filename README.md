@@ -82,3 +82,10 @@ The SQL migration assumes the existing `player_finances` table has `user_id` and
 - The wallet card reads the existing `wallet_accounts` deposited and earned balance fields and is prepared to show recent rows from `wallet_transactions` when that table is installed.
 - Mailbox and offer cards are prepared to read `til_player_messages` and `til_player_offers`. Those message/offer tables and the voucher wallet backend are not created by this UI update; install the forthcoming wallet/voucher database migration before expecting live messages, unread counts, transaction history or voucher redemption.
 - Missing optional tables are handled by the existing account data loader without preventing the player from signing in or loading their saved character.
+
+
+## Account dashboard visual update (v0.90)
+- Account window uses a translucent, frosted-glass treatment designed to reveal the Lagos game world behind it.
+- Account sections use compact, independently expandable colour-tinted cards (four columns on wide screens, three on medium screens, two on mobile).
+- Player name and Player ID remain at the top, with the copy control.
+- Wallet voucher redemption interface remains part of the wallet card.
