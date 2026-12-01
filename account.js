@@ -54,6 +54,27 @@ style.textContent = `
 `;
 document.head.appendChild(style);
 
+// Glass override: appended LAST and marked !important so no other stylesheet on the page can turn the panel solid green again.
+const glassStyle = document.createElement('style');
+glassStyle.id = 'tilAccountGlass';
+glassStyle.textContent = `
+html body #tilAccountShade{background:rgba(8,12,10,.06)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html body #tilAccountShade #tilAccountBox{background:linear-gradient(145deg,rgba(255,255,255,.24),rgba(255,255,255,.08))!important;backdrop-filter:blur(26px) saturate(1.35)!important;-webkit-backdrop-filter:blur(26px) saturate(1.35)!important;border:1px solid rgba(255,255,255,.40)!important;border-radius:26px!important;box-shadow:0 20px 60px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.38)!important;color:#fff!important}
+html body #tilAccountShade #tilAccountBox::before,html body #tilAccountShade #tilAccountBox::after{background:transparent!important}
+html body #tilAccountShade #tilAccountBox h2,html body #tilAccountShade #tilAccountBox p{color:#fff!important;text-shadow:0 1px 3px rgba(0,0,0,.4)}
+html body #tilAccountShade #tilAccountBox #tilAccountId{background:rgba(40,46,32,.30)!important;backdrop-filter:blur(14px) saturate(1.2)!important;-webkit-backdrop-filter:blur(14px) saturate(1.2)!important;border:1px solid rgba(140,245,190,.50)!important;box-shadow:0 4px 14px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.2)!important}
+html body #tilAccountShade #tilAccountBox .tilAccCard,html body #tilAccountShade #tilAccountBox article{background:rgba(52,52,38,.30)!important;background-image:none!important;border:1px solid rgba(255,255,255,.28)!important;border-radius:18px!important;backdrop-filter:blur(14px) saturate(1.25)!important;-webkit-backdrop-filter:blur(14px) saturate(1.25)!important;box-shadow:0 6px 18px rgba(0,0,0,.14),inset 0 1px 0 rgba(255,255,255,.22)!important}
+html body #tilAccountShade #tilAccountBox .tilAccCard:hover{background:rgba(64,64,48,.40)!important}
+html body #tilAccountShade #tilAccountBox .tilAccCardHead{background:transparent!important;background-image:none!important;border:0!important;box-shadow:none!important;color:#fff!important}
+html body #tilAccountShade #tilAccountBox .tilAccCardBody{background:rgba(20,22,14,.20)!important;border-top:1px solid rgba(255,255,255,.22)!important;backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important}
+html body #tilAccountShade #tilAccountBox .tilAccIcon{background:rgba(255,255,255,.16)!important;border:1px solid rgba(255,255,255,.22)!important}
+html body #tilAccountShade #tilAccountBox button:not(.tilAccCardHead):not(.secondary):not(.close){background:#1a8a4e!important;color:#fff!important;border:0!important}
+html body #tilAccountShade #tilAccountBox button.secondary{background:rgba(255,255,255,.18)!important;border:1px solid rgba(255,255,255,.34)!important;color:#fff!important;backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important}
+html body #tilAccountShade #tilAccountBox button.close{background:rgba(0,0,0,.28)!important;border:1px solid rgba(255,255,255,.30)!important;color:#fff!important}
+html body #tilAccountShade #tilAccountBox input,html body #tilAccountShade #tilAccountBox select{background:rgba(30,34,24,.32)!important;border:1px solid rgba(255,255,255,.32)!important;color:#fff!important}
+`;
+document.head.appendChild(glassStyle);
+
 const shade = document.createElement('div');
 shade.id = 'tilAccountShade';
 shade.innerHTML = `
