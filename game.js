@@ -2664,6 +2664,7 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
 }
 let dealerCatalogue = [], dealerDisplayGroups = [], displayVehicles = [], parkedVehicles = [], activeVehicle = null, vehicleSpeed = 0;
 let headlightsOn = false, vehSteer = 0, vehPrevYaw = 0, vehBraking = false;
+const TYRE_LOCK = Math.PI / 6, WHEEL_LOCK = Math.PI * 2;   // front tyres turn 30 degrees each way while the steering wheel turns a full 360 degrees each way (720 lock to lock)
 // Chase camera: sits behind the car and keeps whatever angle the player drags to, while following the car's turns.
 function chaseCamBehind(yaw) { lookAngle = yaw + Math.PI; vehPrevYaw = yaw; }
 // Two real spot lights shared by whichever car is being driven (created once, so turning them on never recompiles shaders).
@@ -4109,7 +4110,8 @@ function animate() {
     vehicleSpeed *= Math.pow(0.985, frameDt * 60);
     vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
     const prevYaw = player.rotation.y;
-    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * 0.3 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // turning rate cut by 40% again
+    vehSteer += ((-side * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y += (vehSteer / TYRE_LOCK) * frameDt * 0.3 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // turning rate cut by 40% again
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -4139,12 +4141,11 @@ function animate() {
     if (wh) {
       const roll = (vehicleSpeed / VEHICLE_SCALE) / wh.radius * frameDt;
       for (const w of wh.spin) w.rotation.x += roll;
-      vehSteer += ((-side * 0.5) - vehSteer) * Math.min(1, frameDt * 2.4);   // front wheels / steering wheel turn 40% slower
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
     activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
     activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
-    activeVehicle.root.userData.setSteer?.(vehSteer * 3.2);              // steering wheel turns about 90 degrees at full lock
+    activeVehicle.root.userData.setSteer?.(vehSteer * (WHEEL_LOCK / TYRE_LOCK));   // steering wheel: 360 degrees each way when the tyres are at 30 degrees
     // lamps: headlights (H), brake lights (braking), reverse lamps
     activeVehicle.root.userData.setLights?.({ head: headlightsOn, brake: vehBraking, reverse: vehicleSpeed < -0.3 });
     {
