@@ -96,7 +96,11 @@ export function makeGLECoupe(color = 0x234f83) {
   for (const sg of [-1, 1]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), chrome); e.rotation.x = Math.PI / 2; e.position.set(sg * 0.55, 0.43, -2.50); root.add(e); }
 
   // ---- mirrors ----
-  for (const sg of [-1, 1]) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), paint); m.scale.set(1.0, 0.8, 1.6); m.position.set(sg * 1.07, 1.12, 0.78); root.add(m); }
+  for (const sg of [-1, 1]) {
+    root.add(box(0.15, 0.035, 0.07, paint, sg * 1.02, 1.085, 0.90));              // mirror arm, bolted to the door top by the A-pillar
+    root.add(box(0.10, 0.12, 0.22, paint, sg * 1.115, 1.13, 0.82));               // mirror housing
+    root.add(box(0.09, 0.10, 0.012, chrome, sg * 1.115, 1.13, 0.706));            // mirror glass, facing the driver
+  }
 
   // ---- wheels: wide tyres + multi-spoke rims, with dark arch discs behind them ----
   const wheelR = 0.40, wheelW = 0.32;
@@ -151,29 +155,87 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
     return m;
   };
-  let interior = null, occupied = false, steerSpin = null, steerAngle = 0;
+  // ---- instrument cluster: tachometer + speedometer face (drawn once on a canvas), live needles and a digital readout ----
+  const makeClusterFace = () => {
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 192;
+    const c = cv.getContext('2d');
+    c.fillStyle = '#04070a'; c.fillRect(0, 0, 512, 192);
+    const dial = (cx, cy, r, max, step, fmt, redFrom, title) => {
+      c.strokeStyle = '#5d7385'; c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.stroke();
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      for (let v = 0; v <= max + 0.001; v += step / 2) {
+        const major = Math.abs(v % step) < 0.001, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom;
+        const r0 = r - (major ? 15 : 8);
+        c.strokeStyle = red ? '#ff4636' : '#e8eef2'; c.lineWidth = major ? 3 : 1.5;
+        c.beginPath(); c.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); c.lineTo(cx + Math.sin(a) * (r - 2), cy - Math.cos(a) * (r - 2)); c.stroke();
+        if (major) { c.fillStyle = red ? '#ff7a6c' : '#f4f8fa'; c.font = 'bold 14px sans-serif'; c.fillText(fmt(v), cx + Math.sin(a) * (r - 28), cy - Math.cos(a) * (r - 28)); }
+      }
+      c.fillStyle = '#8fa6b8'; c.font = 'bold 12px sans-serif'; c.fillText(title, cx, cy + r * 0.55);
+    };
+    dial(130, 96, 76, 8, 1, v => String(v), 6.5, 'x1000 rpm');
+    dial(382, 96, 76, 120, 20, v => String(v), 999, 'km/h');
+    const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; return t;
+  };
+  const ndl = () => { const geo = new THREE.BoxGeometry(0.005, 0.056, 0.003); geo.translate(0, 0.028, 0); return geo; };
+  let interior = null, occupied = false, steerSpin = null, steerAngle = 0, speedNeedle = null, tachNeedle = null, digiCtx = null, digiTex = null, lastShown = -1, speedKmh = 0;
+  const showSpeed = () => {
+    if (!interior || !speedNeedle) return;
+    speedNeedle.rotation.z = (Math.min(1, speedKmh / 120) * 270 - 135) * Math.PI / 180;       // clockwise as seen by the driver
+    const gear = Math.min(5, Math.floor(speedKmh / 24)), rpm = 0.9 + ((speedKmh - gear * 24) / 24) * 3.0 + gear * 0.2;
+    tachNeedle.rotation.z = (Math.min(1, rpm / 8) * 270 - 135) * Math.PI / 180;
+    const r = Math.round(speedKmh);
+    if (r !== lastShown) {
+      lastShown = r;
+      digiCtx.fillStyle = '#04070a'; digiCtx.fillRect(0, 0, 128, 48);
+      digiCtx.fillStyle = '#7fe3ff'; digiCtx.font = 'bold 30px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
+      digiCtx.fillStyle = '#8fa6b8'; digiCtx.font = 'bold 11px sans-serif'; digiCtx.fillText('km/h', 64, 40);
+      digiTex.needsUpdate = true;
+    }
+  };
   const buildInterior = () => {
     const g = new THREE.Group();
+    const ventMat = new THREE.MeshStandardMaterial({ color: 0x353a40, roughness: 0.6 });
     g.add(box(1.5, 0.03, 2.9, cabinDark, 0, 0.44, -0.1));                       // floor
     g.add(box(1.5, 0.03, 1.2, liner, 0, 1.48, -0.1));                           // head-liner
-    for (const sg of [-1, 1]) g.add(box(0.04, 0.5, 1.7, cabinDark, sg * 0.77, 0.78, 0.05));   // door cards
-    g.add(box(1.56, 0.20, 0.46, cabinDark, 0, 0.98, 0.93));                     // dashboard
-    g.add(box(1.54, 0.05, 0.50, wheelLeather, 0, 1.09, 0.90));                  // dash top pad
-    g.add(box(0.30, 0.26, 1.2, cabinDark, 0, 0.58, 0.05));                      // centre console
-    g.add(box(0.46, 0.17, 0.03, screenMat, 0, 1.05, 0.69));                     // centre display
-    g.add(box(0.40, 0.14, 0.08, cabinDark, 0.4, 1.08, 0.92));                   // instrument binnacle behind the wheel
-    g.add(box(0.34, 0.09, 0.012, screenMat, 0.4, 1.085, 0.875));                // instrument screen
-    g.add(box(0.16, 0.05, 0.05, cabinDark, 0, 1.33, 0.70));                     // rear-view mirror
-    // seats: driver (+x), passenger (-x), rear bench
-    for (const x of [0.4, -0.4]) {
-      g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, -0.1));
-      const back = box(0.5, 0.66, 0.11, leather, x, 0.93, -0.42); back.rotation.x = -0.12; g.add(back);
-      g.add(box(0.28, 0.16, 0.08, leather, x, 1.33, -0.46));                    // head-rest
+    for (const sg of [-1, 1]) {
+      g.add(box(0.04, 0.5, 1.7, cabinDark, sg * 0.77, 0.78, 0.05));            // door cards
+      g.add(box(0.07, 0.07, 0.5, wheelLeather, sg * 0.73, 1.04, 0.05));        // door armrest / window sill
+      g.add(limb([sg * 0.76, 1.08, 1.0], [sg * 0.76, 1.47, 0.48], 0.03, cabinDark));   // A-pillar trim
     }
+    // dashboard: its driver-facing front is at z = 0.62, so the steering wheel (centre z 0.42) sits clear of it
+    g.add(box(1.56, 0.40, 0.52, cabinDark, 0, 0.88, 0.88));                     // body
+    g.add(box(1.54, 0.03, 0.50, wheelLeather, 0, 1.095, 0.89));                 // soft top pad
+    g.add(box(1.50, 0.012, 0.012, leather, 0, 0.90, 0.616));                    // stitched trim along the face
+    g.add(box(0.30, 0.28, 1.2, cabinDark, 0, 0.56, 0.0));                       // centre console
+    g.add(box(0.05, 0.09, 0.12, wheelLeather, 0, 0.72, 0.18));                  // gear selector
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), chrome); knob.position.set(0, 0.78, 0.18); g.add(knob);
+    for (const vx of [0.72, -0.30, -0.72]) g.add(box(0.10, 0.035, 0.012, ventMat, vx, 1.0, 0.614));   // air vents
+    // centre display
+    g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
+    // instrument cluster under a hood, centred on the steering wheel
+    g.add(box(0.46, 0.05, 0.14, cabinDark, 0.4, 1.105, 0.595));                 // hood
+    g.add(box(0.44, 0.17, 0.01, wheelLeather, 0.4, 0.995, 0.619));              // bezel
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
+    face.rotation.y = Math.PI; face.position.set(0.4, 0.995, 0.612); g.add(face);
+    const nMat = new THREE.MeshBasicMaterial({ color: 0xff5a36, toneMapped: false });
+    tachNeedle = new THREE.Mesh(ndl(), nMat); tachNeedle.position.set(0.4 + (0.5 - 130 / 512) * 0.40, 0.995, 0.607); g.add(tachNeedle);
+    speedNeedle = new THREE.Mesh(ndl(), nMat); speedNeedle.position.set(0.4 - (382 / 512 - 0.5) * 0.40, 0.995, 0.607); g.add(speedNeedle);
+    const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; digiCtx = dcv.getContext('2d');
+    digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
+    const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
+    digi.rotation.y = Math.PI; digi.position.set(0.4, 0.955, 0.611); g.add(digi);
+    // seats: driver (+x), passenger (-x), rear bench
+    const seat = (x, z0) => {
+      g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
+      const back = box(0.5, 0.66, 0.11, leather, x, 0.93, z0 - 0.32); back.rotation.x = -0.12; g.add(back);
+      g.add(box(0.28, 0.16, 0.08, leather, x, 1.33, z0 - 0.36));               // head-rest
+    };
+    seat(0.4, 0.0); seat(-0.4, -0.1);
     g.add(box(1.4, 0.14, 0.5, leather, 0, 0.56, -1.1));
     const rb = box(1.4, 0.62, 0.12, leather, 0, 0.9, -1.38); rb.rotation.x = -0.12; g.add(rb);
-    // steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis
-    const col = new THREE.Group(); col.position.set(0.4, 1.0, 0.74); col.rotation.x = 0.38;
+    // steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard
+    const col = new THREE.Group(); col.position.set(0.4, 1.0, 0.42); col.rotation.x = 0.38;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
     const spin = new THREE.Group(); col.add(spin);
     spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
@@ -185,14 +247,13 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     spin.rotation.z = steerAngle; steerSpin = spin; g.add(col);
     // driver (hidden in the driver's own view)
     const driver = new THREE.Group();
-    const torso = box(0.42, 0.52, 0.22, shirt, 0.4, 0.98, -0.3); torso.rotation.x = -0.12; driver.add(torso);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), skin); head.position.set(0.4, 1.36, -0.29); driver.add(head);
-    driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, -0.02));
+    const torso = box(0.42, 0.52, 0.22, shirt, 0.4, 0.98, -0.2); torso.rotation.x = -0.12; driver.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), skin); head.position.set(0.4, 1.36, -0.19); driver.add(head);
+    driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, 0.1));
     for (const sg of [-1, 1]) {
-      const x = 0.4 + sg * 0.22;
-      driver.add(limb([x, 1.18, -0.3], [x + sg * 0.03, 0.98, -0.05], 0.05, shirt));      // upper arm
-      driver.add(limb([x + sg * 0.03, 0.98, -0.05], [0.4 + sg * 0.17, 1.02, 0.70], 0.04, shirt)); // forearm to the wheel
-      driver.add(limb([0.4 + sg * 0.1, 0.66, 0.1], [0.4 + sg * 0.1, 0.5, 0.52], 0.06, trousers)); // leg
+      driver.add(limb([0.4 + sg * 0.21, 1.15, -0.2], [0.4 + sg * 0.22, 0.93, 0.12], 0.05, shirt));    // upper arm
+      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.17, 1.02, 0.40], 0.04, shirt));    // forearm to the wheel
+      driver.add(limb([0.4 + sg * 0.1, 0.66, 0.2], [0.4 + sg * 0.1, 0.5, 0.55], 0.06, trousers));       // leg
     }
     g.add(driver); g.userData.driver = driver;
     g.scale.setScalar(fit.scale); g.position.set(fit.x, fit.y, fit.z);
@@ -212,4 +273,8 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
   };
   // steering wheel angle in radians (positive = left turn)
   root.userData.setSteer = (a) => { steerAngle = -a; if (steerSpin) steerSpin.rotation.z = steerAngle; };
+  // speed in km/h: moves the speedometer and tachometer needles and the digital readout
+  root.userData.setSpeed = (kmh) => { speedKmh = kmh; showSpeed(); };
+  // where the driver's eyes are (car-local metres, already adjusted for `fit`) so the driver camera sits right in any car
+  root.userData.eye = [0.4 * fit.scale + fit.x, 1.30 * fit.scale + fit.y, -0.06 * fit.scale + fit.z];
 }

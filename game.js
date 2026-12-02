@@ -1680,15 +1680,19 @@ for (const e of deadEnds) {           // "DEAD END" board beside the entrance si
 }
 
 // ============================================================================
-// TRAFFIC LIGHTS: one mast (pole + mast arm + signal housing, merged into ONE geometry) and 3 lamps per signal head, instanced per
-// streamed chunk. Every open junction approach gets its own head over the approaching lanes. All lights share ONE clock, so nothing
-// is stored per junction: lamps are recoloured only when the phase changes. Cycle (30 s): one road's go-phase lasts 15 s
-// (12 s green + 3 s yellow) and its red lasts 15 s while the crossing road goes. Change the three constants below to retime.
+// TRAFFIC LIGHTS: junctions with 3 or more roads get one mast per approach (merged into ONE geometry), with a round head
+// (red / amber / green) and a turn-arrow head (left and right arrows, only for turns that lead somewhere). Lamps are instanced per
+// streamed chunk and recoloured only when a phase changes; all junctions share ONE clock, nothing is stored per junction.
+//   CROSSROADS (30 s): each road gets 4 s turn arrows, 8 s green, 3 s amber (= 15 s go-phase), then 15 s red while the other road goes.
+//   T-JUNCTIONS (28 s, one extra phase like real life): stem road 4 s arrows + 6 s green + 3 s amber, then 4 s arrows for the through
+//   road's turns into the stem, then through road 8 s green + 3 s amber.
+// Heads are 30% smaller than before and the masts 30% taller.
 // ============================================================================
-const TL_GREEN = 12, TL_YELLOW = 3;                              // seconds; the other road is RED for TL_GREEN + TL_YELLOW = 15 s
-const TL_CYCLE = 2 * (TL_GREEN + TL_YELLOW);
-const TL_POLE_H = 15.5, TL_HEAD_Y = 13.2, TL_ARM_LEN = AVE_HALF / 2 + 2.5;   // the arm reaches the middle of the approaching lanes
+const TL_SIZE = 0.7, TL_TALL = 1.3;
+const TL_POLE_H = 15.5 * TL_TALL, TL_HEAD_Y = 13.0 * TL_TALL, TL_ARM_LEN = AVE_HALF / 2 + 2.5;   // the arm reaches the middle of the approaching lanes
 const TL_ARM_OUT = 2.5, TL_ZEBRA_MID = 6;                        // pole stands 2.5 beyond the kerb, level with the middle of the zebra
+const TL_HOUSE_H = 6.8 * TL_SIZE, TL_LAMP_R = 0.88 * TL_SIZE, TL_LAMP_DY = [2.2 * TL_SIZE, 0, -2.2 * TL_SIZE];   // red on top, amber, green at the bottom
+const TL_ARROW_Y = TL_HEAD_Y - TL_HOUSE_H / 2 - 0.05 - 1.0, TL_ARROW_DX = 0.78;                              // arrow head hangs under the round head
 function mergeSimple(parts) {   // [[geometry, Matrix4]] -> one indexed geometry (position + normal only)
   const pos = [], nor = [], idx = []; let base = 0;
   for (const [g0, m] of parts) {
@@ -1702,46 +1706,67 @@ function mergeSimple(parts) {   // [[geometry, Matrix4]] -> one indexed geometry
   return out;
 }
 // local frame: approaching traffic travels along +z, the pole is at the origin, the arm reaches toward +x (the road centre).
-// The lamps face the approaching drivers (-z side); the back plate is on the +z side.
+// The lamps face the approaching drivers (-z side); the back plates are on the +z side.
 const tlMastGeo = mergeSimple([
-  [new THREE.CylinderGeometry(0.34, 0.5, TL_POLE_H, 8), new THREE.Matrix4().makeTranslation(0, TL_POLE_H / 2, 0)],
-  [new THREE.CylinderGeometry(0.2, 0.26, TL_ARM_LEN, 6), new THREE.Matrix4().makeTranslation(TL_ARM_LEN / 2, TL_POLE_H - 0.5, 0).multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))],
-  [new THREE.BoxGeometry(2.5, 6.8, 2.0), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0)],                     // signal housing
-  [new THREE.BoxGeometry(2.9, 7.2, 0.25), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 1.05)],                 // back plate
+  [new THREE.CylinderGeometry(0.24, 0.36, TL_POLE_H, 8), new THREE.Matrix4().makeTranslation(0, TL_POLE_H / 2, 0)],
+  [new THREE.CylinderGeometry(0.14, 0.19, TL_ARM_LEN, 6), new THREE.Matrix4().makeTranslation(TL_ARM_LEN / 2, TL_POLE_H - 0.45, 0).multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))],
+  [new THREE.BoxGeometry(0.25, TL_POLE_H - 0.45 - (TL_HEAD_Y + TL_HOUSE_H / 2), 0.25), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, (TL_POLE_H - 0.45 + TL_HEAD_Y + TL_HOUSE_H / 2) / 2, 0)],   // hanger
+  [new THREE.BoxGeometry(2.5 * TL_SIZE, TL_HOUSE_H, 2.0 * TL_SIZE), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0)],                       // round head
+  [new THREE.BoxGeometry(2.9 * TL_SIZE, TL_HOUSE_H + 0.25, 0.25 * TL_SIZE), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0.85 * TL_SIZE)],   // back plate
+  [new THREE.BoxGeometry(3.1, 2.0, 1.2), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_ARROW_Y, 0)],                                                   // arrow head
 ]);
 const tlMastMat = mat(0x2d3338, 0.6, 0.3);
-const tlLampGeo = new THREE.CylinderGeometry(0.88, 0.88, 0.3, 14); tlLampGeo.rotateX(Math.PI / 2); tlLampGeo.translate(0, 0, -1.0);   // sits on the driver-facing side
+const tlLampGeo = new THREE.CylinderGeometry(TL_LAMP_R, TL_LAMP_R, 0.2, 14); tlLampGeo.rotateX(Math.PI / 2); tlLampGeo.translate(0, 0, -1.0 * TL_SIZE);   // on the driver-facing side
+const tlArrowGeo = (() => {   // flat arrow pointing +x; right-turn arrows are the same shape mirrored by the instance
+  const sh = new THREE.Shape(); sh.moveTo(-0.5, -0.15); sh.lineTo(0.05, -0.15); sh.lineTo(0.05, -0.4); sh.lineTo(0.55, 0); sh.lineTo(0.05, 0.4); sh.lineTo(0.05, 0.15); sh.lineTo(-0.5, 0.15); sh.closePath();
+  const g = new THREE.ShapeGeometry(sh); g.translate(0, 0, -0.62); return g;
+})();
 const tlLampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });     // colour comes from the instances
-const TL_LAMP_DY = [2.2, 0, -2.2];                                // red on top, amber in the middle, green at the bottom
+const tlArrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side: THREE.DoubleSide });
 const TL_LIT = [new THREE.Color(0xff2a1a), new THREE.Color(0xffc21a), new THREE.Color(0x27e870)];
 const TL_DIM = [new THREE.Color(0x3a0c08), new THREE.Color(0x3a2c06), new THREE.Color(0x06301a)];
-const tlLampMeshes = new Set();                                   // lamp meshes of the loaded chunks
+const tlLampMeshes = new Set();                                   // lamp + arrow meshes of the loaded chunks
 let tlStage = -1;
-// state per road axis: 0 red, 1 yellow, 2 green. [roads running along z, roads running along x, stage id]
-function tlStates(now = performance.now() / 1000) {
-  const t = now % TL_CYCLE, g = TL_GREEN, y = TL_YELLOW;
-  if (t < g) return [2, 0, 0];
-  if (t < g + y) return [1, 0, 1];
-  if (t < 2 * g + y) return [0, 2, 2];
-  return [0, 1, 3];
+// phase tables: [state of group 0, arrow of group 0, state of group 1, arrow of group 1, stage id]; state 0 red, 1 amber, 2 green
+// crossroads: group 0 = roads along z, group 1 = roads along x.  T-junctions: group 0 = through road, group 1 = the stem.
+function tlCross(t) {
+  if (t < 4) return [0, 1, 0, 0, 0];
+  if (t < 12) return [2, 0, 0, 0, 1];
+  if (t < 15) return [1, 0, 0, 0, 2];
+  if (t < 19) return [0, 0, 0, 1, 3];
+  if (t < 27) return [0, 0, 2, 0, 4];
+  return [0, 0, 1, 0, 5];
 }
-function tlColour(mesh, st) {
-  const ax = mesh.userData.tlAxis;
-  for (let h = 0; h < ax.length; h++) for (let k = 0; k < 3; k++) mesh.setColorAt(h * 3 + k, (k === st[ax[h]] ? TL_LIT : TL_DIM)[k]);
+function tlTee(t) {
+  if (t < 4) return [0, 0, 0, 1, 0];
+  if (t < 10) return [0, 0, 2, 0, 1];
+  if (t < 13) return [0, 0, 1, 0, 2];
+  if (t < 17) return [0, 1, 0, 0, 3];
+  if (t < 25) return [2, 0, 0, 0, 4];
+  return [1, 0, 0, 0, 5];
+}
+function tlStates(now = performance.now() / 1000) { return [tlCross(now % 30), tlTee(now % 28)]; }   // index = junction type (0 crossroads, 1 T)
+function tlColour(mesh, snap) {
+  const meta = mesh.userData.tlMeta, arrow = mesh.userData.tlArrow;
+  for (let i = 0; i < meta.length; i++) {
+    const st = snap[meta[i][0]], g = meta[i][1];
+    if (arrow) mesh.setColorAt(i, st[g * 2 + 1] ? TL_LIT[2] : TL_DIM[2]);
+    else { const s = st[g * 2]; for (let k = 0; k < 3; k++) mesh.setColorAt(i * 3 + k, k === s ? TL_LIT[k] : TL_DIM[k]); }
+  }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 function updateTrafficLights() {
-  const st = tlStates();
-  if (st[2] === tlStage) return;
-  tlStage = st[2];
-  for (const m of tlLampMeshes) tlColour(m, st);
+  const snap = tlStates(), id = snap[0][4] * 10 + snap[1][4];
+  if (id === tlStage) return;
+  tlStage = id;
+  for (const m of tlLampMeshes) tlColour(m, snap);
 }
 
 function buildRoads(cx, cz, group, asphaltRecs) {
   const xMin = cx * CHUNK_SIZE, xMax = xMin + CHUNK_SIZE, zMin = cz * CHUNK_SIZE, zMax = zMin + CHUNK_SIZE;
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
   const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [];
-  const tlMast = [], tlLamp = [], tlAxis = [];   // traffic lights of the junctions in this chunk
+  const tlMast = [], tlLamp = [], tlHeadMeta = [], tlArrow = [], tlArrowMeta = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
   const ZW = WALK_W, ZEBRA_T = 0.15 * 3 * 2;   // zebra: stripes run along the drive direction, ZW long (= red walkway width), 6x the lane-line thickness (3x, then doubled)
   const PAVE_W = WALK_W - 0.24, PAVE_C = 0.24 + PAVE_W / 2;   // red walkway: from the kerb out to the building line
@@ -1906,14 +1931,23 @@ function buildRoads(cx, cz, group, asphaltRecs) {
         const dl = Math.hypot(2 * ex, 2 * ez), da = Math.atan2(ez, ex);
         yellow.push({ x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: -da }, { x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: da });
       }
-      // Traffic lights: one mast per open approach, on the right-hand kerb beside the zebra, arm reaching over the approaching lanes
-      for (const [open, hdx, hdz, along, across] of [[aN, 0, 1, hz, hx], [aS, 0, -1, hz, hx], [aW, 1, 0, hx, hz], [aE, -1, 0, hx, hz]]) {
-        if (!open) continue;
-        const back = along + TL_ZEBRA_MID, side = across + TL_ARM_OUT;
-        const mx = ix - hdx * back - hdz * side, mz = iz - hdz * back + hdx * side, ry = Math.atan2(hdx, hdz);   // right of travel = (-hdz, hdx)
-        tlMast.push({ x: mx, y: 0, z: mz, ry, sx: 1, sy: 1, sz: 1 });
-        for (const dy of TL_LAMP_DY) tlLamp.push({ x: mx + TL_ARM_LEN * Math.cos(ry), y: TL_HEAD_Y + dy, z: mz - TL_ARM_LEN * Math.sin(ry), ry, sx: 1, sy: 1, sz: 1 });
-        tlAxis.push(hdx ? 1 : 0);
+      // Traffic lights: only where 3+ roads meet. One mast per approach on the right-hand kerb beside the zebra, arm over the approaching lanes.
+      if (nOpen >= 3) {
+        const jType = nOpen === 4 ? 0 : 1;   // 0 crossroads, 1 T-junction
+        const openOut = (ox, oz) => (ox === 0 ? (oz < 0 ? aN : aS) : (ox < 0 ? aW : aE));   // is the arm leading away in direction (ox, oz) a road?
+        for (const [open, hdx, hdz, along, across] of [[aN, 0, 1, hz, hx], [aS, 0, -1, hz, hx], [aW, 1, 0, hx, hz], [aE, -1, 0, hx, hz]]) {
+          if (!open) continue;
+          const back = along + TL_ZEBRA_MID, side = across + TL_ARM_OUT;
+          const mx = ix - hdx * back - hdz * side, mz = iz - hdz * back + hdx * side, ry = Math.atan2(hdx, hdz);   // right of travel = (-hdz, hdx)
+          const isStem = (tH && hdx === 0) || (tV && hdz === 0);
+          const grp = jType === 0 ? (hdx ? 1 : 0) : (isStem ? 1 : 0);
+          const cs = Math.cos(ry), sn = Math.sin(ry);
+          tlMast.push({ x: mx, y: 0, z: mz, ry, sx: 1, sy: 1, sz: 1 });
+          for (const dy of TL_LAMP_DY) tlLamp.push({ x: mx + TL_ARM_LEN * cs, y: TL_HEAD_Y + dy, z: mz - TL_ARM_LEN * sn, ry, sx: 1, sy: 1, sz: 1 });
+          tlHeadMeta.push([jType, grp]);
+          if (openOut(hdz, -hdx)) { tlArrow.push({ x: mx + (TL_ARM_LEN + TL_ARROW_DX) * cs, y: TL_ARROW_Y, z: mz - (TL_ARM_LEN + TL_ARROW_DX) * sn, ry, sx: 1, sy: 1, sz: 1 }); tlArrowMeta.push([jType, grp]); }    // left-turn arrow
+          if (openOut(-hdz, hdx)) { tlArrow.push({ x: mx + (TL_ARM_LEN - TL_ARROW_DX) * cs, y: TL_ARROW_Y, z: mz - (TL_ARM_LEN - TL_ARROW_DX) * sn, ry, sx: -1, sy: 1, sz: 1 }); tlArrowMeta.push([jType, grp]); }   // right-turn arrow
+        }
       }
     }
   }
@@ -1945,7 +1979,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
   batch(tlMast, tlMastGeo, tlMastMat, group);
-  { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlAxis = tlAxis; tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
+  { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
+  { const am = batch(tlArrow, tlArrowGeo, tlArrowMat, group); if (am) { am.userData.tlMeta = tlArrowMeta; am.userData.tlArrow = true; tlColour(am, tlStates()); tlLampMeshes.add(am); } }
   batch(shelterRoofs, UNIT_BOX, shelterRoofMat, group);
   batch(shelterBacks, UNIT_BOX, shelterGlassMat, group);
   batch(shelterSides, UNIT_BOX, shelterGlassMat, group);
@@ -2608,6 +2643,8 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
     root.userData.setLights = gle.userData.setLights;
     root.userData.setOccupant = gle.userData.setOccupant;   // cabin + steering wheel (without these the driving code never sees them)
     root.userData.setSteer = gle.userData.setSteer;
+    root.userData.setSpeed = gle.userData.setSpeed;
+    root.userData.eye = gle.userData.eye;
     root.userData.realisticModelLoaded = true;
   } else {
     const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42 });
@@ -2746,9 +2783,9 @@ function updateCamera() {
     camera.lookAt(px, py + focusY, pz);
   } else if (cameraMode === 1) {
     if (activeVehicle) {   // DRIVER VIEW: the driver's eyes (left-hand drive), steering wheel and dashboard in front; drag to look around
-      const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, lx = 0.4 * V, ly = 1.26 * V, lz = 0.05 * V;
+      const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, eye = activeVehicle.root.userData.eye || [0.4, 1.30, -0.06], lx = eye[0] * V, ly = eye[1] * V, lz = eye[2] * V;
       camera.position.set(px + c * lx + sn * lz, py + 0.3 + ly, pz - sn * lx + c * lz);
-      camera.rotation.set(-(lookPitch - 0.07), lookAngle + Math.PI * 2, 0);
+      camera.rotation.set(-(lookPitch - 0.12), lookAngle + Math.PI * 2, 0);
     } else {
     camera.position.set(px, py + 1.68, pz);
     camera.rotation.set(-lookPitch, lookAngle + Math.PI, 0);
@@ -4072,7 +4109,7 @@ function animate() {
     vehicleSpeed *= Math.pow(0.985, frameDt * 60);
     vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
     const prevYaw = player.rotation.y;
-    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * 0.5 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // turning rate halved
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * 0.3 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // turning rate cut by 40% again
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -4102,10 +4139,11 @@ function animate() {
     if (wh) {
       const roll = (vehicleSpeed / VEHICLE_SCALE) / wh.radius * frameDt;
       for (const w of wh.spin) w.rotation.x += roll;
-      vehSteer += ((-side * 0.5) - vehSteer) * Math.min(1, frameDt * 4);   // wheel / steering wheel turn at half the speed
+      vehSteer += ((-side * 0.5) - vehSteer) * Math.min(1, frameDt * 2.4);   // front wheels / steering wheel turn 40% slower
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
     activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
+    activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
     activeVehicle.root.userData.setSteer?.(vehSteer * 3.2);              // steering wheel turns about 90 degrees at full lock
     // lamps: headlights (H), brake lights (braking), reverse lamps
     activeVehicle.root.userData.setLights?.({ head: headlightsOn, brake: vehBraking, reverse: vehicleSpeed < -0.3 });
