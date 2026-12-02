@@ -1679,10 +1679,69 @@ for (const e of deadEnds) {           // "DEAD END" board beside the entrance si
   registerSign('DEAD END', e.axis === 'x' ? e.g + off : back, e.axis === 'x' ? back : e.g + off, 7.5, 0xb3261e, STREET_SIGN_POLE_HEIGHT - 1.1, 'street', e.axis === 'x' ? 'z' : 'x');
 }
 
+// ============================================================================
+// TRAFFIC LIGHTS: one mast (pole + mast arm + signal housing, merged into ONE geometry) and 3 lamps per signal head, instanced per
+// streamed chunk. Every open junction approach gets its own head over the approaching lanes. All lights share ONE clock, so nothing
+// is stored per junction: lamps are recoloured only when the phase changes. Cycle (30 s): one road's go-phase lasts 15 s
+// (12 s green + 3 s yellow) and its red lasts 15 s while the crossing road goes. Change the three constants below to retime.
+// ============================================================================
+const TL_GREEN = 12, TL_YELLOW = 3;                              // seconds; the other road is RED for TL_GREEN + TL_YELLOW = 15 s
+const TL_CYCLE = 2 * (TL_GREEN + TL_YELLOW);
+const TL_POLE_H = 15.5, TL_HEAD_Y = 13.2, TL_ARM_LEN = AVE_HALF / 2 + 2.5;   // the arm reaches the middle of the approaching lanes
+const TL_ARM_OUT = 2.5, TL_ZEBRA_MID = 6;                        // pole stands 2.5 beyond the kerb, level with the middle of the zebra
+function mergeSimple(parts) {   // [[geometry, Matrix4]] -> one indexed geometry (position + normal only)
+  const pos = [], nor = [], idx = []; let base = 0;
+  for (const [g0, m] of parts) {
+    const g = g0.clone().applyMatrix4(m), p = g.attributes.position.array, n = g.attributes.normal.array, ix = g.index.array;
+    for (let i = 0; i < p.length; i++) { pos.push(p[i]); nor.push(n[i]); }
+    for (let i = 0; i < ix.length; i++) idx.push(ix[i] + base);
+    base += p.length / 3;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); out.setIndex(idx);
+  return out;
+}
+// local frame: approaching traffic travels along +z, the pole is at the origin, the arm reaches toward +x (the road centre).
+// The lamps face the approaching drivers (-z side); the back plate is on the +z side.
+const tlMastGeo = mergeSimple([
+  [new THREE.CylinderGeometry(0.34, 0.5, TL_POLE_H, 8), new THREE.Matrix4().makeTranslation(0, TL_POLE_H / 2, 0)],
+  [new THREE.CylinderGeometry(0.2, 0.26, TL_ARM_LEN, 6), new THREE.Matrix4().makeTranslation(TL_ARM_LEN / 2, TL_POLE_H - 0.5, 0).multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2))],
+  [new THREE.BoxGeometry(2.5, 6.8, 2.0), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0)],                     // signal housing
+  [new THREE.BoxGeometry(2.9, 7.2, 0.25), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 1.05)],                 // back plate
+]);
+const tlMastMat = mat(0x2d3338, 0.6, 0.3);
+const tlLampGeo = new THREE.CylinderGeometry(0.88, 0.88, 0.3, 14); tlLampGeo.rotateX(Math.PI / 2); tlLampGeo.translate(0, 0, -1.0);   // sits on the driver-facing side
+const tlLampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });     // colour comes from the instances
+const TL_LAMP_DY = [2.2, 0, -2.2];                                // red on top, amber in the middle, green at the bottom
+const TL_LIT = [new THREE.Color(0xff2a1a), new THREE.Color(0xffc21a), new THREE.Color(0x27e870)];
+const TL_DIM = [new THREE.Color(0x3a0c08), new THREE.Color(0x3a2c06), new THREE.Color(0x06301a)];
+const tlLampMeshes = new Set();                                   // lamp meshes of the loaded chunks
+let tlStage = -1;
+// state per road axis: 0 red, 1 yellow, 2 green. [roads running along z, roads running along x, stage id]
+function tlStates(now = performance.now() / 1000) {
+  const t = now % TL_CYCLE, g = TL_GREEN, y = TL_YELLOW;
+  if (t < g) return [2, 0, 0];
+  if (t < g + y) return [1, 0, 1];
+  if (t < 2 * g + y) return [0, 2, 2];
+  return [0, 1, 3];
+}
+function tlColour(mesh, st) {
+  const ax = mesh.userData.tlAxis;
+  for (let h = 0; h < ax.length; h++) for (let k = 0; k < 3; k++) mesh.setColorAt(h * 3 + k, (k === st[ax[h]] ? TL_LIT : TL_DIM)[k]);
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+function updateTrafficLights() {
+  const st = tlStates();
+  if (st[2] === tlStage) return;
+  tlStage = st[2];
+  for (const m of tlLampMeshes) tlColour(m, st);
+}
+
 function buildRoads(cx, cz, group, asphaltRecs) {
   const xMin = cx * CHUNK_SIZE, xMax = xMin + CHUNK_SIZE, zMin = cz * CHUNK_SIZE, zMax = zMin + CHUNK_SIZE;
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
   const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [];
+  const tlMast = [], tlLamp = [], tlAxis = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
   const ZW = WALK_W, ZEBRA_T = 0.15 * 3 * 2;   // zebra: stripes run along the drive direction, ZW long (= red walkway width), 6x the lane-line thickness (3x, then doubled)
   const PAVE_W = WALK_W - 0.24, PAVE_C = 0.24 + PAVE_W / 2;   // red walkway: from the kerb out to the building line
@@ -1847,6 +1906,15 @@ function buildRoads(cx, cz, group, asphaltRecs) {
         const dl = Math.hypot(2 * ex, 2 * ez), da = Math.atan2(ez, ex);
         yellow.push({ x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: -da }, { x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: da });
       }
+      // Traffic lights: one mast per open approach, on the right-hand kerb beside the zebra, arm reaching over the approaching lanes
+      for (const [open, hdx, hdz, along, across] of [[aN, 0, 1, hz, hx], [aS, 0, -1, hz, hx], [aW, 1, 0, hx, hz], [aE, -1, 0, hx, hz]]) {
+        if (!open) continue;
+        const back = along + TL_ZEBRA_MID, side = across + TL_ARM_OUT;
+        const mx = ix - hdx * back - hdz * side, mz = iz - hdz * back + hdx * side, ry = Math.atan2(hdx, hdz);   // right of travel = (-hdz, hdx)
+        tlMast.push({ x: mx, y: 0, z: mz, ry, sx: 1, sy: 1, sz: 1 });
+        for (const dy of TL_LAMP_DY) tlLamp.push({ x: mx + TL_ARM_LEN * Math.cos(ry), y: TL_HEAD_Y + dy, z: mz - TL_ARM_LEN * Math.sin(ry), ry, sx: 1, sy: 1, sz: 1 });
+        tlAxis.push(hdx ? 1 : 0);
+      }
     }
   }
   // Dead ends: kerb + red walkway across the end of the road, and a striped barrier just before it.
@@ -1876,6 +1944,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(poles, poleGeo, poleMat, group);
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
+  batch(tlMast, tlMastGeo, tlMastMat, group);
+  { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlAxis = tlAxis; tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
   batch(shelterRoofs, UNIT_BOX, shelterRoofMat, group);
   batch(shelterBacks, UNIT_BOX, shelterGlassMat, group);
   batch(shelterSides, UNIT_BOX, shelterGlassMat, group);
@@ -2094,7 +2164,7 @@ function unloadChunk(key) {
   if (!ch) return;
   ch.dead = true;
   scene.remove(ch.group);
-  ch.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); });   // frees instance buffers; shared geometry/materials stay
+  ch.group.traverse(o => { if (o.isInstancedMesh) { tlLampMeshes.delete(o); o.dispose(); } });   // frees instance buffers; shared geometry/materials stay
   for (const d of ch.disposables) d.dispose();                         // per-chunk sign textures + materials
   loadedChunks.delete(key);
 }
@@ -2496,10 +2566,7 @@ function syncZoomControl() {
   slider.value = String(Math.round((1 - t) * 100));
 }
 function setCameraZoom(distance) {
-  if (cameraMode === 1) {
-    cameraMode = 0;
-    camera.near = 1.0;
-  }
+  if (cameraMode === 1 || cameraMode === 3) setCameraMode(0);
   cameraDistance = Math.max(CAMERA_DISTANCE_MIN, Math.min(CAMERA_DISTANCE_MAX, distance));
   updateCamera();
   syncZoomControl();
@@ -2507,7 +2574,17 @@ function setCameraZoom(distance) {
 function changeZoom(factor) {
   setCameraZoom(cameraDistance * factor);
 }
-const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC'];
+const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC', 'IN-CAR VIEW'];
+// 1 = first person (on foot) / DRIVER VIEW (in a car, through the driver's eyes); 3 = IN-CAR VIEW (cabin camera watching the driver and wheel)
+function camLabel(m = cameraMode) { return m === 1 && activeVehicle ? 'DRIVER VIEW' : modes[m]; }
+function setCameraMode(m) {
+  cameraMode = m;
+  camera.near = (m === 1 || m === 3) ? 0.3 : 1.0; camera.updateProjectionMatrix();
+  if ((m === 1 || m === 3) && activeVehicle) lookAngle = player.rotation.y + Math.PI;   // start looking along the car
+  const sm = document.querySelector('#cameraBtn small');
+  if (sm) sm.textContent = camLabel(m);
+  updateCamera();
+}
 const keys = {};
 
 // Vehicle visuals: detailed Mercedes-Benz GLE GLB for GLE stock; lightweight fallback for other catalogue vehicles.
@@ -2518,8 +2595,8 @@ const vehicleGlassMat = new THREE.MeshStandardMaterial({ color: 0x8db9c9, roughn
 const vehicleWheelMat = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
 const vehicleLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
 // All vehicles are drawn at VEHICLE_SCALE x their real-world metre size so they match the oversized city
-// (showroom door = 26 wide x 13 high, avenue = 48 wide). 5 -> GLE Coupe is ~25 long / ~11 wide / ~9 tall and still fits the door.
-const VEHICLE_SCALE = 5;
+// (showroom door = 26 wide x 13 high, avenue = 48 wide). 4 -> GLE Coupe is ~20 long / ~8.6 wide / ~6.9 tall and fits the door and the lanes.
+const VEHICLE_SCALE = 4;   // was 5: cars are 20% smaller so they fit the 48-wide avenues properly
 const VEHICLE_ENTER_RANGE = 3.4 * VEHICLE_SCALE;     // how close (to the car's centre) you must stand to press E
 const VEHICLE_HALF_W = 1.05 * VEHICLE_SCALE, VEHICLE_HALF_L = 2.4 * VEHICLE_SCALE;   // collision footprint
 function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
@@ -2582,7 +2659,7 @@ function spawnPurchasedVehicle(vehicle, shop) {
   car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
   const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car};
   parkedVehicles.push(owned); activeVehicle=owned; vehicleSpeed=0; vehSteer=0;
-  player.position.set(point[0],0,point[1]); player.rotation.y=Math.PI; chaseCamBehind(Math.PI); player.visible=false;
+  player.position.set(point[0],0,point[1]); player.rotation.y=Math.PI; chaseCamBehind(Math.PI); player.visible=false; setCameraMode(cameraMode);
   toast('Vehicle purchased. You are now driving. WASD to drive · E to exit.');
 }
 // Solid cars: is the point (x,z) inside any parked / showroom car's footprint? (the car being driven is skipped)
@@ -2605,9 +2682,9 @@ function nearestVehicle() {   // closest parked OR showroom display car within r
   }
   return best;
 }
-function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;toast('Engine started · WASD to drive · E to exit'); }
+function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);toast('Engine started · WASD to drive · E to exit'); }
 function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(0x234f83,1,v.vehicle_name||v.name);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
-function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;activeVehicle=null;was.root.userData.setLights?.({});{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
+function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;activeVehicle=null;was.root.userData.setLights?.({});was.root.userData.setOccupant?.(false);setCameraMode(cameraMode===3?0:cameraMode);{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
     for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(!collidesWithBuilding(tx,tz)){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
   if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast('Demo car returned to its showroom spot.'); vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
 const vehicleActionButton=document.createElement('button');
@@ -2663,14 +2740,21 @@ function updateCamera() {
     camera.position.set(px + Math.sin(lookAngle) * horizontal, py + focusY + Math.sin(lookPitch) * cameraDistance, pz + Math.cos(lookAngle) * horizontal);
     camera.lookAt(px, py + focusY, pz);
   } else if (cameraMode === 1) {
-    if (activeVehicle) {   // driver's seat (left-hand drive), looking along the car; drag to look around
-      const yaw = player.rotation.y, seatL = 0.4 * VEHICLE_SCALE, seatF = 0.25 * VEHICLE_SCALE;
-      camera.position.set(px + Math.cos(yaw) * seatL + Math.sin(yaw) * seatF, py + 1.3 * VEHICLE_SCALE, pz - Math.sin(yaw) * seatL + Math.cos(yaw) * seatF);
-      camera.rotation.set(-lookPitch, lookAngle + Math.PI * 2, 0);
+    if (activeVehicle) {   // DRIVER VIEW: the driver's eyes (left-hand drive), steering wheel and dashboard in front; drag to look around
+      const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, lx = 0.4 * V, ly = 1.26 * V, lz = 0.05 * V;
+      camera.position.set(px + c * lx + sn * lz, py + 0.3 + ly, pz - sn * lx + c * lz);
+      camera.rotation.set(-(lookPitch - 0.07), lookAngle + Math.PI * 2, 0);
     } else {
     camera.position.set(px, py + 1.68, pz);
     camera.rotation.set(-lookPitch, lookAngle + Math.PI, 0);
     }
+  } else if (cameraMode === 3 && activeVehicle) {
+    // IN-CAR VIEW: camera on the rear passenger seat, looking at the driver and the steering wheel; drag to look around the cabin
+    const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, lx = -0.5 * V, ly = 1.3 * V, lz = -0.95 * V;
+    camera.position.set(px + c * lx + sn * lz, py + 0.3 + ly, pz - sn * lx + c * lz);
+    let off = ((lookAngle - (yaw + Math.PI) + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    off = Math.max(-1.3, Math.min(1.3, off));
+    camera.rotation.set(-(0.1 + lookPitch - 0.12), yaw + 0.64 + Math.PI + off, 0);
   } else {
     camera.position.set(px + 12, py + 15, pz + 12);
     camera.lookAt(px, py + 0.8, pz);
@@ -2732,12 +2816,9 @@ function closeModal() { document.querySelector('#modalBackdrop')?.classList.add(
 const on = (sel, fn) => document.querySelector(sel)?.addEventListener('click', fn);
 on('#closeModal', closeModal);
 on('#cameraBtn', () => {
-  cameraMode = (cameraMode + 1) % 3;
-  camera.near = cameraMode === 1 ? 0.3 : 1.0; camera.updateProjectionMatrix();
-  const sm = document.querySelector('#cameraBtn small');
-  if (sm) sm.textContent = modes[cameraMode];
-  toast('Camera: ' + modes[cameraMode].toLowerCase());
-  updateCamera();
+  const order = activeVehicle ? [0, 1, 3, 2] : [0, 1, 2];   // in a car: third person -> driver view -> in-car view -> isometric
+  setCameraMode(order[(order.indexOf(cameraMode) + 1) % order.length]);
+  toast('Camera: ' + camLabel().toLowerCase());
 });
 on('#weatherBtn', () => {
   weather = weather === 'Clear' ? 'Rain' : 'Clear';
@@ -3990,13 +4071,15 @@ function animate() {
       vehSteer += ((-side * 0.5) - vehSteer) * Math.min(1, frameDt * 8);
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
+    activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
+    activeVehicle.root.userData.setSteer?.(vehSteer * 3.2);              // steering wheel turns about 90 degrees at full lock
     // lamps: headlights (H), brake lights (braking), reverse lamps
     activeVehicle.root.userData.setLights?.({ head: headlightsOn, brake: vehBraking, reverse: vehicleSpeed < -0.3 });
     {
       const fx = Math.sin(yawNow), fz = Math.cos(yawNow), rx = Math.cos(yawNow), rz = -Math.sin(yawNow);
       carBeams.forEach((L, i) => {
-        const sg = i ? 1 : -1, px0 = player.position.x + fx * 11 + rx * sg * 3.2, pz0 = player.position.z + fz * 11 + rz * sg * 3.2;
-        L.position.set(px0, 3.6, pz0); L.target.position.set(px0 + fx * 60, 0.5, pz0 + fz * 60); L.target.updateMatrixWorld();
+        const sg = i ? 1 : -1, px0 = player.position.x + fx * 2.2 * VEHICLE_SCALE + rx * sg * 0.64 * VEHICLE_SCALE, pz0 = player.position.z + fz * 2.2 * VEHICLE_SCALE + rz * sg * 0.64 * VEHICLE_SCALE;
+        L.position.set(px0, 0.72 * VEHICLE_SCALE, pz0); L.target.position.set(px0 + fx * 60, 0.5, pz0 + fz * 60); L.target.updateMatrixWorld();
         L.intensity = headlightsOn ? 1400 : 0;
       });
     }
@@ -4032,6 +4115,7 @@ function animate() {
 
   updateStreamedChunks();
   pumpChunks(IS_MOBILE ? 3 : 6, 1);
+  updateTrafficLights();
   updateCamera();
   if (!contextLost) renderer.render(scene, camera);
 }

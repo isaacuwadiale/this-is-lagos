@@ -121,6 +121,83 @@ export function makeGLECoupe(color = 0x234f83) {
     reverseMat.color.setHex(reverse ? 0xffffff : 0x8a8f94);
   };
 
+  // ---- interior: built only while somebody sits in the car, so parked cars stay cheap ----
+  // Left-hand drive: the driver sits at local x = +0.4 (see game.js camera). Steering wheel turns with the front wheels.
+  const cabinDark = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85, side: THREE.DoubleSide });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 0.7 });
+  const liner = new THREE.MeshStandardMaterial({ color: 0x8d8f92, roughness: 0.9, side: THREE.DoubleSide });
+  const wheelLeather = new THREE.MeshStandardMaterial({ color: 0x0e0f11, roughness: 0.6 });
+  const screenMat = new THREE.MeshBasicMaterial({ color: 0x0f3b57 });
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0xd0342c });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x8d5a3b, roughness: 0.8 });
+  const shirt = new THREE.MeshStandardMaterial({ color: 0x2f5d8a, roughness: 0.9 });
+  const trousers = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.9 });
+  const limb = (a, b, r, mat) => {
+    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), len = d.length();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
+    m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    return m;
+  };
+  let interior = null, occupied = false, steerSpin = null, steerAngle = 0;
+  const buildInterior = () => {
+    const g = new THREE.Group();
+    g.add(box(1.5, 0.03, 2.9, cabinDark, 0, 0.44, -0.1));                       // floor
+    g.add(box(1.5, 0.03, 1.2, liner, 0, 1.48, -0.1));                           // head-liner
+    for (const sg of [-1, 1]) g.add(box(0.04, 0.5, 1.7, cabinDark, sg * 0.77, 0.78, 0.05));   // door cards
+    g.add(box(1.56, 0.20, 0.46, cabinDark, 0, 0.98, 0.93));                     // dashboard
+    g.add(box(1.54, 0.05, 0.50, wheelLeather, 0, 1.09, 0.90));                  // dash top pad
+    g.add(box(0.30, 0.26, 1.2, cabinDark, 0, 0.58, 0.05));                      // centre console
+    g.add(box(0.46, 0.17, 0.03, screenMat, 0, 1.05, 0.69));                     // centre display
+    g.add(box(0.40, 0.14, 0.08, cabinDark, 0.4, 1.08, 0.92));                   // instrument binnacle behind the wheel
+    g.add(box(0.34, 0.09, 0.012, screenMat, 0.4, 1.085, 0.875));                // instrument screen
+    g.add(box(0.16, 0.05, 0.05, cabinDark, 0, 1.33, 0.70));                     // rear-view mirror
+    // seats: driver (+x), passenger (-x), rear bench
+    for (const x of [0.4, -0.4]) {
+      g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, -0.1));
+      const back = box(0.5, 0.66, 0.11, leather, x, 0.93, -0.42); back.rotation.x = -0.12; g.add(back);
+      g.add(box(0.28, 0.16, 0.08, leather, x, 1.33, -0.46));                    // head-rest
+    }
+    g.add(box(1.4, 0.14, 0.5, leather, 0, 0.56, -1.1));
+    const rb = box(1.4, 0.62, 0.12, leather, 0, 0.9, -1.38); rb.rotation.x = -0.12; g.add(rb);
+    // steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis
+    const col = new THREE.Group(); col.position.set(0.4, 1.0, 0.74); col.rotation.x = 0.38;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
+    const spin = new THREE.Group(); col.add(spin);
+    spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 16), wheelLeather); hub.rotation.x = Math.PI / 2; spin.add(hub);
+    spin.add(box(0.36, 0.035, 0.03, wheelLeather, 0, -0.01, 0));                // cross spoke
+    spin.add(box(0.035, 0.17, 0.03, wheelLeather, 0, -0.09, 0));                // lower spoke
+    spin.add(box(0.03, 0.05, 0.04, markerMat, 0, 0.185, 0));                    // 12 o'clock marker so the turn is visible
+    const star = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.006, 6, 18), chrome); star.position.z = -0.03; spin.add(star);
+    spin.rotation.z = steerAngle; steerSpin = spin; g.add(col);
+    // driver (hidden in the driver's own view)
+    const driver = new THREE.Group();
+    const torso = box(0.42, 0.52, 0.22, shirt, 0.4, 0.98, -0.3); torso.rotation.x = -0.12; driver.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), skin); head.position.set(0.4, 1.36, -0.29); driver.add(head);
+    driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, -0.02));
+    for (const sg of [-1, 1]) {
+      const x = 0.4 + sg * 0.22;
+      driver.add(limb([x, 1.18, -0.3], [x + sg * 0.03, 0.98, -0.05], 0.05, shirt));      // upper arm
+      driver.add(limb([x + sg * 0.03, 0.98, -0.05], [0.4 + sg * 0.17, 1.02, 0.70], 0.04, shirt)); // forearm to the wheel
+      driver.add(limb([0.4 + sg * 0.1, 0.66, 0.1], [0.4 + sg * 0.1, 0.5, 0.52], 0.06, trousers)); // leg
+    }
+    g.add(driver); g.userData.driver = driver;
+    return g;
+  };
+  // on: somebody is in the car (glass turns see-through, cabin appears); driverView: hide the driver's own body
+  root.userData.setOccupant = (on, driverView = false) => {
+    if (on !== occupied) {
+      occupied = on;
+      if (on) { if (!interior) interior = buildInterior(); root.add(interior); } else if (interior) root.remove(interior);
+      glass.transparent = on; glass.opacity = on ? 0.3 : 1; glass.depthWrite = !on;
+      glass.side = paint.side = on ? THREE.DoubleSide : THREE.FrontSide;
+      glass.needsUpdate = paint.needsUpdate = true;
+    }
+    if (interior) interior.userData.driver.visible = !driverView;
+  };
+  // steering wheel angle in radians (positive = left turn)
+  root.userData.setSteer = (a) => { steerAngle = -a; if (steerSpin) steerSpin.rotation.z = steerAngle; };
+
   // underbody shadow block so nothing looks hollow from low angles
   root.add(box(1.6, 0.16, 3.2, black, 0, 0.30, 0));
   // The city's asphalt uses a polygon offset that makes it win depth tests at low camera angles and "swallow" the tyre bottoms.
