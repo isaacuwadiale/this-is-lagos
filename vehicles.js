@@ -121,7 +121,20 @@ export function makeGLECoupe(color = 0x234f83) {
     reverseMat.color.setHex(reverse ? 0xffffff : 0x8a8f94);
   };
 
-  // ---- interior: built only while somebody sits in the car, so parked cars stay cheap ----
+  attachCabin(root, paint, glass, chrome);
+
+  // underbody shadow block so nothing looks hollow from low angles
+  root.add(box(1.6, 0.16, 3.2, black, 0, 0.30, 0));
+  // The city's asphalt uses a polygon offset that makes it win depth tests at low camera angles and "swallow" the tyre bottoms.
+  // Give every car material a stronger offset so the wheels always draw on top of the road.
+  root.traverse(o => { const m = o.material; if (m) { m.polygonOffset = true; m.polygonOffsetFactor = -6; m.polygonOffsetUnits = -6; } });
+  root.userData.dimensions = GLE_DIMENSIONS;
+  return root;
+}
+
+// ---- interior: built only while somebody sits in the car, so parked cars stay cheap ----
+// Adds root.userData.setOccupant(on, driverView) and root.userData.setSteer(angle). `fit` = { scale, x, y, z } to fit smaller cabins.
+export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, y: 0, z: 0 }) {
   // Left-hand drive: the driver sits at local x = +0.4 (see game.js camera). Steering wheel turns with the front wheels.
   const cabinDark = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85, side: THREE.DoubleSide });
   const leather = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 0.7 });
@@ -182,6 +195,7 @@ export function makeGLECoupe(color = 0x234f83) {
       driver.add(limb([0.4 + sg * 0.1, 0.66, 0.1], [0.4 + sg * 0.1, 0.5, 0.52], 0.06, trousers)); // leg
     }
     g.add(driver); g.userData.driver = driver;
+    g.scale.setScalar(fit.scale); g.position.set(fit.x, fit.y, fit.z);
     return g;
   };
   // on: somebody is in the car (glass turns see-through, cabin appears); driverView: hide the driver's own body
@@ -189,20 +203,13 @@ export function makeGLECoupe(color = 0x234f83) {
     if (on !== occupied) {
       occupied = on;
       if (on) { if (!interior) interior = buildInterior(); root.add(interior); } else if (interior) root.remove(interior);
-      glass.transparent = on; glass.opacity = on ? 0.3 : 1; glass.depthWrite = !on;
+      glass.transparent = on; glass.depthWrite = !on;
       glass.side = paint.side = on ? THREE.DoubleSide : THREE.FrontSide;
       glass.needsUpdate = paint.needsUpdate = true;
     }
+    glass.opacity = occupied ? (driverView ? 0.08 : 0.3) : 1;   // almost clear glass in the driver's own view so the city is easy to see
     if (interior) interior.userData.driver.visible = !driverView;
   };
   // steering wheel angle in radians (positive = left turn)
   root.userData.setSteer = (a) => { steerAngle = -a; if (steerSpin) steerSpin.rotation.z = steerAngle; };
-
-  // underbody shadow block so nothing looks hollow from low angles
-  root.add(box(1.6, 0.16, 3.2, black, 0, 0.30, 0));
-  // The city's asphalt uses a polygon offset that makes it win depth tests at low camera angles and "swallow" the tyre bottoms.
-  // Give every car material a stronger offset so the wheels always draw on top of the road.
-  root.traverse(o => { const m = o.material; if (m) { m.polygonOffset = true; m.polygonOffsetFactor = -6; m.polygonOffsetUnits = -6; } });
-  root.userData.dimensions = GLE_DIMENSIONS;
-  return root;
 }

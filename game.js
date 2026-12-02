@@ -2,7 +2,7 @@
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { makeGLECoupe } from './vehicles.js';
+import { makeGLECoupe, attachCabin } from './vehicles.js';
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
@@ -2596,7 +2596,7 @@ const vehicleWheelMat = new THREE.MeshStandardMaterial({ color: 0x17191b, roughn
 const vehicleLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
 // All vehicles are drawn at VEHICLE_SCALE x their real-world metre size so they match the oversized city
 // (showroom door = 26 wide x 13 high, avenue = 48 wide). 4 -> GLE Coupe is ~20 long / ~8.6 wide / ~6.9 tall and fits the door and the lanes.
-const VEHICLE_SCALE = 4;   // was 5: cars are 20% smaller so they fit the 48-wide avenues properly
+const VEHICLE_SCALE = 3.2;   // was 5, then 4: cars are now 36% smaller than the original so they fit the 48-wide avenues properly
 const VEHICLE_ENTER_RANGE = 3.4 * VEHICLE_SCALE;     // how close (to the car's centre) you must stand to press E
 const VEHICLE_HALF_W = 1.05 * VEHICLE_SCALE, VEHICLE_HALF_L = 2.4 * VEHICLE_SCALE;   // collision footprint
 function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
@@ -2606,12 +2606,17 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
     root.add(gle);
     root.userData.wheels = gle.userData.wheels;        // the driving code reads wheels / lamps from the wrapper group
     root.userData.setLights = gle.userData.setLights;
+    root.userData.setOccupant = gle.userData.setOccupant;   // cabin + steering wheel (without these the driving code never sees them)
+    root.userData.setSteer = gle.userData.setSteer;
     root.userData.realisticModelLoaded = true;
   } else {
     const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.42 });
     const bodyMesh = new THREE.Mesh(vehicleBodyGeo, paint); bodyMesh.position.y = 0.82; root.add(bodyMesh);
-    const cabin = new THREE.Mesh(vehicleCabinGeo, paint); cabin.position.set(0, 1.48, -0.22); root.add(cabin);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.62, 1.98), vehicleGlassMat); glass.position.set(0, 1.51, -0.22); root.add(glass);
+    const glass = vehicleGlassMat.clone();                    // own copy: it turns see-through while somebody is inside
+    const cabin = new THREE.Mesh(vehicleCabinGeo, glass); cabin.position.set(0, 1.48, -0.22); root.add(cabin);   // glass greenhouse
+    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.07, 2.2), paint); roofSlab.position.set(0, 1.92, -0.22); root.add(roofSlab);
+    for (const px of [-0.84, 0.84]) for (const pz of [-1.27, 0.83]) { const pil = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.84, 0.08), paint); pil.position.set(px, 1.48, pz); root.add(pil); }
+    attachCabin(root, paint, glass, new THREE.MeshStandardMaterial({ color: 0xd7dade, roughness: 0.2, metalness: 0.9 }), { scale: 0.8, x: 0, y: 0.17, z: -0.14 });
     for (const x of [-1.06, 1.06]) for (const z of [-1.35, 1.35]) {
       const wheel = new THREE.Mesh(vehicleWheelGeo, vehicleWheelMat); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.42, z); root.add(wheel);
     }
@@ -3927,6 +3932,35 @@ renderer.domElement.addEventListener('wheel', e => {
   changeZoom(e.deltaY > 0 ? 1.12 : 1 / 1.12);
 }, { passive: false });
 
+// Zoom panel drops out: it shrinks to a small magnifier button when the cursor leaves (or a few seconds after a touch), reopens on
+// hover / tap, and also closes the moment you start walking or driving so it never sits in the way.
+{
+  const panel = document.querySelector('.zoom-panel');
+  if (panel) {
+    const st = document.createElement('style');
+    st.textContent = '.zoom-panel.zp-closed{padding:0;gap:0;width:42px;height:42px;justify-content:center}' +
+      '.zoom-panel.zp-closed>:not(#zoomToggleBtn){display:none}' +
+      '#zoomToggleBtn{display:none;width:38px;height:38px;border:0;border-radius:10px;background:transparent;color:#fff;font-size:19px;cursor:pointer;touch-action:manipulation}' +
+      '.zoom-panel.zp-closed #zoomToggleBtn{display:block}';
+    document.head.appendChild(st);
+    const tgl = document.createElement('button');
+    tgl.id = 'zoomToggleBtn'; tgl.type = 'button'; tgl.setAttribute('aria-label', 'Zoom controls'); tgl.textContent = '🔍';
+    panel.prepend(tgl);
+    let timer = null, dragging = false;
+    const open = () => { clearTimeout(timer); panel.classList.remove('zp-closed'); };
+    const closeSoon = ms => { clearTimeout(timer); timer = setTimeout(() => { if (!dragging) panel.classList.add('zp-closed'); }, ms); };
+    const closeNow = () => { clearTimeout(timer); dragging = false; panel.classList.add('zp-closed'); };
+    panel.classList.add('zp-closed');
+    panel.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') open(); });
+    panel.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') closeSoon(500); });
+    tgl.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); open(); closeSoon(4000); });
+    panel.addEventListener('pointerdown', e => { if (e.target !== tgl) { dragging = true; open(); } });
+    window.addEventListener('pointerup', e => { if (!dragging) return; dragging = false; closeSoon(e.pointerType === 'mouse' ? 500 : 2500); });
+    window.addEventListener('keydown', e => { if (/^(w|a|s|d|arrowup|arrowdown|arrowleft|arrowright)$/i.test(e.key || '')) closeNow(); });
+    document.querySelectorAll('.mobile-pad button').forEach(b => b.addEventListener('pointerdown', closeNow));   // on-screen walk / drive buttons
+  }
+}
+
 // ============================================================================
 // INPUT
 // ============================================================================
@@ -4038,7 +4072,7 @@ function animate() {
     vehicleSpeed *= Math.pow(0.985, frameDt * 60);
     vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
     const prevYaw = player.rotation.y;
-    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y -= side * frameDt * 0.5 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // turning rate halved
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -4068,7 +4102,7 @@ function animate() {
     if (wh) {
       const roll = (vehicleSpeed / VEHICLE_SCALE) / wh.radius * frameDt;
       for (const w of wh.spin) w.rotation.x += roll;
-      vehSteer += ((-side * 0.5) - vehSteer) * Math.min(1, frameDt * 8);
+      vehSteer += ((-side * 0.5) - vehSteer) * Math.min(1, frameDt * 4);   // wheel / steering wheel turn at half the speed
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
     activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
