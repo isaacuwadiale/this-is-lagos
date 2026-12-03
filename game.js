@@ -2615,7 +2615,7 @@ function camLabel(m = cameraMode) { return m === 1 && activeVehicle ? 'DRIVER VI
 function setCameraMode(m) {
   cameraMode = m;
   camera.near = (m === 1 || m === 3) ? 0.3 : 1.0; camera.updateProjectionMatrix();
-  if ((m === 1 || m === 3) && activeVehicle) lookAngle = player.rotation.y + Math.PI;   // start looking along the car
+  if ((m === 1 || m === 3) && activeVehicle) { lookAngle = player.rotation.y + Math.PI; lookPitch = 0.12; }   // start looking level, along the car
   const sm = document.querySelector('#cameraBtn small');
   if (sm) sm.textContent = camLabel(m);
   updateCamera();
@@ -2664,7 +2664,7 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
 }
 let dealerCatalogue = [], dealerDisplayGroups = [], displayVehicles = [], parkedVehicles = [], activeVehicle = null, vehicleSpeed = 0;
 let headlightsOn = false, vehSteer = 0, vehPrevYaw = 0, vehBraking = false;
-const TYRE_LOCK = Math.PI / 6, WHEEL_LOCK = Math.PI * 2;   // front tyres turn 30 degrees each way while the steering wheel turns a full 360 degrees each way (720 lock to lock)
+const TYRE_LOCK = Math.PI / 3, WHEEL_LOCK = Math.PI * 2;   // front tyres turn 60 degrees each way (doubled) while the steering wheel turns a full 360 degrees each way (720 lock to lock)
 // Chase camera: sits behind the car and keeps whatever angle the player drags to, while following the car's turns.
 function chaseCamBehind(yaw) { lookAngle = yaw + Math.PI; vehPrevYaw = yaw; }
 // Two real spot lights shared by whichever car is being driven (created once, so turning them on never recompiles shaders).

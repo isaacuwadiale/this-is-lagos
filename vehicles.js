@@ -213,18 +213,20 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     // centre display
     g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
-    // instrument cluster under a hood, centred on the steering wheel
-    g.add(box(0.46, 0.05, 0.14, cabinDark, 0.4, 1.105, 0.595));                 // hood
-    g.add(box(0.44, 0.17, 0.01, wheelLeather, 0.4, 0.995, 0.619));              // bezel
+    // instrument cluster: a freestanding display on top of the dashboard right behind the wheel, tilted up toward the driver's eyes,
+    // so it is seen just above the wheel rim (a cluster set low in the dash face ends up at the bottom edge of the screen)
+    g.add(box(0.46, 0.12, 0.10, cabinDark, 0.4, 1.15, 0.72));                   // housing under / behind the display
+    const cl = new THREE.Group(); cl.position.set(0.4, 1.20, 0.665); cl.rotation.x = 0.15; g.add(cl);
+    const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
-    face.rotation.y = Math.PI; face.position.set(0.4, 0.995, 0.612); g.add(face);
+    face.rotation.y = Math.PI; cl.add(face);                                    // faces the driver (-z)
     const nMat = new THREE.MeshBasicMaterial({ color: 0xff5a36, toneMapped: false });
-    tachNeedle = new THREE.Mesh(ndl(), nMat); tachNeedle.position.set(0.4 + (0.5 - 130 / 512) * 0.40, 0.995, 0.607); g.add(tachNeedle);
-    speedNeedle = new THREE.Mesh(ndl(), nMat); speedNeedle.position.set(0.4 - (382 / 512 - 0.5) * 0.40, 0.995, 0.607); g.add(speedNeedle);
+    tachNeedle = new THREE.Mesh(ndl(), nMat); tachNeedle.position.set((0.5 - 130 / 512) * 0.40, 0, -0.004); cl.add(tachNeedle);
+    speedNeedle = new THREE.Mesh(ndl(), nMat); speedNeedle.position.set(-(382 / 512 - 0.5) * 0.40, 0, -0.004); cl.add(speedNeedle);
     const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; digiCtx = dcv.getContext('2d');
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
     const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
-    digi.rotation.y = Math.PI; digi.position.set(0.4, 0.955, 0.611); g.add(digi);
+    digi.rotation.y = Math.PI; digi.position.set(0, -0.04, -0.003); cl.add(digi);
     // seats: driver (+x), passenger (-x), rear bench
     const seat = (x, z0) => {
       g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
