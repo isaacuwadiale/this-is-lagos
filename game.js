@@ -1932,28 +1932,6 @@ function buildRoads(cx, cz, group, asphaltRecs) {
         const dl = Math.hypot(2 * ex, 2 * ez), da = Math.atan2(ez, ex);
         yellow.push({ x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: -da }, { x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: da });
       }
-      // Turn guides: white dotted arcs inside the junction that show where each approach lane goes. Right turn: outer lane -> the
-      // crossing road's inner lane on the near side (radius 18); left turn: inner lane -> the crossing road's inner lane (radius 30).
-      if (nOpen >= 3) {
-        const openOut2 = (ox, oz) => (ox === 0 ? (oz < 0 ? aN : aS) : (ox < 0 ? aW : aE));
-        for (const [open, hdx, hdz] of [[aN, 0, 1], [aS, 0, -1], [aW, 1, 0], [aE, -1, 0]]) {
-          if (!open) continue;
-          const rx = -hdz, rz = hdx;   // right of travel
-          for (const turn of ['right', 'left']) {
-            if (turn === 'right' ? !openOut2(rx, rz) : !openOut2(-rx, -rz)) continue;
-            const R = turn === 'right' ? 18 : 30, sgn = turn === 'right' ? 1 : -1, lane = turn === 'right' ? 18 : 6;
-            // arc centre: beside the entry point (lane offset on the right, 24 back from the junction centre), on the turning side
-            const cxl = rx * (lane + sgn * R) - hdx * 24, czl = rz * (lane + sgn * R) - hdz * 24;
-            for (let s = 0; s < R * Math.PI / 2; s += 3.4) {
-              const th = s / R, c = Math.cos(th), sn = Math.sin(th);
-              const lx = cxl - sgn * rx * R * c + hdx * R * sn, lz = czl - sgn * rz * R * c + hdz * R * sn;     // position relative to the junction centre
-              if (Math.abs(lx) > hx - 0.8 || Math.abs(lz) > hz - 0.8) continue;
-              const tx = sgn * rx * sn + hdx * c, tz = sgn * rz * sn + hdz * c;                                   // direction of travel along the arc
-              white.push({ x: ix + lx, y: yB, z: iz + lz, sx: 1.5, sy: 0.03, sz: 0.15, ry: Math.atan2(-tz, tx) });
-            }
-          }
-        }
-      }
       // Traffic lights: only where 3+ roads meet. One mast per approach on the right-hand kerb beside the zebra, arm over the approaching lanes.
       if (nOpen >= 3) {
         const jType = nOpen === 4 ? 0 : 1;   // 0 crossroads, 1 T-junction
@@ -4229,12 +4207,7 @@ function animate() {
     vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
     const prevYaw = player.rotation.y;
     vehSteer += ((-side * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
-    if (Math.abs(vehicleSpeed) > 0.15) {   // real steering geometry: the car swings around the angle the front tyres are actually turned to
-      // (yaw rate = speed x tan(tyre angle) / wheelbase), so it always moves with the tyres. Only at high speed is the swing limited (grip).
-      const wheelbase = 2.93 * VEHICLE_SCALE, wMax = 30 / Math.max(1, Math.abs(vehicleSpeed));
-      const yawRate = Math.max(-wMax, Math.min(wMax, vehicleSpeed * Math.tan(vehSteer) / wheelbase));
-      player.rotation.y += yawRate * frameDt;
-    }
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y += (vehSteer / TYRE_LOCK) * frameDt * 0.6 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // body turn rate doubled so the car follows the front tyres' full lock (was 0.3, only ~50% of the tyre angle)
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
