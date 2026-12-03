@@ -4207,7 +4207,6 @@ function animate() {
     vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
     const prevYaw = player.rotation.y;
     vehSteer += ((-side * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
-    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y += (vehSteer / TYRE_LOCK) * frameDt * 0.6 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // body turn rate doubled so the car follows the front tyres' full lock (was 0.3, only ~50% of the tyre angle)
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -4218,25 +4217,54 @@ function animate() {
     };
     // a car that was placed touching something may drive out of it freely until it is clear once
     if (activeVehicle.escaping === undefined) activeVehicle.escaping = carBlockedAt(player.position.x, player.position.z, prevYaw);
-    if (!activeVehicle.escaping && carBlockedAt(player.position.x, player.position.z, player.rotation.y)) { player.rotation.y = prevYaw; vehicleSpeed *= 0.8; }   // turning into a wall is refused
-    const dx = Math.sin(player.rotation.y) * vehicleSpeed * frameDt;
-    const dz = Math.cos(player.rotation.y) * vehicleSpeed * frameDt;
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx,dz) / 0.25));
-    const yawNow = player.rotation.y, x0 = player.position.x, z0 = player.position.z;
-    for (let i=0;i<steps;i++) {
-      const nx=Math.max(-5210,Math.min(5210,player.position.x+dx/steps));
-      const nz=Math.max(-5210,Math.min(5210,player.position.z+dz/steps));
-      if(activeVehicle.escaping || !carBlockedAt(nx,player.position.z,yawNow))player.position.x=nx;
-      if(activeVehicle.escaping || !carBlockedAt(player.position.x,nz,yawNow))player.position.z=nz;
+    // REAL-CAR STEERING: the car turns about a point on the line of the REAR AXLE (kinematic "bicycle" model), not about its own centre,
+    // so it follows the front tyres straight away instead of sweeping forward first. At full lock the turn radius at the rear axle
+    // shrinks to half the track width: the inner rear tyre stops and the car pivots around it while the outer tyre does the moving.
+    const WB = 2.92 * VEHICLE_SCALE, HALF_TRACK = 0.93 * VEHICLE_SCALE, REAR_OFF = 1.46 * VEHICLE_SCALE;   // wheelbase, half track, centre -> rear axle
+    let curv = 0;                                                       // signed curvature of the rear-axle path (1 / turn radius)
+    if (Math.abs(vehSteer) > 0.002) {
+      const fullLockR = WB / Math.tan(TYRE_LOCK) - HALF_TRACK;
+      const R = Math.max(HALF_TRACK, WB / Math.tan(Math.abs(vehSteer)) - fullLockR);   // equals HALF_TRACK at full lock
+      curv = Math.sign(vehSteer) / R;
+      const vAbs = Math.abs(vehicleSpeed);
+      if (vAbs > 1) curv = Math.sign(curv) * Math.min(Math.abs(curv), 45 / (vAbs * vAbs));   // at speed the car cannot corner as tightly (limits yaw rate)
     }
+    const yawStart = player.rotation.y;
+    const dist = vehicleSpeed * frameDt;
+    const steps = Math.max(1, Math.ceil(Math.abs(dist) / 0.25), Math.ceil(Math.abs(dist * curv) / 0.03));
+    const x0 = player.position.x, z0 = player.position.z;
+    let yawNow = yawStart;
+    for (let i = 0; i < steps; i++) {
+      const ds = dist / steps;
+      const yawN = yawNow + ds * curv, mid = (yawNow + yawN) / 2;
+      // rear axle centre of the car, advance it along the path, then place the body centre ahead of it again
+      const rearX = player.position.x - Math.sin(yawNow) * REAR_OFF, rearZ = player.position.z - Math.cos(yawNow) * REAR_OFF;
+      const nrx = rearX + Math.sin(mid) * ds, nrz = rearZ + Math.cos(mid) * ds;
+      const nx = Math.max(-5210, Math.min(5210, nrx + Math.sin(yawN) * REAR_OFF));
+      const nz = Math.max(-5210, Math.min(5210, nrz + Math.cos(yawN) * REAR_OFF));
+      if (activeVehicle.escaping || !carBlockedAt(nx, nz, yawN)) { player.position.x = nx; player.position.z = nz; yawNow = yawN; }
+      else if (!carBlockedAt(nx, player.position.z, yawN)) { player.position.x = nx; yawNow = yawN; }
+      else if (!carBlockedAt(player.position.x, nz, yawN)) { player.position.z = nz; yawNow = yawN; }
+      else if (!carBlockedAt(nx, nz, yawNow)) { player.position.x = nx; player.position.z = nz; }   // turning would clip something: keep heading
+      else { vehicleSpeed *= 0.8; break; }
+    }
+    player.rotation.y = yawNow;
     if (activeVehicle.escaping && !carBlockedAt(player.position.x, player.position.z, yawNow)) activeVehicle.escaping = false;
-    const moved = Math.hypot(player.position.x - x0, player.position.z - z0), wanted = Math.hypot(dx, dz);
+    const moved = Math.hypot(player.position.x - x0, player.position.z - z0), wanted = Math.abs(dist);
     if (wanted > 0.02 && moved < wanted * 0.4) vehicleSpeed *= 0.25;   // hit something: lose most of the speed
     // wheels roll with the real ground speed and the front wheels steer
     const wh = activeVehicle.root.userData.wheels;
     if (wh) {
       const roll = (vehicleSpeed / VEHICLE_SCALE) / wh.radius * frameDt;
-      for (const w of wh.spin) w.rotation.x += roll;
+      // each tyre rolls at its own speed: on a turn the inner ones slow down (the inner rear one stops at full lock), the outer ones speed up
+      for (let i = 0; i < wh.spin.length; i++) {
+        let ratio = 1;
+        if (Math.abs(curv) > 1e-6) {
+          const Rr = 1 / Math.abs(curv), sg = (i % 2) ? 1 : -1, zrel = i < 2 ? WB : 0;
+          ratio = Math.hypot(Rr - Math.sign(curv) * sg * HALF_TRACK, zrel) / Rr;
+        }
+        wh.spin[i].rotation.x += roll * ratio;
+      }
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
     activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
