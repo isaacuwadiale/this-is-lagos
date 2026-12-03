@@ -4111,7 +4111,7 @@ function animate() {
     vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
     const prevYaw = player.rotation.y;
     vehSteer += ((-side * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
-    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y += (vehSteer / TYRE_LOCK) * frameDt * 0.3 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // turning rate cut by 40% again
+    if (Math.abs(vehicleSpeed) > 0.15) player.rotation.y += (vehSteer / TYRE_LOCK) * frameDt * 0.6 * Math.min(1.3, 0.18 + Math.abs(vehicleSpeed) * 0.03) * Math.sign(vehicleSpeed);   // body turn rate doubled so the car follows the front tyres' full lock (was 0.3, only ~50% of the tyre angle)
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
