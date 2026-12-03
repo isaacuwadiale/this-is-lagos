@@ -4202,9 +4202,9 @@ function animate() {
     const braking = handbrake || (vehicleSpeed > 1 && forward < 0) || (vehicleSpeed < -1 && forward > 0);
     vehBraking = braking && Math.abs(vehicleSpeed) > 0.3;
     if (braking) { const dec = Math.min(Math.abs(vehicleSpeed), (handbrake ? 140 : 95) * frameDt); vehicleSpeed -= Math.sign(vehicleSpeed) * dec; }
-    else vehicleSpeed += throttle * 55 * frameDt;
-    vehicleSpeed *= Math.pow(0.985, frameDt * 60);
-    vehicleSpeed = Math.max(-18, Math.min(55, vehicleSpeed));
+    else vehicleSpeed += throttle * 27.5 * frameDt;   // acceleration halved (was 55)
+    vehicleSpeed *= Math.exp(-0.2 * frameDt);   // gentler drag so the doubled top speed can actually be reached (was 0.985 per frame)
+    vehicleSpeed = Math.max(-18, Math.min(110, vehicleSpeed));
     const prevYaw = player.rotation.y;
     vehSteer += ((-side * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
@@ -4221,12 +4221,12 @@ function animate() {
     // so it follows the front tyres straight away instead of sweeping forward first. At full lock the turn radius at the rear axle
     // shrinks to half the track width: the inner rear tyre stops and the car pivots around it while the outer tyre does the moving.
     const WB = 2.92 * VEHICLE_SCALE, HALF_TRACK = 0.93 * VEHICLE_SCALE, REAR_OFF = 1.46 * VEHICLE_SCALE;   // wheelbase, half track, centre -> rear axle
-    const TURN_RATE_SCALE = 0.325;
+    const TURN_RATE_SCALE = 0.211;
     let curv = 0;                                                       // signed curvature of the rear-axle path (1 / turn radius)
     if (Math.abs(vehSteer) > 0.002) {
       const fullLockR = WB / Math.tan(TYRE_LOCK) - HALF_TRACK;
       const R = Math.max(HALF_TRACK, WB / Math.tan(Math.abs(vehSteer)) - fullLockR);   // equals HALF_TRACK at full lock
-      curv = Math.sign(vehSteer) / R * TURN_RATE_SCALE;   // TURN_RATE_SCALE 0.325 = 35% less than 0.5 (1 = full pivot at max lock)
+      curv = Math.sign(vehSteer) / R * TURN_RATE_SCALE;   // TURN_RATE_SCALE 0.211 = 35% less than 0.325 (1 = full pivot at max lock)
       const vAbs = Math.abs(vehicleSpeed);
       if (vAbs > 1) curv = Math.sign(curv) * Math.min(Math.abs(curv), 45 / (vAbs * vAbs));   // at speed the car cannot corner as tightly (limits yaw rate)
     }
