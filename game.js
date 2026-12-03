@@ -2653,7 +2653,7 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
     const cabin = new THREE.Mesh(vehicleCabinGeo, glass); cabin.position.set(0, 1.48, -0.22); root.add(cabin);   // glass greenhouse
     const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.07, 2.2), paint); roofSlab.position.set(0, 1.92, -0.22); root.add(roofSlab);
     for (const px of [-0.84, 0.84]) for (const pz of [-1.27, 0.83]) { const pil = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.84, 0.08), paint); pil.position.set(px, 1.48, pz); root.add(pil); }
-    attachCabin(root, paint, glass, new THREE.MeshStandardMaterial({ color: 0xd7dade, roughness: 0.2, metalness: 0.9 }), { scale: 0.8, x: 0, y: 0.17, z: -0.14 });
+    attachCabin(root, paint, glass, new THREE.MeshStandardMaterial({ color: 0xd7dade, roughness: 0.2, metalness: 0.9 }), { scale: 0.8, x: 0, y: 0.27, z: -0.14 });
     for (const x of [-1.06, 1.06]) for (const z of [-1.35, 1.35]) {
       const wheel = new THREE.Mesh(vehicleWheelGeo, vehicleWheelMat); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.42, z); root.add(wheel);
     }

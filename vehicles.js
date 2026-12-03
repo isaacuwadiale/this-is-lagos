@@ -213,10 +213,10 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     // centre display
     g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
-    // instrument cluster: set into the dashboard face directly behind the steering wheel, a little below its centre,
-    // so the driver sees it through the middle of the wheel (above the footwell, fully on the dash, not blocking the road view)
-    g.add(box(0.46, 0.17, 0.04, cabinDark, 0.4, 0.87, 0.60));                   // hood / housing sunk into the dash
-    const cl = new THREE.Group(); cl.position.set(0.4, 0.87, 0.595); cl.rotation.x = -0.15; g.add(cl);
+    // instrument cluster: sits ON TOP of the dashboard pad directly behind the steering wheel (the body's blue belt-line deck is at
+    // y ~ 1.08 and hides anything below it), tilted toward the driver's eyes so it is seen through the upper opening of the wheel
+    g.add(box(0.46, 0.12, 0.10, cabinDark, 0.4, 1.14, 0.72));                   // housing under / behind the display
+    const cl = new THREE.Group(); cl.position.set(0.4, 1.19, 0.665); cl.rotation.x = 0.25; g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
     face.rotation.y = Math.PI; cl.add(face);                                    // faces the driver (-z)
@@ -226,7 +226,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; digiCtx = dcv.getContext('2d');
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
     const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
-    digi.rotation.y = Math.PI; digi.position.set(0, -0.052, -0.003); cl.add(digi);
+    digi.rotation.y = Math.PI; digi.position.set(0, -0.045, -0.003); cl.add(digi);
     // seats: driver (+x), passenger (-x), rear bench
     const seat = (x, z0) => {
       g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
@@ -237,7 +237,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     g.add(box(1.4, 0.14, 0.5, leather, 0, 0.56, -1.1));
     const rb = box(1.4, 0.62, 0.12, leather, 0, 0.9, -1.38); rb.rotation.x = -0.12; g.add(rb);
     // steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard
-    const col = new THREE.Group(); col.position.set(0.4, 1.0, 0.42); col.rotation.x = 0.38;
+    const col = new THREE.Group(); col.position.set(0.4, 1.20, 0.42); col.rotation.x = 0.38;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
     const spin = new THREE.Group(); col.add(spin);
     spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
@@ -254,7 +254,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, 0.1));
     for (const sg of [-1, 1]) {
       driver.add(limb([0.4 + sg * 0.21, 1.15, -0.2], [0.4 + sg * 0.22, 0.93, 0.12], 0.05, shirt));    // upper arm
-      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.17, 1.02, 0.40], 0.04, shirt));    // forearm to the wheel
+      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.17, 1.22, 0.40], 0.04, shirt));    // forearm to the wheel
       driver.add(limb([0.4 + sg * 0.1, 0.66, 0.2], [0.4 + sg * 0.1, 0.5, 0.55], 0.06, trousers));       // leg
     }
     g.add(driver); g.userData.driver = driver;
@@ -278,5 +278,5 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
   // speed in km/h: moves the speedometer and tachometer needles and the digital readout
   root.userData.setSpeed = (kmh) => { speedKmh = kmh; showSpeed(); };
   // where the driver's eyes are (car-local metres, already adjusted for `fit`) so the driver camera sits right in any car
-  root.userData.eye = [0.4 * fit.scale + fit.x, 1.30 * fit.scale + fit.y, -0.06 * fit.scale + fit.z];
+  root.userData.eye = [0.4 * fit.scale + fit.x, 1.40 * fit.scale + fit.y, -0.06 * fit.scale + fit.z];
 }
