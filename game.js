@@ -2776,7 +2776,7 @@ const camAdj = {}, camHold = { x: 0, y: 0, z: 0 };   // offsets per view (camera
 const camKeysDown = {};
 let camAdjLast = performance.now(), camAdjModeKey = null, camAdjHideTimer = 0;
 const camAdjKey = () => cameraMode + (activeVehicle ? 'v' : '');
-const camAdjUnit = () => cameraMode === 0 ? cameraDistance * 0.3 : cameraMode === 2 ? 8 : (activeVehicle ? 2 : 1.2);   // world units per second while held
+const camAdjUnit = () => cameraMode === 0 ? cameraDistance * 0.06 : cameraMode === 2 ? 1.6 : (activeVehicle ? 0.4 : 0.24);   // world units per second while held (5x slower than before)
 (() => {
   const st = document.createElement('style');
   st.textContent = `#camAdj{position:fixed;left:12px;bottom:84px;z-index:1600;font:700 11px "DM Sans",system-ui,sans-serif;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -2808,6 +2808,17 @@ const camAdjUnit = () => cameraMode === 0 ? cameraDistance * 0.3 : cameraMode ==
     else box.classList.add('idle');
   };
   window.camAdjShow = () => panelOpen(true);
+  window.camAdjToggle = () => panelOpen(box.classList.contains('hidden'), 6000);
+  // a button in the right-hand button column (next to the camera button) that brings the panel up
+  const camBtn = document.querySelector('#cameraBtn');
+  if (camBtn && camBtn.parentNode) {
+    const b = camBtn.cloneNode(true); b.id = 'camAdjBtn'; b.removeAttribute('title');
+    const small = b.querySelector('small');
+    if (small) { small.textContent = 'CAM ADJUST'; const icon = [...b.childNodes].find(n => n !== small && (n.textContent || '').trim()); if (icon) icon.textContent = '🎥'; }
+    else b.textContent = '🎥 CAM ADJUST';
+    b.addEventListener('click', e => { e.stopPropagation(); window.camAdjToggle(); });
+    camBtn.parentNode.insertBefore(b, camBtn.nextSibling);
+  }
   box.querySelector('#camAdjHandle').addEventListener('click', () => panelOpen(box.classList.contains('hidden')));
   box.addEventListener('pointerenter', () => { if (!box.classList.contains('hidden')) panelOpen(true); });
   const axis = { 'x+': ['x', 1], 'x-': ['x', -1], 'y+': ['y', 1], 'y-': ['y', -1], 'z+': ['z', 1], 'z-': ['z', -1] };
@@ -2840,7 +2851,7 @@ function applyCamAdjust() {
     const lbl = document.querySelector('#camAdjMode'); if (lbl) lbl.textContent = (camLabel() || '').toUpperCase();
     if (box && window.camAdjShow) window.camAdjShow();
   }
-  const o = camAdj[key] || (camAdj[key] = { x: 0, y: 0, z: 0 }), u = camAdjUnit(), lim = u * 4;
+  const o = camAdj[key] || (camAdj[key] = { x: 0, y: 0, z: 0 }), u = camAdjUnit(), lim = u * 20;   // the reachable range is unchanged; only the speed is lower
   let dx = camHold.x, dy = camHold.y, dz = camHold.z;
   for (const k in camKeysDown) { const a = { j: ['x', -1], l: ['x', 1], i: ['y', 1], k: ['y', -1], u: ['z', 1], o: ['z', -1] }[k]; if (a) { if (a[0] === 'x') dx += a[1]; else if (a[0] === 'y') dy += a[1]; else dz += a[1]; } }
   o.x = Math.max(-lim, Math.min(lim, o.x + Math.max(-1, Math.min(1, dx)) * u * dt));
