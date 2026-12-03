@@ -248,7 +248,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
     // instrument cluster: mounted in the dash face directly behind the (smaller) steering wheel, entirely below the top of the dashboard (y 1.11)
-    g.add(box(0.30, 0.12, 0.06, cabinDark, 0.4, 1.06, 0.63));                   // housing sunk into the dash
+    // (no housing box: the speedometer stands alone so nothing frames or covers it)
     const cl = new THREE.Group(); cl.position.set(0.4, 1.07, 0.60); cl.rotation.x = 0.2; cl.scale.setScalar(0.6); g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));

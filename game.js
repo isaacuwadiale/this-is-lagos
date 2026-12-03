@@ -2769,6 +2769,87 @@ function showDealerCatalogue(shop) {
     });
   }).catch(e=>modal('Grand Garage',`<p>${String(e.message||e)}</p><p>To activate online dealership purchases, run <b>vehicle-dealership-setup.sql</b> in the Supabase SQL Editor and sign in to your player account.</p>`,[['Close',null,true]]));
 }
+// ============================================================================
+// CAMERA ADJUST: shift the camera forward / backward, up / down, left / right in every view; the panel hides itself
+// ============================================================================
+const camAdj = {}, camHold = { x: 0, y: 0, z: 0 };   // offsets per view (camera-local metres), buttons currently held
+const camKeysDown = {};
+let camAdjLast = performance.now(), camAdjModeKey = null, camAdjHideTimer = 0;
+const camAdjKey = () => cameraMode + (activeVehicle ? 'v' : '');
+const camAdjUnit = () => cameraMode === 0 ? cameraDistance * 0.3 : cameraMode === 2 ? 8 : (activeVehicle ? 2 : 1.2);   // world units per second while held
+(() => {
+  const st = document.createElement('style');
+  st.textContent = `#camAdj{position:fixed;left:12px;bottom:84px;z-index:1600;font:700 11px "DM Sans",system-ui,sans-serif;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
+#camAdjHandle{width:38px;height:38px;border-radius:12px;border:1px solid rgba(255,255,255,.35);background:#174c86;color:#fff;font-size:18px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:.9;transition:opacity .4s}
+#camAdj.idle #camAdjHandle{opacity:.28}
+#camAdjPanel{margin-bottom:8px;padding:10px;border-radius:14px;background:rgba(10,24,44,.82);border:1px solid rgba(255,255,255,.25);box-shadow:0 8px 24px rgba(0,0,0,.4);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:opacity .35s,transform .35s;transform-origin:bottom left}
+#camAdj.hidden #camAdjPanel{opacity:0;transform:scale(.9);pointer-events:none}
+#camAdjPanel .ttl{letter-spacing:.06em;font-size:10px;opacity:.85;margin-bottom:6px;text-align:center}
+#camAdjPanel .pad{display:grid;grid-template-columns:repeat(3,36px);grid-auto-rows:34px;gap:4px;justify-content:center}
+#camAdjPanel button{border:1px solid rgba(255,255,255,.3);border-radius:9px;background:#174c86;color:#fff;font:800 13px system-ui;cursor:pointer;touch-action:none}
+#camAdjPanel button:active,#camAdjPanel button.on{background:#2a7bd1}
+#camAdjPanel .depth{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px}
+#camAdjPanel .depth button{height:30px;font-size:10px;letter-spacing:.04em}
+#camAdjPanel .hint{margin-top:6px;font-weight:500;font-size:9px;opacity:.7;text-align:center;line-height:1.35}`;
+  document.head.appendChild(st);
+  const box = document.createElement('div'); box.id = 'camAdj'; box.className = 'hidden idle';
+  box.innerHTML = `<div id="camAdjPanel"><div class="ttl">CAMERA · <span id="camAdjMode"></span></div>
+<div class="pad"><span></span><button data-a="y+" title="Up (I)">▲</button><span></span>
+<button data-a="x-" title="Left (J)">◀</button><button data-a="reset" title="Reset (0)">⟲</button><button data-a="x+" title="Right (L)">▶</button>
+<span></span><button data-a="y-" title="Down (K)">▼</button><span></span></div>
+<div class="depth"><button data-a="z+" title="Forward (U)">FORWARD</button><button data-a="z-" title="Back (O)">BACK</button></div>
+<div class="hint">keys: J L left/right · I K up/down · U O fwd/back · 0 reset</div></div>
+<button id="camAdjHandle" title="Camera adjust">🎥</button>`;
+  document.body.appendChild(box);
+  const panelOpen = (open, stay = 3500) => {
+    clearTimeout(camAdjHideTimer);
+    box.classList.toggle('hidden', !open); box.classList.remove('idle');
+    if (open) camAdjHideTimer = setTimeout(() => { if (Object.values(camHold).some(v => v) || box.matches(':hover')) return panelOpen(true, 1500); box.classList.add('hidden', 'idle'); }, stay);
+    else box.classList.add('idle');
+  };
+  window.camAdjShow = () => panelOpen(true);
+  box.querySelector('#camAdjHandle').addEventListener('click', () => panelOpen(box.classList.contains('hidden')));
+  box.addEventListener('pointerenter', () => { if (!box.classList.contains('hidden')) panelOpen(true); });
+  const axis = { 'x+': ['x', 1], 'x-': ['x', -1], 'y+': ['y', 1], 'y-': ['y', -1], 'z+': ['z', 1], 'z-': ['z', -1] };
+  box.querySelectorAll('#camAdjPanel button').forEach(btn => {
+    const a = btn.dataset.a;
+    const stop = () => { if (axis[a]) camHold[axis[a][0]] = 0; btn.classList.remove('on'); };
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation(); panelOpen(true);
+      if (a === 'reset') { camAdj[camAdjKey()] = { x: 0, y: 0, z: 0 }; return; }
+      camHold[axis[a][0]] = axis[a][1]; btn.classList.add('on'); try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, stop);
+  });
+  const keyAxis = { j: ['x', -1], l: ['x', 1], i: ['y', 1], k: ['y', -1], u: ['z', 1], o: ['z', -1] };
+  const typing = () => { const t = document.activeElement; return t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName); };
+  window.addEventListener('keydown', e => {
+    if (typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = (e.key || '').toLowerCase();
+    if (keyAxis[k]) { camKeysDown[k] = true; panelOpen(true); }
+    else if (k === '0') { camAdj[camAdjKey()] = { x: 0, y: 0, z: 0 }; panelOpen(true); }
+  });
+  window.addEventListener('keyup', e => { delete camKeysDown[(e.key || '').toLowerCase()]; });
+  window.addEventListener('blur', () => { for (const k in camKeysDown) delete camKeysDown[k]; camHold.x = camHold.y = camHold.z = 0; });
+})();
+function applyCamAdjust() {
+  const now = performance.now(), dt = Math.min(0.1, (now - camAdjLast) / 1000); camAdjLast = now;
+  const key = camAdjKey(), box = document.querySelector('#camAdj');
+  if (key !== camAdjModeKey) {   // view changed: show the panel for a moment, labelled with the new view
+    camAdjModeKey = key;
+    const lbl = document.querySelector('#camAdjMode'); if (lbl) lbl.textContent = (camLabel() || '').toUpperCase();
+    if (box && window.camAdjShow) window.camAdjShow();
+  }
+  const o = camAdj[key] || (camAdj[key] = { x: 0, y: 0, z: 0 }), u = camAdjUnit(), lim = u * 4;
+  let dx = camHold.x, dy = camHold.y, dz = camHold.z;
+  for (const k in camKeysDown) { const a = { j: ['x', -1], l: ['x', 1], i: ['y', 1], k: ['y', -1], u: ['z', 1], o: ['z', -1] }[k]; if (a) { if (a[0] === 'x') dx += a[1]; else if (a[0] === 'y') dy += a[1]; else dz += a[1]; } }
+  o.x = Math.max(-lim, Math.min(lim, o.x + Math.max(-1, Math.min(1, dx)) * u * dt));
+  o.y = Math.max(-lim, Math.min(lim, o.y + Math.max(-1, Math.min(1, dy)) * u * dt));
+  o.z = Math.max(-lim, Math.min(lim, o.z + Math.max(-1, Math.min(1, dz)) * u * dt));
+  if (o.x) camera.translateX(o.x);
+  if (o.y) camera.translateY(o.y);
+  if (o.z) camera.translateZ(-o.z);   // forward = along the view direction
+}
 camera.rotation.order = 'YXZ';
 function updateCamera() {
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
@@ -2804,6 +2885,7 @@ function updateCamera() {
     camera.position.set(px + 12, py + 15, pz + 12);
     camera.lookAt(px, py + 0.8, pz);
   }
+  applyCamAdjust();
 }
 
 const SKY_NIGHT = new THREE.Color(0x101d37), SKY_DAY = new THREE.Color(0x9fc9d4), SKY_DUSK = new THREE.Color(0x25324c);
