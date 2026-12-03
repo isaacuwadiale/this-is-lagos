@@ -151,6 +151,31 @@ async function loadPlayerData() {
 window.tilRefreshPlayerData = loadPlayerData;
 window.tilGetUserId = () => currentUser?.id || null;
 
+// Supabase Realtime presence: authenticated players appear online while this
+// game session is connected. Realtime clears presence when a connection ends.
+let tilOnlinePresenceChannel = null;
+async function startTilOnlinePresence(user) {
+  if (!user?.id) return;
+  if (tilOnlinePresenceChannel) {
+    try { await supabase.removeChannel(tilOnlinePresenceChannel); } catch (_) {}
+    tilOnlinePresenceChannel = null;
+  }
+  const channel = supabase.channel('til-online-presence', { config: { presence: { key: user.id } } });
+  tilOnlinePresenceChannel = channel;
+  channel.subscribe(async status => {
+    if (status === 'SUBSCRIBED' && currentUser?.id === user.id) {
+      try { await channel.track({ user_id: user.id, online_at: new Date().toISOString() }); }
+      catch (error) { console.warn('This Is Lagos online presence:', error.message); }
+    }
+  });
+}
+async function stopTilOnlinePresence() {
+  if (!tilOnlinePresenceChannel) return;
+  const channel = tilOnlinePresenceChannel;
+  tilOnlinePresenceChannel = null;
+  try { await supabase.removeChannel(channel); } catch (_) {}
+}
+
 async function loadPlayerCharacter() {
   if (!currentUser) return null;
   const { data, error } = await supabase.from('player_characters')
@@ -512,6 +537,7 @@ async function finishLoginFlow() {
   await loadProfile();
   await loadPlayerCharacter();
   await loadPlayerData();
+  void startTilOnlinePresence(currentUser);
   if (!currentCharacter || currentCharacter.is_customized !== true) {
     renderFirstTimeSetup();
     setMessage('Complete your character setup to enter Lagos.');
@@ -556,6 +582,7 @@ if (initialAuth?.session?.user) {
 }
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_OUT' || !session?.user) {
+    void stopTilOnlinePresence();
     currentUser = null;
     currentProfile = null;
     currentCharacter = null;

@@ -89,3 +89,19 @@ The SQL migration assumes the existing `player_finances` table has `user_id` and
 - Account sections use compact, independently expandable colour-tinted cards (four columns on wide screens, three on medium screens, two on mobile).
 - Player name and Player ID remain at the top, with the copy control.
 - Wallet voucher redemption interface remains part of the wallet card.
+
+
+## Admin Portal and voucher management
+- The Admin Portal uses the existing authorised administrator list (`til_admin_users`) and keeps vehicle catalogue tools under Inventory Management.
+- Voucher Management supports secure unique code batches, an amount in naira, no-expiry by default, optional expiry dates or validity periods, copy/export, unused-voucher deletion, and redeemed-voucher history.
+- Voucher redemption credits the existing `wallet_accounts.deposited_available_kobo` balance through `redeem_wallet_voucher`. A voucher can be redeemed only once.
+- The Dashboard shows total accounts with the live online count directly beneath it, plus vehicle and voucher totals.
+- Player online status uses Supabase Realtime presence and is cleared by Realtime when a connection ends.
+
+### Admin Portal database setup
+1. Keep the existing `vehicle-dealership-setup.sql` migration installed.
+2. Run `admin-portal-setup.sql` in the same Supabase project's SQL Editor.
+3. Confirm your administrator account is already listed in `til_admin_users`.
+4. Open `admin-control.html` and sign in.
+
+The existing wallet schema must provide `wallet_accounts.user_id` and `wallet_accounts.deposited_available_kobo`, as expected by the player account screen. If the wallet table is not set up yet, install its wallet schema before testing voucher redemption.
