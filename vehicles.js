@@ -247,10 +247,9 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     // centre display
     g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
-    // instrument cluster: sits ON TOP of the dashboard pad directly behind the steering wheel, tilted toward the driver's eyes,
-    // so it is seen through the upper opening of the wheel
-    g.add(box(0.46, 0.12, 0.10, cabinDark, 0.4, 1.14, 0.72));                   // housing under / behind the display
-    const cl = new THREE.Group(); cl.position.set(0.4, 1.19, 0.665); cl.rotation.x = 0.25; g.add(cl);
+    // instrument cluster: mounted in the dash face directly behind the (smaller) steering wheel, entirely below the top of the dashboard (y 1.11)
+    g.add(box(0.36, 0.14, 0.06, cabinDark, 0.4, 0.95, 0.63));                   // housing sunk into the dash
+    const cl = new THREE.Group(); cl.position.set(0.4, 0.95, 0.60); cl.rotation.x = 0.2; cl.scale.setScalar(0.75); g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
     face.rotation.y = Math.PI; cl.add(face);                                    // faces the driver (-z)
@@ -287,9 +286,9 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const rb = box(1.4, 0.62, 0.12, leather, 0, 0.9, -1.38); rb.rotation.x = -0.12; g.add(rb);
     for (const x of [-0.4, 0, 0.4]) g.add(box(0.28, 0.14, 0.08, leather, x, 1.28, -1.42));    // rear head-rests
     // ---- steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard ----
-    const col = new THREE.Group(); col.position.set(0.4, 1.20, 0.42); col.rotation.x = 0.38;
+    const col = new THREE.Group(); col.position.set(0.4, 0.98, 0.42); col.rotation.x = 0.38;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
-    const spin = new THREE.Group(); col.add(spin);
+    const spin = new THREE.Group(); spin.scale.setScalar(0.5); col.add(spin);   // wheel is 50% of its old size
     spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 16), wheelLeather); hub.rotation.x = Math.PI / 2; spin.add(hub);
     spin.add(box(0.36, 0.035, 0.03, wheelLeather, 0, -0.01, 0));                // cross spoke
@@ -303,7 +302,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, 0.1));
     for (const sg of [-1, 1]) {
       driver.add(limb([0.4 + sg * 0.21, 1.15, -0.2], [0.4 + sg * 0.22, 0.93, 0.12], 0.05, shirt));    // upper arm
-      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.17, 1.22, 0.40], 0.04, shirt));    // forearm to the wheel
+      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.09, 0.99, 0.38], 0.04, shirt));    // forearm to the wheel
       driver.add(limb([0.4 + sg * 0.1, 0.66, 0.2], [0.4 + sg * 0.1, 0.5, 0.55], 0.06, trousers));       // leg
     }
     g.add(driver); g.userData.driver = driver;
