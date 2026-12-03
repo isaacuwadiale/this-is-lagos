@@ -105,3 +105,9 @@ The SQL migration assumes the existing `player_finances` table has `user_id` and
 4. Open `admin-control.html` and sign in.
 
 The existing wallet schema must provide `wallet_accounts.user_id` and `wallet_accounts.deposited_available_kobo`, as expected by the player account screen. If the wallet table is not set up yet, install its wallet schema before testing voucher redemption.
+
+### Voucher redeemer identity display (v26)
+- Voucher Management now resolves each redeemed voucher to the player's display name, This Is Lagos Player ID, registered email, and underlying Supabase User ID.
+- The voucher search now matches code, player name, Player ID, email, and User ID. CSV export includes all of these identity fields.
+- The Admin Portal reads the joined voucher/player identity data through the admin-only `til_admin_voucher_records()` RPC. The RPC checks `til_admin_users` and does not expose player emails to ordinary game accounts.
+- To enable this display, run `voucher-player-identification.sql` in the same Supabase project's SQL Editor. This migration creates only the admin-only read RPC; it does not modify voucher records, wallet balances, or the redemption function.
