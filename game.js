@@ -34,6 +34,7 @@ let renderScale = IS_MOBILE ? 0.85 : 1.0;
 const MAX_DPR = IS_MOBILE ? 1.0 : Math.min(devicePixelRatio || 1, 1.15);
 renderer.setPixelRatio(MAX_DPR * renderScale);
 renderer.setSize(innerWidth, innerHeight);
+renderer.localClippingEnabled = true;   // the car body is clipped open around the cabin so the interior shows in driver view
 renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -2644,6 +2645,7 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
     root.userData.setOccupant = gle.userData.setOccupant;   // cabin + steering wheel (without these the driving code never sees them)
     root.userData.setSteer = gle.userData.setSteer;
     root.userData.setSpeed = gle.userData.setSpeed;
+    root.userData.setPedals = gle.userData.setPedals;
     root.userData.eye = gle.userData.eye;
     root.userData.realisticModelLoaded = true;
   } else {
@@ -4014,7 +4016,8 @@ renderer.domElement.addEventListener('pointerdown', e => {
 window.addEventListener('pointermove', e => {
   if (!pointer || pointer.id !== e.pointerId) return;
   lookAngle -= (e.clientX - pointer.x) * 0.008;
-  lookPitch = Math.max(-0.18, Math.min(0.72, lookPitch + (e.clientY - pointer.y) * 0.006));
+  const inCarLook = cameraMode === 1 && activeVehicle;   // driver view: look freely all around, up at the roof and down at the pedals
+  lookPitch = Math.max(inCarLook ? -1.2 : -0.18, Math.min(inCarLook ? 1.4 : 0.72, lookPitch + (e.clientY - pointer.y) * 0.006));
   pointer.x = e.clientX; pointer.y = e.clientY;
 });
 window.addEventListener('pointerup', e => { if (pointer && pointer.id === e.pointerId) pointer = null; });
@@ -4144,6 +4147,7 @@ function animate() {
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
     activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
+    activeVehicle.root.userData.setPedals?.(!braking && throttle > 0 && vehicleSpeed > -1 || (throttle < 0 && vehicleSpeed < 1 && !braking) ? 1 : 0, braking ? 1 : 0);   // accelerator / brake pedals move with the keys
     activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
     activeVehicle.root.userData.setSteer?.(vehSteer * (WHEEL_LOCK / TYRE_LOCK));   // steering wheel: 360 degrees each way when the tyres are at 30 degrees
     // lamps: headlights (H), brake lights (braking), reverse lamps

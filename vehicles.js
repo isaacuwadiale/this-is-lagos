@@ -192,29 +192,63 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
       digiTex.needsUpdate = true;
     }
   };
+  // pedals: brake (centre, wide pad) and accelerator (right of it, tall organ pad) hang from under the dash and are pushed by setPedals
+  let brakePedal = null, throttlePedal = null, brakeCur = 0, throttleCur = 0, brakeTgt = 0, throttleTgt = 0;
+  const PEDAL_REST = 0.28;
+  const posePedals = () => {
+    if (brakePedal) brakePedal.rotation.x = PEDAL_REST - 0.24 * brakeCur;
+    if (throttlePedal) throttlePedal.rotation.x = PEDAL_REST - 0.30 * throttleCur;
+  };
   const buildInterior = () => {
     const g = new THREE.Group();
     const ventMat = new THREE.MeshStandardMaterial({ color: 0x353a40, roughness: 0.6 });
-    g.add(box(1.5, 0.03, 2.9, cabinDark, 0, 0.44, -0.1));                       // floor
+    const carpet = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 1, side: THREE.DoubleSide });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x3b4047, roughness: 0.45, metalness: 0.2 });
+    const pedalMetal = new THREE.MeshStandardMaterial({ color: 0xa4abb2, roughness: 0.35, metalness: 0.85 });
+    // ---- floor, carpet mat, head-liner (flat front part + two sloping parts under the fastback roof), sun visors, interior mirror ----
+    g.add(box(1.48, 0.03, 3.0, carpet, 0, 0.44, -0.05));                         // floor
+    g.add(box(0.52, 0.008, 0.46, wheelLeather, 0.4, 0.462, 0.33));                // driver's floor mat
     g.add(box(1.5, 0.03, 1.2, liner, 0, 1.48, -0.1));                           // head-liner
+    { const l1 = box(1.40, 0.02, 0.72, liner, 0, 1.38, -1.05); l1.rotation.x = -0.25; g.add(l1);
+      const l2 = box(1.30, 0.02, 0.54, liner, 0, 1.19, -1.66); l2.rotation.x = -0.36; g.add(l2); }
+    for (const sg of [-1, 1]) g.add(box(0.34, 0.02, 0.2, liner, sg * 0.4, 1.455, 0.36));   // sun visors
+    g.add(limb([0, 1.34, 0.70], [0, 1.45, 0.58], 0.012, cabinDark));              // rear-view mirror stalk
+    g.add(box(0.24, 0.07, 0.03, cabinDark, 0, 1.34, 0.70));                       // rear-view mirror
+    g.add(box(0.21, 0.05, 0.01, chrome, 0, 1.34, 0.683));
+    // ---- doors, seen from inside: front + rear door cards with leather inserts, armrests, pull handles, window switches, speakers ----
     for (const sg of [-1, 1]) {
-      g.add(box(0.04, 0.5, 1.7, cabinDark, sg * 0.77, 0.78, 0.05));            // door cards
-      g.add(box(0.07, 0.07, 0.5, wheelLeather, sg * 0.73, 1.04, 0.05));        // door armrest / window sill
+      for (const [zc, len] of [[0.175, 1.5], [-1.1, 0.9]]) {
+        g.add(box(0.05, 0.62, len, cabinDark, sg * 0.765, 0.78, zc));              // door card (inner face at x = 0.74, flush with the cut in the body)
+        g.add(box(0.02, 0.28, len - 0.2, leather, sg * 0.735, 0.70, zc));          // leather insert
+        g.add(box(0.09, 0.06, len * 0.45, wheelLeather, sg * 0.715, 1.01, zc - 0.05));   // armrest
+        g.add(box(0.045, 0.04, 0.26, chrome, sg * 0.73, 0.90, zc - 0.20));         // door pull handle
+        g.add(box(0.012, 0.12, 0.12, ventMat, sg * 0.738, 0.56, zc + len * 0.25)); // speaker grille
+        g.add(box(0.03, 0.03, 0.03, chrome, sg * 0.735, 1.075, zc + len * 0.30)); // lock pin
+      }
+      g.add(box(0.07, 0.015, 0.22, trim, sg * 0.715, 1.045, 0.42));                // window switches
+      g.add(box(0.04, 0.55, 0.16, cabinDark, sg * 0.745, 1.32, -0.35));            // B-pillar trim
+      g.add(box(0.04, 0.34, 0.22, cabinDark, sg * 0.69, 1.12, -1.74));             // C-pillar trim
+      g.add(box(0.06, 0.02, 1.4, chrome, sg * 0.72, 0.47, 0.0));                   // scuff plate
       g.add(limb([sg * 0.76, 1.08, 1.0], [sg * 0.76, 1.47, 0.48], 0.03, cabinDark));   // A-pillar trim
     }
-    // dashboard: its driver-facing front is at z = 0.62, so the steering wheel (centre z 0.42) sits clear of it
+    // ---- dashboard: its driver-facing front is at z = 0.62, so the steering wheel (centre z 0.42) sits clear of it ----
     g.add(box(1.56, 0.40, 0.52, cabinDark, 0, 0.88, 0.88));                     // body
     g.add(box(1.54, 0.03, 0.50, wheelLeather, 0, 1.095, 0.89));                 // soft top pad
     g.add(box(1.50, 0.012, 0.012, leather, 0, 0.90, 0.616));                    // stitched trim along the face
+    g.add(box(1.50, 0.26, 0.03, cabinDark, 0, 0.55, 0.605));                    // lower dash / kick panel above the footwell
+    g.add(box(0.46, 0.20, 0.07, cabinDark, 0.4, 0.78, 0.58));                   // knee bolster under the steering column
     g.add(box(0.30, 0.28, 1.2, cabinDark, 0, 0.56, 0.0));                       // centre console
+    g.add(box(0.16, 0.08, 0.42, leather, 0, 0.74, -0.18));                      // centre armrest
     g.add(box(0.05, 0.09, 0.12, wheelLeather, 0, 0.72, 0.18));                  // gear selector
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), chrome); knob.position.set(0, 0.78, 0.18); g.add(knob);
     for (const vx of [0.72, -0.30, -0.72]) g.add(box(0.10, 0.035, 0.012, ventMat, vx, 1.0, 0.614));   // air vents
+    g.add(box(0.50, 0.17, 0.012, trim, -0.42, 0.92, 0.614));                    // glove box lid
+    g.add(box(0.12, 0.015, 0.014, chrome, -0.42, 0.985, 0.608));                // glove box handle
     // centre display
     g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
-    // instrument cluster: sits ON TOP of the dashboard pad directly behind the steering wheel (the body's blue belt-line deck is at
-    // y ~ 1.08 and hides anything below it), tilted toward the driver's eyes so it is seen through the upper opening of the wheel
+    // instrument cluster: sits ON TOP of the dashboard pad directly behind the steering wheel, tilted toward the driver's eyes,
+    // so it is seen through the upper opening of the wheel
     g.add(box(0.46, 0.12, 0.10, cabinDark, 0.4, 1.14, 0.72));                   // housing under / behind the display
     const cl = new THREE.Group(); cl.position.set(0.4, 1.19, 0.665); cl.rotation.x = 0.25; g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
@@ -227,16 +261,32 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
     const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
     digi.rotation.y = Math.PI; digi.position.set(0, -0.045, -0.003); cl.add(digi);
-    // seats: driver (+x), passenger (-x), rear bench
-    const seat = (x, z0) => {
-      g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
-      const back = box(0.5, 0.66, 0.11, leather, x, 0.93, z0 - 0.32); back.rotation.x = -0.12; g.add(back);
-      g.add(box(0.28, 0.16, 0.08, leather, x, 1.33, z0 - 0.36));               // head-rest
+    // ---- pedals in the driver's footwell (left-hand drive: brake under the wheel, accelerator to its right = -x) ----
+    const makePedal = (x, padW, padH) => {
+      const pv = new THREE.Group(); pv.position.set(x, 0.80, 0.56); pv.rotation.x = PEDAL_REST;
+      pv.add(box(0.03, 0.31, 0.025, pedalMetal, 0, -0.155, 0));                // pedal arm, hinged under the dash
+      pv.add(box(padW, padH, 0.035, wheelLeather, 0, -0.31, 0));                 // rubber pad
+      for (let i = -1; i <= 1; i++) pv.add(box(padW * 0.86, 0.006, 0.012, pedalMetal, 0, -0.31 + i * padH * 0.28, -0.02));   // grip ribs
+      g.add(pv); return pv;
     };
-    seat(0.4, 0.0); seat(-0.4, -0.1);
+    brakePedal = makePedal(0.40, 0.17, 0.07);
+    throttlePedal = makePedal(0.21, 0.075, 0.19);
+    const dead = box(0.19, 0.08, 0.02, pedalMetal, 0.62, 0.52, 0.575); dead.rotation.x = 0.55; g.add(dead);   // dead pedal / footrest
+    posePedals();
+    // ---- seats: driver (+x), passenger (-x), rear bench ----
+    const driver = new THREE.Group();
+    const seat = (x, z0, driverSeat) => {
+      g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
+      for (const sg of [-1, 1]) g.add(box(0.07, 0.15, 0.5, leather, x + sg * 0.235, 0.63, z0));   // side bolsters
+      const back = box(0.5, 0.66, 0.11, leather, x, 0.93, z0 - 0.32); back.rotation.x = -0.12; g.add(back);
+      for (const sg of [-1, 1]) { const b = box(0.07, 0.6, 0.12, leather, x + sg * 0.235, 0.93, z0 - 0.30); b.rotation.x = -0.12; g.add(b); }
+      (driverSeat ? driver : g).add(box(0.28, 0.16, 0.08, leather, x, 1.33, z0 - 0.36));      // head-rest (the driver's own one is hidden in the driver view so you can look back)
+    };
+    seat(0.4, 0.0, true); seat(-0.4, -0.1, false);
     g.add(box(1.4, 0.14, 0.5, leather, 0, 0.56, -1.1));
     const rb = box(1.4, 0.62, 0.12, leather, 0, 0.9, -1.38); rb.rotation.x = -0.12; g.add(rb);
-    // steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard
+    for (const x of [-0.4, 0, 0.4]) g.add(box(0.28, 0.14, 0.08, leather, x, 1.28, -1.42));    // rear head-rests
+    // ---- steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard ----
     const col = new THREE.Group(); col.position.set(0.4, 1.20, 0.42); col.rotation.x = 0.38;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
     const spin = new THREE.Group(); col.add(spin);
@@ -248,7 +298,6 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const star = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.006, 6, 18), chrome); star.position.z = -0.03; spin.add(star);
     spin.rotation.z = steerAngle; steerSpin = spin; g.add(col);
     // driver (hidden in the driver's own view)
-    const driver = new THREE.Group();
     const torso = box(0.42, 0.52, 0.22, shirt, 0.4, 0.98, -0.2); torso.rotation.x = -0.12; driver.add(torso);
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), skin); head.position.set(0.4, 1.36, -0.19); driver.add(head);
     driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, 0.1));
@@ -261,6 +310,16 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     g.scale.setScalar(fit.scale); g.position.set(fit.x, fit.y, fit.z);
     return g;
   };
+  // The body is a closed shell whose blue belt-line deck / floor would hide the whole cabin. While somebody is inside, a box-shaped
+  // part of the body paint (the cabin footprint, between the door cards) is clipped away so the seats, pedals, doors and wheel show.
+  const cabLo = [-0.74, 0.46, -1.55], cabHi = [0.74, 1.20, 0.60];
+  const clipBase = [], clipWorld = [];
+  for (let k = 0; k < 3; k++) for (const hi of [true, false]) {
+    const n = new THREE.Vector3(); n.setComponent(k, hi ? 1 : -1);
+    const p = new THREE.Vector3(); p.setComponent(k, (hi ? cabHi[k] : cabLo[k]) * fit.scale + [fit.x, fit.y, fit.z][k]);
+    clipBase.push(new THREE.Plane().setFromNormalAndCoplanarPoint(n, p)); clipWorld.push(new THREE.Plane());
+  }
+  const updateClip = () => { for (let i = 0; i < clipBase.length; i++) clipWorld[i].copy(clipBase[i]).applyMatrix4(root.matrixWorld); };
   // on: somebody is in the car (glass turns see-through, cabin appears); driverView: hide the driver's own body
   root.userData.setOccupant = (on, driverView = false) => {
     if (on !== occupied) {
@@ -268,13 +327,20 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
       if (on) { if (!interior) interior = buildInterior(); root.add(interior); } else if (interior) root.remove(interior);
       glass.transparent = on; glass.depthWrite = !on;
       glass.side = paint.side = on ? THREE.DoubleSide : THREE.FrontSide;
+      paint.clippingPlanes = on ? clipWorld : null; paint.clipIntersection = on;
+      paint.onBeforeRender = on ? updateClip : () => {};   // planes follow the moving car at render time (no one-frame lag)
       glass.needsUpdate = paint.needsUpdate = true;
     }
+    if (occupied) updateClip();
     glass.opacity = occupied ? (driverView ? 0.08 : 0.3) : 1;   // almost clear glass in the driver's own view so the city is easy to see
     if (interior) interior.userData.driver.visible = !driverView;
   };
   // steering wheel angle in radians (positive = left turn)
   root.userData.setSteer = (a) => { steerAngle = -a; if (steerSpin) steerSpin.rotation.z = steerAngle; };
+  // pedal positions 0..1 (throttle, brake): the pedals in the footwell are pushed down smoothly
+  root.userData.setPedals = (throttle, brake) => {
+    throttleCur += (throttle - throttleCur) * 0.3; brakeCur += (brake - brakeCur) * 0.3; posePedals();
+  };
   // speed in km/h: moves the speedometer and tachometer needles and the digital readout
   root.userData.setSpeed = (kmh) => { speedKmh = kmh; showSpeed(); };
   // where the driver's eyes are (car-local metres, already adjusted for `fit`) so the driver camera sits right in any car
