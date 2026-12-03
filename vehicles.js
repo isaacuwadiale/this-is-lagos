@@ -97,9 +97,9 @@ export function makeGLECoupe(color = 0x234f83) {
 
   // ---- mirrors ----
   for (const sg of [-1, 1]) {
-    root.add(box(0.15, 0.035, 0.07, paint, sg * 1.02, 1.085, 0.90));              // mirror arm, bolted to the door top by the A-pillar
-    root.add(box(0.10, 0.12, 0.22, paint, sg * 1.115, 1.13, 0.82));               // mirror housing
-    root.add(box(0.09, 0.10, 0.012, chrome, sg * 1.115, 1.13, 0.706));            // mirror glass, facing the driver
+    root.add(box(0.44, 0.05, 0.09, paint, sg * 0.90, 1.03, 0.88));                // mirror arm: runs from inside the door / A-pillar base out to the housing, so it is fixed to the body
+    root.add(box(0.10, 0.12, 0.22, paint, sg * 1.115, 1.07, 0.82));               // mirror housing
+    root.add(box(0.09, 0.10, 0.012, chrome, sg * 1.115, 1.07, 0.706));            // mirror glass, facing the driver
   }
 
   // ---- wheels: wide tyres + multi-spoke rims, with dark arch discs behind them ----
@@ -213,10 +213,10 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     // centre display
     g.add(box(0.38, 0.17, 0.012, wheelLeather, 0, 1.0, 0.616));
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
-    // instrument cluster: a freestanding display on top of the dashboard right behind the wheel, tilted up toward the driver's eyes,
-    // so it is seen just above the wheel rim (a cluster set low in the dash face ends up at the bottom edge of the screen)
-    g.add(box(0.46, 0.12, 0.10, cabinDark, 0.4, 1.15, 0.72));                   // housing under / behind the display
-    const cl = new THREE.Group(); cl.position.set(0.4, 1.20, 0.665); cl.rotation.x = 0.15; g.add(cl);
+    // instrument cluster: set into the dashboard face directly behind the steering wheel, a little below its centre,
+    // so the driver sees it through the middle of the wheel (above the footwell, fully on the dash, not blocking the road view)
+    g.add(box(0.46, 0.17, 0.04, cabinDark, 0.4, 0.87, 0.60));                   // hood / housing sunk into the dash
+    const cl = new THREE.Group(); cl.position.set(0.4, 0.87, 0.595); cl.rotation.x = -0.15; g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
     face.rotation.y = Math.PI; cl.add(face);                                    // faces the driver (-z)
@@ -226,7 +226,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; digiCtx = dcv.getContext('2d');
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
     const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
-    digi.rotation.y = Math.PI; digi.position.set(0, -0.04, -0.003); cl.add(digi);
+    digi.rotation.y = Math.PI; digi.position.set(0, -0.052, -0.003); cl.add(digi);
     // seats: driver (+x), passenger (-x), rear bench
     const seat = (x, z0) => {
       g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
@@ -241,7 +241,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
     const spin = new THREE.Group(); col.add(spin);
     spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 16), wheelLeather); hub.rotation.x = Math.PI / 2; spin.add(hub);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 16), wheelLeather); hub.rotation.x = Math.PI / 2; spin.add(hub);
     spin.add(box(0.36, 0.035, 0.03, wheelLeather, 0, -0.01, 0));                // cross spoke
     spin.add(box(0.035, 0.17, 0.03, wheelLeather, 0, -0.09, 0));                // lower spoke
     spin.add(box(0.03, 0.05, 0.04, markerMat, 0, 0.185, 0));                    // 12 o'clock marker so the turn is visible
