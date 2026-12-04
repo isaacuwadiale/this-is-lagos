@@ -418,7 +418,7 @@ const { data, error } = await supabase.auth.signUp({
       await finishLoginFlow();
     }
   } catch (e) {
-    setMessage(e?.message || 'Could not complete account request.', true);
+    setMessage(isBannedAuthError(e) ? TIL_SUSPENDED_TEXT : (e?.message || 'Could not complete account request.'), true);
   } finally {
     if (submit) submit.disabled = false;
   }
@@ -533,7 +533,77 @@ async function saveFirstTimeSetup() {
     saveButton.disabled = false;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Account access control (Admin Portal > Account Management)
+// A suspended or deleted account must never enter the game. The server enforces
+// this too (auth ban + RLS + guarded RPCs); this is the client side of it.
+// ---------------------------------------------------------------------------
+const TIL_SUSPENDED_TEXT = 'This account has been suspended. Please contact game support if you believe this is a mistake.';
+let accessWatchTimer = null;
+
+function isMissingFunctionError(error) {
+  return !!error && (error.code === 'PGRST202' || error.code === '42883' || /could not find the function|does not exist/i.test(error.message || ''));
+}
+function isBannedAuthError(error) {
+  return !!error && (error.code === 'user_banned' || /banned|suspended/i.test(error.message || ''));
+}
+// Returns { ok: true } or { ok: false, kind: 'suspended' | 'removed' }.
+// Throws on network trouble so the caller's retry logic can run instead of
+// wrongly locking out a healthy account.
+async function checkAccountAccess() {
+  const { data: userData, error: userError } = await supabase.auth.getUser(); // validated by the server, unlike getSession()
+  if (userError || !userData?.user) {
+    const status = Number(userError?.status || 0);
+    if (isBannedAuthError(userError)) return { ok: false, kind: 'suspended' };
+    if (status >= 400 && status < 500) return { ok: false, kind: 'removed' };   // account deleted / session revoked
+    if (userError) throw userError;
+    return { ok: false, kind: 'removed' };
+  }
+  const { data, error } = await supabase.rpc('til_my_account_status');
+  if (error) {
+    if (isMissingFunctionError(error)) return { ok: true };   // Account Management migration not installed yet
+    throw error;
+  }
+  return data?.status === 'suspended' ? { ok: false, kind: 'suspended' } : { ok: true };
+}
+async function denyAccess(kind) {
+  stopAccessWatch();
+  await stopTilOnlinePresence();
+  try { await supabase.auth.signOut({ scope: 'local' }); } catch (_) {}
+  currentUser = null; currentProfile = null; currentCharacter = null; characterLoaded = false; pendingCharacterRestore = null;
+  if (characterSaveTimer) { clearInterval(characterSaveTimer); characterSaveTimer = null; }
+  window.tilPlayerData = emptyPlayerData();
+  window.dispatchEvent(new CustomEvent('til-player-data-loaded', { detail: window.tilPlayerData }));
+  updateGameName('New Lagosian');
+  showWelcome();
+  shade.classList.add('open');
+  title.textContent = kind === 'suspended' ? 'Account suspended' : 'Account unavailable';
+  intro.textContent = kind === 'suspended' ? TIL_SUSPENDED_TEXT : 'This account no longer exists or its session has ended. Please sign in again, or create a new account.';
+  content.innerHTML = '<div class="tilAccButtons"><button id="tilDeniedOk">OK</button></div>';
+  content.querySelector('#tilDeniedOk').addEventListener('click', () => { mode = 'login'; render(); setMessage(''); });
+  setMessage('');
+}
+function stopAccessWatch() {
+  if (accessWatchTimer) { clearInterval(accessWatchTimer); accessWatchTimer = null; }
+}
+// While a player is in the game, re-check regularly so a suspension takes effect
+// within about 30 seconds (and immediately when the tab becomes visible again).
+function startAccessWatch() {
+  stopAccessWatch();
+  const tick = async () => {
+    if (!currentUser) return;
+    try {
+      const access = await checkAccountAccess();
+      if (!access.ok) await denyAccess(access.kind);
+    } catch (_) { /* offline or temporary error: do not lock out a healthy account */ }
+  };
+  accessWatchTimer = setInterval(tick, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void tick(); });
+}
 async function finishLoginFlow() {
+  const access = await checkAccountAccess();
+  if (!access.ok) { await denyAccess(access.kind); return; }
   await loadProfile();
   await loadPlayerCharacter();
   await loadPlayerData();
@@ -549,6 +619,7 @@ async function finishLoginFlow() {
   }
   if (gameReady) startCharacterAutosave();
   enterGame();
+  startAccessWatch();
 }
 
 
@@ -582,6 +653,7 @@ if (initialAuth?.session?.user) {
 }
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_OUT' || !session?.user) {
+    stopAccessWatch();
     void stopTilOnlinePresence();
     currentUser = null;
     currentProfile = null;
