@@ -2883,7 +2883,7 @@ function updateCamera() {
       camera.rotation.set(-(lookPitch - 0.12), lookAngle + Math.PI * 2, 0);
     } else {
     camera.position.set(px, py + 1.68, pz);
-    camera.rotation.set(-lookPitch, lookAngle + Math.PI, 0);
+    camera.rotation.set(-lookPitch, lookAngle, 0);   // same facing convention as the other views (was + PI)
     }
   } else if (cameraMode === 3 && activeVehicle) {
     // IN-CAR VIEW: camera on the rear passenger seat, looking at the driver and the steering wheel; drag to look around the cabin
@@ -4117,8 +4117,7 @@ window.addEventListener('pointerup', e => { if (pointer && pointer.id === e.poin
 window.addEventListener('pointercancel', () => { pointer = null; });
 const touchDirs = {};
 document.querySelectorAll('.mobile-pad button').forEach(b => {
-  // Forward/back were reported reversed on the on-screen pad, so ▲ and ▼ are swapped here (touch pad only; W/S unchanged).
-  const d = ({ up: 'down', down: 'up' })[b.dataset.dir] || b.dataset.dir;
+  const d = b.dataset.dir;
   b.addEventListener('pointerdown', e => { e.preventDefault(); touchDirs[d] = true; });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => { touchDirs[d] = false; }));
 });
@@ -4285,8 +4284,10 @@ function animate() {
     }
     activeVehicle.root.position.set(player.position.x,0.3,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
   } else if (moving) {
-    let ix = Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side;
-    let iz = Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
+    // The camera sits on the +lookAngle side of the player and looks back at it, so "forward" is the opposite direction
+    // (this was reversed before: W / the forward button walked toward the camera). Left / right are unchanged.
+    let ix = -Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side;
+    let iz = -Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
     const len = Math.hypot(ix, iz) || 1;
     ix /= len; iz /= len;
     const rideSpeed = nav.active && NAV_SPEEDS[nav.mode] > NAV_SPEEDS.walk ? NAV_SPEEDS[nav.mode] : 0;
