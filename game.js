@@ -4117,7 +4117,8 @@ window.addEventListener('pointerup', e => { if (pointer && pointer.id === e.poin
 window.addEventListener('pointercancel', () => { pointer = null; });
 const touchDirs = {};
 document.querySelectorAll('.mobile-pad button').forEach(b => {
-  const d = b.dataset.dir;
+  // Forward/back were reported reversed on the on-screen pad, so ▲ and ▼ are swapped here (touch pad only; W/S unchanged).
+  const d = ({ up: 'down', down: 'up' })[b.dataset.dir] || b.dataset.dir;
   b.addEventListener('pointerdown', e => { e.preventDefault(); touchDirs[d] = true; });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => { touchDirs[d] = false; }));
 });
