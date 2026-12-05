@@ -31,3 +31,8 @@ if (zoom && column) {
   column.appendChild(slot);
   slot.appendChild(zoom);
 }
+
+// Long-press on the on-screen walk pad must never open the browser's Copy / context menu.
+['.mobile-pad', '.right-controls', '.zoom-panel'].forEach(sel => {
+  document.querySelector(sel)?.addEventListener('contextmenu', e => e.preventDefault());
+});
