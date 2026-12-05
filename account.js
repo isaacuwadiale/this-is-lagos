@@ -323,6 +323,7 @@ function renderProfile() {
       ${card('profile','👤','My Profile','Account and character settings', 'linear-gradient(135deg,rgba(105,125,150,.30),rgba(140,160,185,.30))','#e1e9f2',details([['Player name',escapeHtml(displayName)],['Email',escapeHtml(currentUser?.email || '—')],['Gender',escapeHtml((currentCharacter?.appearance?.gender || 'Not set').replace(/^./, c => c.toUpperCase()))],['Account created',date(currentProfile?.created_at)]]))}
     </div>
     <div class="tilAccButtons"><button class="secondary" id="tilAccRefresh">Refresh account</button><button class="secondary" id="tilAccLogout">Sign out</button></div>`;
+  try { window.tilMountMailbox?.(content); } catch (_) {} // combined Mailbox card (messages.js)
   content.querySelector('#tilCopyPlayerId').addEventListener('click', async () => {
     const id = currentProfile?.player_id || '';
     if (!id) return setMessage('Player ID is not available yet.', true);

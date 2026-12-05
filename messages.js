@@ -2,15 +2,16 @@
 // Self-contained module: adds a MAIL and a NOTIFICATIONS button (with red unread badges),
 // a two-pane reader, live delivery through Supabase Realtime, and pop-up alerts.
 // It does not touch game.js. Database setup: mail-notifications-setup.sql
-const POLL_MS = 90000;           // safety-net refresh if Realtime is unavailable
+const POLL_MS = 30000;           // safety-net refresh if Realtime is unavailable
 const TOAST_MS = 7000;
 
 const style = document.createElement('style');
 style.textContent = `
 .til-msg-btn{position:relative}
+
 .til-badge{position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#e5484d;color:#fff;font:800 11px/20px "DM Sans",system-ui,sans-serif;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.35);border:1.5px solid #fff;pointer-events:none}
 .til-badge[hidden]{display:none}
-#tilMailShade{position:fixed;inset:0;z-index:21000;background:rgba(8,12,10,.28);display:none;align-items:center;justify-content:center;padding:2vh 2vw;font:14px/1.45 "DM Sans",system-ui,sans-serif;color:#f8fafc}
+#tilMailShade{position:fixed;inset:0;z-index:23000;background:rgba(8,12,10,.28);display:none;align-items:center;justify-content:center;padding:2vh 2vw;font:14px/1.45 "DM Sans",system-ui,sans-serif;color:#f8fafc}
 #tilMailShade.open{display:flex}
 #tilMailBox{width:80vw;height:80vh;max-width:1200px;max-height:820px;min-width:min(94vw,340px);display:flex;flex-direction:column;overflow:hidden;background:linear-gradient(145deg,rgba(14,35,25,.88),rgba(14,35,25,.74));backdrop-filter:blur(26px) saturate(1.3);-webkit-backdrop-filter:blur(26px) saturate(1.3);border:1px solid rgba(255,255,255,.3);border-radius:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .tm-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.16)}
@@ -41,7 +42,7 @@ style.textContent = `
 .tm-read .a{margin-top:20px}
 .tm-read .a button{border:1px solid rgba(255,255,255,.28);background:rgba(189,85,85,.35);color:#fff;border-radius:10px;padding:8px 14px;font:700 12px "DM Sans",system-ui,sans-serif;cursor:pointer}
 .tm-empty{padding:34px 18px;text-align:center;color:#9fc3ac;font-size:13px}
-#tilMailToasts{position:fixed;top:74px;left:50%;transform:translateX(-50%);z-index:21500;display:flex;flex-direction:column;gap:8px;width:min(380px,calc(100vw - 20px));pointer-events:none}
+#tilMailToasts{position:fixed;top:74px;left:50%;transform:translateX(-50%);z-index:23500;display:flex;flex-direction:column;gap:8px;width:min(380px,calc(100vw - 20px));pointer-events:none}
 .tm-toast{pointer-events:auto;cursor:pointer;display:flex;gap:11px;align-items:flex-start;padding:11px 14px;border-radius:14px;background:rgba(14,35,25,.92);border:1px solid rgba(140,225,168,.55);color:#f4fff6;box-shadow:0 10px 30px rgba(0,0,0,.35);font:13px/1.4 "DM Sans",system-ui,sans-serif;animation:tmIn .25s ease-out}
 .tm-toast .i{font-size:20px;line-height:1}
 .tm-toast b{display:block;font-size:13px}
@@ -75,6 +76,7 @@ shade.id = 'tilMailShade';
 shade.innerHTML = `<div id="tilMailBox" role="dialog" aria-modal="true" aria-label="Mail and notifications">
   <div class="tm-head">
     <div class="tm-tabs">
+      <button type="button" data-tab="all">📬 All <b class="tm-n" hidden>0</b></button>
       <button type="button" data-tab="mail">✉ Mail <b class="tm-n" hidden>0</b></button>
       <button type="button" data-tab="notification">🔔 Notifications <b class="tm-n" hidden>0</b></button>
     </div>
@@ -93,6 +95,12 @@ document.body.appendChild(toasts);
 const $list = shade.querySelector('.tm-list'), $read = shade.querySelector('.tm-read'),
       $count = shade.querySelector('.tm-count'), $markAll = shade.querySelector('.tm-markall');
 
+const cnt = tab => tab === 'all' ? S.counts.mail + S.counts.notification : (S.counts[tab] || 0);
+const itemsFor = tab => tab === 'all'
+  ? [...S.items.mail, ...S.items.notification].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+  : S.items[tab];
+const titleOf = m => m.kind === 'mail' ? (m.subject || '(no subject)') : firstLine(m.body);
+
 function badge(btn, n) {
   const b = btn.querySelector('.til-badge');
   b.hidden = n <= 0; b.textContent = n > 99 ? '99+' : String(n);
@@ -101,43 +109,44 @@ function badge(btn, n) {
 function updateBadges() {
   badge(btnMail, S.counts.mail); badge(btnNote, S.counts.notification);
   shade.querySelectorAll('.tm-tabs button').forEach(b => {
-    const n = S.counts[b.dataset.tab] || 0, el = b.querySelector('.tm-n');
+    const n = cnt(b.dataset.tab), el = b.querySelector('.tm-n');
     el.hidden = n <= 0; el.textContent = n > 99 ? '99+' : String(n);
     b.classList.toggle('on', b.dataset.tab === S.tab);
   });
 }
 
 function renderList() {
-  const items = S.items[S.tab];
-  const unread = S.counts[S.tab] || 0;
+  const items = itemsFor(S.tab);
+  const unread = cnt(S.tab);
   $count.textContent = items.length ? `${items.length} message${items.length === 1 ? '' : 's'}${unread ? ` · ${unread} unread` : ''}` : '';
   $markAll.disabled = unread === 0;
   if (!items.length) {
-    $list.innerHTML = `<div class="tm-empty">${S.tab === 'mail' ? 'Your mailbox is empty.' : 'No notifications yet.'}</div>`;
+    $list.innerHTML = `<div class="tm-empty">${S.tab === 'notification' ? 'No notifications yet.' : 'Your mailbox is empty.'}</div>`;
     return;
   }
   $list.innerHTML = items.map(m => {
-    const title = S.tab === 'mail' ? (m.subject || '(no subject)') : firstLine(m.body);
-    const prev = S.tab === 'mail' ? firstLine(m.body) : '';
+    const title = titleOf(m);
+    const prev = m.kind === 'mail' ? firstLine(m.body) : '';
+    const icon = S.tab === 'all' ? (m.kind === 'mail' ? '✉ ' : '🔔 ') : '';
     return `<button type="button" class="tm-item${m.read_at ? '' : ' unread'}${m.recipient_id === S.sel ? ' sel' : ''}" data-id="${esc(m.recipient_id)}">
-      <div class="t">${m.read_at ? '' : '<i class="dot"></i>'}<b>${esc(title)}</b><span class="d">${esc(fmt(m.created_at))}</span></div>
+      <div class="t">${m.read_at ? '' : '<i class="dot"></i>'}<b>${icon}${esc(title)}</b><span class="d">${esc(fmt(m.created_at))}</span></div>
       ${prev ? `<div class="p">${esc(prev)}</div>` : ''}</button>`;
   }).join('');
 }
 
 function renderReader() {
-  const m = S.items[S.tab].find(x => x.recipient_id === S.sel);
+  const m = itemsFor(S.tab).find(x => x.recipient_id === S.sel);
   if (!m) {
-    $read.innerHTML = `<div class="tm-empty">${S.items[S.tab].length ? 'Select a message to read it.' : ''}</div>`;
+    $read.innerHTML = `<div class="tm-empty">${itemsFor(S.tab).length ? 'Select a message to read it.' : ''}</div>`;
     return;
   }
-  $read.innerHTML = `<h3>${esc(S.tab === 'mail' ? (m.subject || '(no subject)') : 'Notification')}</h3>
-    <div class="m">${S.tab === 'mail' ? 'From: This Is Lagos · ' : ''}${esc(fmt(m.created_at))}</div>
+  $read.innerHTML = `<h3>${esc(m.kind === 'mail' ? (m.subject || '(no subject)') : 'Notification')}</h3>
+    <div class="m">${m.kind === 'mail' ? 'From: This Is Lagos · ' : ''}${esc(fmt(m.created_at))}</div>
     <div class="b">${esc(m.body)}</div>
     <div class="a"><button type="button" class="tm-del">Delete</button></div>`;
 }
 
-function renderAll() { updateBadges(); renderList(); renderReader(); }
+function renderAll() { updateBadges(); renderList(); renderReader(); renderMailbox(); }
 
 // ------------------------------------------------------------------ data
 async function rpc(name, args) {
@@ -177,7 +186,7 @@ async function refresh() {
       if (t > 0) showToast({ kind: 'summary', body: `You have ${S.counts.mail} unread mail and ${S.counts.notification} unread notification${S.counts.notification === 1 ? '' : 's'}.`, tab: S.counts.mail ? 'mail' : 'notification' });
     }
     all.forEach(m => S.known.add(m.recipient_id));
-    if (S.sel && !S.items[S.tab].some(m => m.recipient_id === S.sel)) S.sel = null;
+    if (S.sel && !itemsFor(S.tab).some(m => m.recipient_id === S.sel)) S.sel = null;
     renderAll();
   } catch (_) { /* setup missing or offline: keep quiet, badges stay hidden */ }
   finally {
@@ -198,19 +207,20 @@ async function markRead(ids) {
 }
 
 async function markAllRead() {
-  const k = S.tab, ids = S.items[k].filter(m => !m.read_at).map(m => m.recipient_id);
-  if (!ids.length) return;
+  const k = S.tab, list = itemsFor(k);
+  if (!list.some(m => !m.read_at)) return;
   const now = new Date().toISOString();
-  S.items[k].forEach(m => { m.read_at = m.read_at || now; });
-  S.counts[k] = 0;
+  list.forEach(m => { m.read_at = m.read_at || now; });
+  if (k === 'all') S.counts = { mail: 0, notification: 0 }; else S.counts[k] = 0;
   renderAll();
-  try { await rpc('til_my_mark_messages_read', { p_ids: null, p_kind: k }); } catch (_) { refresh(); }
+  try { await rpc('til_my_mark_messages_read', { p_ids: null, p_kind: k === 'all' ? null : k }); } catch (_) { refresh(); }
 }
 
 async function deleteSelected() {
   const id = S.sel; if (!id) return;
-  const k = S.tab, m = S.items[k].find(x => x.recipient_id === id);
-  if (m && !m.read_at) S.counts[k] = Math.max(0, S.counts[k] - 1);
+  const m = itemsFor(S.tab).find(x => x.recipient_id === id); if (!m) return;
+  const k = m.kind;
+  if (!m.read_at) S.counts[k] = Math.max(0, S.counts[k] - 1);
   S.items[k] = S.items[k].filter(x => x.recipient_id !== id);
   S.sel = null;
   renderAll();
@@ -230,11 +240,37 @@ function showToast(m) {
   while (toasts.children.length > 3) toasts.firstChild.remove();
 }
 
+// ------------------------------------------------------------------ Account / Profile mailbox card
+// account.js calls window.tilMountMailbox(root) each time it draws the profile. We fill its
+// existing "Mailbox" card with ONE combined list (mail + notifications).
+let mountEl = null;
+window.tilMountMailbox = root => { mountEl = root; renderMailbox(); };
+function renderMailbox() {
+  if (!mountEl) return;
+  if (!mountEl.isConnected) { mountEl = null; return; }
+  const body = mountEl.querySelector('[data-til-body="mailbox"]');
+  if (!body || !S.primed) return;
+  const n = cnt('all'), all = itemsFor('all');
+  const sum = mountEl.querySelector('[data-til-expand="mailbox"] .tilAccSummary');
+  if (sum) sum.textContent = `${n} unread message${n === 1 ? '' : 's'}`;
+  const title = mountEl.querySelector('[data-til-expand="mailbox"] .tilAccCardTitle');
+  if (title) {
+    title.querySelectorAll('.tilAccPill').forEach(x => x.remove());
+    if (n > 0) title.insertAdjacentHTML('beforeend', ` <span class="tilAccPill" style="background:#e53e52;color:white;vertical-align:middle">${n > 99 ? '99+' : n}</span>`);
+  }
+  body.innerHTML = all.length
+    ? all.slice(0, 8).map(m => `<div class="tilAccMessage" data-mb-id="${esc(m.recipient_id)}" style="cursor:pointer"><b>${m.kind === 'mail' ? '✉ ' : '🔔 '}${esc(titleOf(m))}</b>${m.read_at ? '' : ' <span class="tilAccPill">NEW</span>'}<div class="tilAccMuted">${esc(firstLine(m.body).slice(0, 110))}</div><div class="tilAccMuted">${esc(fmt(m.created_at))}</div></div>`).join('')
+      + `<div style="padding-top:10px"><button type="button" data-mb-open style="cursor:pointer;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.14);color:inherit;border-radius:10px;padding:8px 14px;font:700 12px inherit">Open full mailbox${all.length > 8 ? ` (${all.length})` : ''}</button></div>`
+    : '<div class="tilAccDetail">Your mailbox is empty. Mail and notifications from This Is Lagos will appear here.</div>';
+  body.querySelectorAll('[data-mb-id]').forEach(el => el.addEventListener('click', () => openPanel('all', el.dataset.mbId)));
+  body.querySelector('[data-mb-open]')?.addEventListener('click', () => openPanel('all'));
+}
+
 // ------------------------------------------------------------------ panel
 function openPanel(tab, selectId) {
   if (!uid) return;
-  S.tab = tab === 'notification' ? 'notification' : 'mail';
-  S.sel = selectId && S.items[S.tab].some(m => m.recipient_id === selectId) ? selectId : null;
+  S.tab = ['all', 'mail', 'notification'].includes(tab) ? tab : 'mail';
+  S.sel = selectId && itemsFor(S.tab).some(m => m.recipient_id === selectId) ? selectId : null;
   S.open = true;
   shade.classList.add('open');
   renderAll();
