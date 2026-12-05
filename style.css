@@ -102,3 +102,14 @@
   border: 1px solid #344256; border-radius: 10px; background: #0a111d;
   color: #e6edf7; font-size: 14px; font-weight: 600;
 }
+
+/* ---- Layout v2: tidy right-hand icon column; player panel opens from the PLAYER icon ---- */
+.right-controls{top:96px!important;gap:8px!important;z-index:7}
+.left-panel{display:none!important;left:auto!important;right:112px!important;top:96px!important;width:240px!important;z-index:6}
+.left-panel.panel-open{display:block!important}
+.control[aria-expanded="true"]{outline:2px solid #8ce1a8;outline-offset:1px}
+@media(max-width:700px){.right-controls{top:78px!important;gap:6px!important}.left-panel{right:76px!important;top:78px!important;width:min(220px,calc(100vw - 90px))!important}}
+@media(max-height:620px){.control{width:58px!important;height:50px!important}.control span{font-size:18px}.right-controls{gap:5px!important}}
+/* Zoom control lives at the end of the right-hand icon column */
+#zoomSlot{position:relative;align-self:stretch;height:42px;flex:none}
+#zoomSlot .zoom-panel{position:absolute!important;top:0!important;bottom:auto!important;right:calc((100% - 42px)/2)!important}
