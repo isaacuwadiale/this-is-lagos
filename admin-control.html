@@ -21,6 +21,9 @@
 .notice{border:1px solid #5b4a1e;background:#2a2412;color:#f0dc9a;border-radius:10px;padding:10px 12px;font-size:12px;margin:10px 0}
 button.link{background:transparent;color:#8ee0aa;padding:2px 6px;font-weight:700;font-size:11px}button.link:hover{background:#1c3828}
 @media(max-width:850px){.modal-back{padding:0}.modal-card{border-radius:0;min-height:100vh}}
+.mail-tabs{margin-top:0}.mail-ta{display:block;width:100%;min-height:150px;margin-top:6px;padding:11px;border:1px solid var(--line);border-radius:9px;background:#09130d;color:var(--text);font:inherit;resize:vertical}.mail-ta:focus{outline:none;border-color:#39b975}
+.pill.mailk{background:#1d3a5c;color:#b9d2ff}.pill.notek{background:#4a3f1a;color:#f0dc9a}
+.pk-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chip{display:inline-flex;align-items:center;gap:6px;background:#1d3226;border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 11px;font-size:12px}.chip button{padding:0 7px;background:#30483a;border-radius:50%;font-size:14px;line-height:20px}.pk-results{max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 8px}.pk-results input[type=checkbox],.table-wrap input[type=checkbox]{display:inline-block;width:auto;margin:0}
 </style>
 </head>
 <body>
@@ -121,7 +124,87 @@ const label={account_suspended:'Account suspended',account_reactivated:'Account 
 const ev=[{when:d.created_at,what:'Account created',by:'—',note:d.email||''}];if(d.last_sign_in_at)ev.push({when:d.last_sign_in_at,what:'Last sign-in',by:'—',note:''});
 (d.activity||[]).forEach(a=>ev.push({when:a.created_at,what:label[a.action]||a.action,by:a.actor_email||'—',note:a.details?.reason||''}));
 ev.sort((a,b)=>new Date(b.when)-new Date(a.when));return tbl(['Date','Event','By','Note'],ev.map(e=>`<tr><td>${date(e.when)}</td><td>${esc(e.what)}</td><td>${esc(e.by)}</td><td style="white-space:normal">${esc(e.note)}</td></tr>`))}
-async function openSection(section){document.querySelectorAll('.nav[data-section]').forEach(b=>b.classList.toggle('active',b.dataset.section===section));const names={dashboard:'Dashboard',inventory:'Inventory Management',vouchers:'Voucher Management',accounts:'Account Management',mail:'Mail & Notifications',reports:'Reports & History',settings:'Game Settings',admins:'Admin Management'};$('pageTitle').textContent=names[section]||'Dashboard';say('');try{if(section==='dashboard'){await loadStats();renderDashboard()}else if(section==='inventory'){await loadInventory();inventorySection()}else if(section==='vouchers'){await loadVouchers();voucherSection()}else if(section==='accounts'){await accountsSection()}else{const [title,desc]=placeholders[section];$('pageContent').innerHTML=`<section class="panel"><h2>${title}</h2><div class="placeholder"><div><strong>${title} workspace</strong>${desc}<p class="small">This section is included in the portal structure and will be connected in its implementation phase.</p></div></div></section>`}}catch(e){$('pageContent').innerHTML=`<section class="panel"><b>Could not load ${names[section]}.</b><p class="muted">${esc(e.message)}</p></section>`}}
+/* ===== Mail & Notifications ===== */
+const mail={tab:'compose',kind:'mail',subject:'',body:'',audience:'all',sel:new Map(),groupId:'',groups:[],gEdit:null,gSel:new Map()};
+const mailHint=e=>/could not find the function|PGRST202|does not exist/i.test(e?.message||e?.code||'')?'The Mail & Notifications database setup is not installed yet. Run mail-notifications-setup.sql in the Supabase SQL Editor, then refresh.':(e?.message||'Request failed.');
+function playerPicker(host,sel,onChange){
+host.innerHTML=`<input type="search" class="pk-q" placeholder="Search players by name, player ID or email…" autocomplete="off"><div class="pk-chips"></div><div class="pk-results muted small">Loading players…</div>`;
+const q=host.querySelector('.pk-q'),chips=host.querySelector('.pk-chips'),res=host.querySelector('.pk-results');let timer=null,seq=0,rows=[];
+const changed=()=>{drawChips();drawRows();if(onChange)onChange()};
+function drawChips(){chips.innerHTML=sel.size?[...sel.entries()].map(([id,p])=>`<span class="chip">${esc(p.display_name||'Player')} <i class="mono">${esc(p.player_id||'')}</i><button type="button" data-rm="${esc(id)}" aria-label="Remove player">×</button></span>`).join('')+(sel.size>1?'<button type="button" class="link" data-clear>Clear all</button>':''):'<span class="muted small">No players selected yet.</span>';chips.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{sel.delete(b.dataset.rm);changed()});const c=chips.querySelector('[data-clear]');if(c)c.onclick=()=>{sel.clear();changed()}}
+function drawRows(){if(!rows.length){res.innerHTML='No players match your search.';return}
+const allOn=rows.every(r=>sel.has(r.user_id));
+res.innerHTML=`<div class="table-wrap"><table><thead><tr><th><input type="checkbox" class="pk-all" ${allOn?'checked':''} aria-label="Select all shown"></th><th>Player</th><th>Player ID</th><th>Email</th></tr></thead><tbody>${rows.map(r=>`<tr><td><input type="checkbox" data-pick="${esc(r.user_id)}" ${sel.has(r.user_id)?'checked':''}></td><td>${esc(r.display_name||'Unnamed player')}</td><td><b>${esc(r.player_id||'—')}</b></td><td>${esc(r.email||'—')}</td></tr>`).join('')}</tbody></table></div>`;
+res.querySelectorAll('[data-pick]').forEach(c=>c.onchange=()=>{const r=rows.find(x=>x.user_id===c.dataset.pick);if(!r)return;if(c.checked)sel.set(r.user_id,{player_id:r.player_id,display_name:r.display_name});else sel.delete(r.user_id);drawChips();drawRows();if(onChange)onChange()});
+const a=res.querySelector('.pk-all');if(a)a.onchange=()=>{rows.forEach(r=>{if(a.checked)sel.set(r.user_id,{player_id:r.player_id,display_name:r.display_name});else sel.delete(r.user_id)});changed()}}
+async function search(){const mine=++seq;const {data,error}=await sb.rpc('til_admin_mail_find_players',{p_search:q.value.trim(),p_limit:25});if(mine!==seq||!host.isConnected)return;if(error){res.textContent=mailHint(error);return}rows=data||[];drawRows()}
+q.oninput=()=>{clearTimeout(timer);timer=setTimeout(search,300)};drawChips();search()}
+async function loadMailGroups(){const {data,error}=await sb.rpc('til_admin_list_groups');if(error)throw error;mail.groups=data||[]}
+async function mailSection(){
+$('pageContent').innerHTML=`<div class="tabs mail-tabs"><button data-mt="compose">Compose</button><button data-mt="history">Sent messages</button><button data-mt="groups">Groups</button></div><div id="mailBody"></div><div id="mailModalHost"></div>`;
+document.querySelectorAll('[data-mt]').forEach(b=>b.onclick=()=>{mail.tab=b.dataset.mt;mailSection()});
+document.querySelectorAll('[data-mt]').forEach(b=>b.classList.toggle('on',b.dataset.mt===mail.tab));
+const host=$('mailBody');
+try{if(mail.tab==='compose'){await loadMailGroups();mailCompose(host)}else if(mail.tab==='history'){await mailHistory(host)}else{await loadMailGroups();mailGroups(host)}}
+catch(e){host.innerHTML=`<section class="panel"><b>Could not load.</b><p class="muted">${esc(mailHint(e))}</p></section>`}}
+function mailCompose(host){
+host.innerHTML=`<section class="panel"><h2>Compose message</h2><p class="muted small">Messages appear instantly in the player's in-game Mail box (with subject) or Notifications list (message only). Players see a red number on the button until they read it.</p>
+<div class="grid"><div><label>Message type<select id="mType"><option value="mail">Mail — subject + message</option><option value="notification">Notification — message only</option></select></label></div>
+<div><label>Send to<select id="mAud"><option value="all">All players</option><option value="players">Selected player(s)</option><option value="group">A group</option></select></label></div></div>
+<div id="mSubjWrap" style="margin-top:12px"><label>Subject<input id="mSubj" maxlength="150" placeholder="Mail subject"></label></div>
+<div style="margin-top:12px"><label>Message<textarea id="mBody" class="mail-ta" maxlength="5000" rows="8" placeholder="Write your message…"></textarea></label><div class="small muted" id="mCount"></div></div>
+<div id="mTarget" style="margin-top:14px"></div>
+<div class="form-actions"><button id="mSend">Send message</button><button class="secondary" id="mClear">Clear</button></div></section>`;
+$('mType').value=mail.kind;$('mAud').value=mail.audience;$('mSubj').value=mail.subject;$('mBody').value=mail.body;
+const sync=()=>{$('mSubjWrap').classList.toggle('hidden',mail.kind!=='mail');$('mCount').textContent=mail.body.length.toLocaleString('en-NG')+' / 5,000'};
+const target=()=>{const t=$('mTarget');
+if(mail.audience==='all'){t.innerHTML='<div class="notice">This will be delivered to <b>every registered player</b>.</div>'}
+else if(mail.audience==='group'){t.innerHTML=mail.groups.length?`<label>Group<select id="mGroup"><option value="">Choose a group…</option>${mail.groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)} (${Number(g.member_count)} player${Number(g.member_count)===1?'':'s'})</option>`).join('')}</select></label>`:'<div class="notice">No groups yet. Create one in the <b>Groups</b> tab.</div>';const s=$('mGroup');if(s){s.value=mail.groups.some(g=>g.id===mail.groupId)?mail.groupId:'';mail.groupId=s.value;s.onchange=()=>{mail.groupId=s.value}}}
+else{t.innerHTML='<label>Choose players <span class="muted">(tick one for an individual message, or several)</span></label><div id="mPicker"></div>';playerPicker($('mPicker'),mail.sel)}};
+$('mType').onchange=e=>{mail.kind=e.target.value;sync()};$('mAud').onchange=e=>{mail.audience=e.target.value;target()};
+$('mSubj').oninput=e=>{mail.subject=e.target.value};$('mBody').oninput=e=>{mail.body=e.target.value;sync()};
+$('mClear').onclick=()=>{mail.subject='';mail.body='';mail.sel.clear();mail.groupId='';mailCompose(host)};
+$('mSend').onclick=async()=>{const kind=mail.kind,subject=mail.subject.trim(),body=mail.body.trim();
+if(kind==='mail'&&!subject){say('Enter a subject for the mail.',true);return}
+if(!body){say('Write a message first.',true);return}
+let ids=null,gid=null,label='ALL players';
+if(mail.audience==='players'){ids=[...mail.sel.keys()];if(!ids.length){say('Select at least one player.',true);return}label=ids.length===1?'1 player':ids.length+' players'}
+else if(mail.audience==='group'){gid=mail.groupId;if(!gid){say('Choose a group.',true);return}const g=mail.groups.find(x=>x.id===gid);label='the group "'+(g?g.name:'')+'"'}
+if(!confirm(`Send this ${kind} to ${label}?`))return;
+const btn=$('mSend');btn.disabled=true;btn.textContent='Sending…';
+const {data,error}=await sb.rpc('til_admin_send_message',{p_kind:kind,p_subject:kind==='mail'?subject:null,p_body:body,p_audience:mail.audience,p_user_ids:ids,p_group_id:gid});
+if(!$('mSend'))return;btn.disabled=false;btn.textContent='Send message';
+if(error){say(mailHint(error),true);return}
+say(`${kind==='mail'?'Mail':'Notification'} sent to ${Number(data.recipients).toLocaleString('en-NG')} player${Number(data.recipients)===1?'':'s'}.`);
+mail.subject='';mail.body='';mail.sel.clear();mailCompose(host)};
+sync();target()}
+const msgAudience=m=>m.audience==='all'?'All players':m.audience==='group'?'Group: '+(m.group_name||'(deleted group)'):m.audience==='player'?'1 player':Number(m.recipient_count).toLocaleString('en-NG')+' selected players';
+async function mailHistory(host){
+const {data,error}=await sb.rpc('til_admin_message_history',{p_limit:100,p_offset:0});if(error)throw error;const rows=data||[];
+if(!rows.length){host.innerHTML='<section class="panel"><h2>Sent messages</h2><p class="muted">No messages have been sent yet.</p></section>';return}
+host.innerHTML=`<section class="panel"><h2>Sent messages</h2><div class="table-wrap"><table><thead><tr><th>Sent</th><th>Type</th><th>Subject / message</th><th>To</th><th>Read</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr><td>${esc(date(m.created_at))}</td><td><span class="pill ${m.kind==='mail'?'mailk':'notek'}">${m.kind==='mail'?'Mail':'Notification'}</span></td><td><div class="acct-name">${esc(m.kind==='mail'?m.subject:String(m.body).slice(0,70))}</div><div class="acct-sub">${esc(m.kind==='mail'?String(m.body).slice(0,90):'')}</div></td><td>${esc(msgAudience(m))}</td><td>${Number(m.read_count)} / ${Number(m.recipient_count)}</td><td><button class="link" data-mv="${esc(m.id)}">View</button> <button class="link" data-md="${esc(m.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div></section>`;
+host.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>mailView(rows.find(x=>x.id===b.dataset.mv)));
+host.querySelectorAll('[data-md]').forEach(b=>b.onclick=async()=>{const m=rows.find(x=>x.id===b.dataset.md);if(!confirm('Delete this message for ALL recipients? Players will no longer see it.'))return;const {error:err}=await sb.rpc('til_admin_delete_message',{p_message_id:m.id});if(err){say(mailHint(err),true);return}say('Message deleted.');mailSection()})}
+async function mailView(m){if(!m)return;const h=$('mailModalHost');
+h.innerHTML=`<div class="modal-back" id="mvBack"><div class="modal-card"><div class="modal-head"><div><h2>${esc(m.kind==='mail'?m.subject:'Notification')}</h2><div class="muted small">${esc(date(m.created_at))} · ${esc(msgAudience(m))} · read by ${Number(m.read_count)} of ${Number(m.recipient_count)}</div></div><button class="secondary" id="mvClose">Close</button></div><div class="action-box" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.body)}</div><h3 style="margin:14px 0 6px;font-size:14px">Recipients</h3><div id="mvRecips" class="muted small">Loading…</div></div></div>`;
+const close=()=>{h.innerHTML=''};$('mvClose').onclick=close;$('mvBack').onclick=e=>{if(e.target.id==='mvBack')close()};
+const {data,error}=await sb.rpc('til_admin_message_recipients',{p_message_id:m.id,p_limit:300});if(!$('mvRecips'))return;
+if(error){$('mvRecips').textContent=mailHint(error);return}
+const r=data||[];$('mvRecips').innerHTML=`<div class="table-wrap"><table><thead><tr><th>Player</th><th>Player ID</th><th>Status</th></tr></thead><tbody>${r.map(x=>`<tr><td>${esc(x.display_name||'Unnamed player')}</td><td><b>${esc(x.player_id||'—')}</b></td><td>${x.deleted?'Deleted by player':x.read_at?'Read '+esc(date(x.read_at)):'Unread'}</td></tr>`).join('')}</tbody></table></div>${Number(m.recipient_count)>r.length?`<p class="muted small">Showing the first ${r.length} of ${Number(m.recipient_count).toLocaleString('en-NG')} recipients.</p>`:''}`}
+function mailGroups(host){
+host.innerHTML=`<section class="panel"><h2>Player groups</h2><p class="muted small">Create named groups (for example “Testers” or “Car owners”) and send mail or notifications to a whole group at once.</p><div id="grpList"></div><div class="form-actions"><button id="grpNew">New group</button></div><div id="grpEditor"></div></section>`;
+const list=$('grpList');
+list.innerHTML=mail.groups.length?`<div class="table-wrap"><table><thead><tr><th>Group</th><th>Description</th><th>Players</th><th></th></tr></thead><tbody>${mail.groups.map(g=>`<tr><td><b>${esc(g.name)}</b></td><td>${esc(g.description||'—')}</td><td>${Number(g.member_count)}</td><td><button class="link" data-ge="${esc(g.id)}">Edit</button> <button class="link" data-gd="${esc(g.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No groups yet.</p>';
+const edit=async g=>{mail.gEdit=g?g.id:null;mail.gSel=new Map();
+if(g){const {data,error}=await sb.rpc('til_admin_group_members',{p_group_id:g.id});if(error){say(mailHint(error),true);return}(data||[]).forEach(m=>mail.gSel.set(m.user_id,{player_id:m.player_id,display_name:m.display_name}))}
+const ed=$('grpEditor');ed.innerHTML=`<div class="action-box"><b>${g?'Edit group':'New group'}</b><div class="grid" style="margin-top:8px"><div><label>Group name<input id="gName" maxlength="60" value="${esc(g?g.name:'')}"></label></div><div><label>Description (optional)<input id="gDesc" maxlength="200" value="${esc(g?g.description||'':'')}"></label></div></div><label style="margin-top:12px">Members</label><div id="gPicker"></div><div class="form-actions"><button id="gSave">Save group</button><button class="secondary" id="gCancel">Cancel</button></div></div>`;
+playerPicker($('gPicker'),mail.gSel);$('gCancel').onclick=()=>{ed.innerHTML=''};
+$('gSave').onclick=async()=>{const name=$('gName').value.trim();if(name.length<2){say('Enter a group name.',true);return}const {error}=await sb.rpc('til_admin_save_group',{p_id:mail.gEdit,p_name:name,p_description:$('gDesc').value.trim(),p_user_ids:[...mail.gSel.keys()]});if(error){say(mailHint(error),true);return}say('Group saved.');mailSection()};
+ed.scrollIntoView({behavior:'smooth',block:'nearest'})};
+$('grpNew').onclick=()=>edit(null);
+host.querySelectorAll('[data-ge]').forEach(b=>b.onclick=()=>edit(mail.groups.find(x=>x.id===b.dataset.ge)));
+host.querySelectorAll('[data-gd]').forEach(b=>b.onclick=async()=>{const g=mail.groups.find(x=>x.id===b.dataset.gd);if(!confirm(`Delete the group "${g.name}"? Messages already sent are not affected.`))return;const {error}=await sb.rpc('til_admin_delete_group',{p_id:g.id});if(error){say(mailHint(error),true);return}say('Group deleted.');mail.groupId='';mailSection()})}
+async function openSection(section){document.querySelectorAll('.nav[data-section]').forEach(b=>b.classList.toggle('active',b.dataset.section===section));const names={dashboard:'Dashboard',inventory:'Inventory Management',vouchers:'Voucher Management',accounts:'Account Management',mail:'Mail & Notifications',reports:'Reports & History',settings:'Game Settings',admins:'Admin Management'};$('pageTitle').textContent=names[section]||'Dashboard';say('');try{if(section==='dashboard'){await loadStats();renderDashboard()}else if(section==='inventory'){await loadInventory();inventorySection()}else if(section==='vouchers'){await loadVouchers();voucherSection()}else if(section==='accounts'){await accountsSection()}else if(section==='mail'){await mailSection()}else{const [title,desc]=placeholders[section];$('pageContent').innerHTML=`<section class="panel"><h2>${title}</h2><div class="placeholder"><div><strong>${title} workspace</strong>${desc}<p class="small">This section is included in the portal structure and will be connected in its implementation phase.</p></div></div></section>`}}catch(e){$('pageContent').innerHTML=`<section class="panel"><b>Could not load ${names[section]}.</b><p class="muted">${esc(e.message)}</p></section>`}}
 document.querySelectorAll('.nav[data-section]').forEach(b=>b.onclick=()=>openSection(b.dataset.section));$('adminSignIn').onclick=async()=>{const m=$('loginMessage');m.textContent='Signing in…';const {error}=await sb.auth.signInWithPassword({email:$('adminEmail').value,password:$('adminPassword').value});if(error){m.textContent=error.message;return}try{if(!await checkAdmin()){await sb.auth.signOut();m.textContent='This account is not authorised for the Admin Portal.';return}enterPortal()}catch(e){m.textContent=e.message}};function enterPortal(){$('loginScreen').classList.add('hidden');$('app').classList.remove('hidden');startPresence();openSection('dashboard')};$('adminSignOut').onclick=async()=>{if(presenceChannel){await sb.removeChannel(presenceChannel);presenceChannel=null}await sb.auth.signOut();admin=null;$('app').classList.add('hidden');$('loginScreen').classList.remove('hidden')};$('returnGame').onclick=()=>location.href='./';sb.auth.getSession().then(async({data})=>{if(data.session){try{if(await checkAdmin())enterPortal()}catch(e){$('loginMessage').textContent=e.message}}});
 })();
 </script>
