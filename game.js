@@ -2789,7 +2789,6 @@ window.addEventListener('til-vehicle-transferred', e => {
   if (activeVehicle === pv) exitVehicle();
   scene.remove(pv.root); parkedVehicles.splice(i, 1);
 });
-window.tilDriveOwned = id => { const v = (window.tilPlayerData?.ownedVehicles || []).find(x => x.id === id); if (v) spawnOwnedVehicle(v); };
 
 function clearDealerDisplays() { for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; displayVehicles=[]; }
 function renderDealerDisplays(catalogue) {
@@ -2822,6 +2821,7 @@ function spawnPurchasedVehicle(vehicle, shop) {
   car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
   const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car,carId:vehicle.carId||null,color:vehicle.color,pin:vehicle.pin||null,catalogId:vehicle.catalogId,specs:vehicle.specs||vehicleSpecs.get(vehicle.catalogId)};
   parkedVehicles.push(owned);
+  saveParking(owned, point[0], point[1], Math.PI);
   player.position.set(point[0]+VEHICLE_HALF_W+4,0,point[1]); player.rotation.y=-Math.PI/2; lookAngle=player.rotation.y; player.visible=true;
   toast('Your new car is on the forecourt. Press E beside it, then enter the start PIN from your mail.');
 }
@@ -2846,10 +2846,52 @@ function nearestVehicle() {   // closest parked OR showroom display car within r
   return best;
 }
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
-function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){existing.pin=v.start_pin||existing.pin;existing.specs=existing.specs||vehicleSpecs.get(v.catalog_vehicle_id);enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(colorInt(v.color),1,v.vehicle_name||v.name);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id)};parkedVehicles.push(existing);enterVehicle(existing); }
+function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
+  const root=makeVehicleVisual(colorInt(v.color),1,v.vehicle_name||v.name);root.position.set(x,0.3,z);root.rotation.y=yaw||0;scene.add(root);
+  const car={id:v.id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id)};
+  parkedVehicles.push(car); return car;
+}
+function saveParking(pv, x, z, yaw) {   // the car's position is saved at once, like the character's position
+  if (!pv || pv.display || !pv.id || String(pv.id).startsWith('owned-') || !window.tilSupabase || !window.tilGetUserId?.()) return;
+  let label = null;
+  try { label = `${navStreet(x, z)}, ${mapNearestDistrict(x, z)}`; } catch (_) {}
+  pv.savedX = x; pv.savedZ = z;
+  try { Promise.resolve(window.tilSupabase.rpc('til_park_vehicle', { p_owned_id: pv.id, p_x: x, p_z: z, p_yaw: yaw, p_label: label })).catch(() => {}); } catch (_) {}
+  const row = (window.tilPlayerData?.ownedVehicles || []).find(r => r.id === pv.id);
+  if (row) { row.park_x = x; row.park_z = z; row.park_yaw = yaw; if (label) row.park_label = label; }
+}
+// While a car is driven its position is saved every second (as soon as it has moved), and again the moment the page is hidden / closed.
+function saveDrivenCar(force) {
+  const v = activeVehicle;
+  if (!v || v.display) return;
+  const x = v.root.position.x, z = v.root.position.z;
+  if (!force && v.savedX !== undefined && Math.hypot(x - v.savedX, z - v.savedZ) < 1.5) return;
+  saveParking(v, x, z, v.root.rotation.y);
+}
+setInterval(() => saveDrivenCar(false), 1000);
+window.addEventListener('pagehide', () => saveDrivenCar(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDrivenCar(true); });
+function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){existing.pin=v.start_pin||existing.pin;existing.specs=existing.specs||vehicleSpecs.get(v.catalog_vehicle_id);enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); existing=createOwnedCar(v,p[0],p[1],player.rotation.y); saveParking(existing,p[0],p[1],player.rotation.y); enterVehicle(existing); }
+// Owned cars are streamed in near the player at the spot where they were left (at most 6 at once, so memory stays low)
+function streamOwnedCars() {
+  const rows = window.tilPlayerData?.ownedVehicles;
+  if (!window.tilGetUserId?.() || !Array.isArray(rows)) return;
+  const px = player.position.x, pz = player.position.z;
+  let live = parkedVehicles.filter(v => !v.display).length;
+  for (const r of rows) {
+    if (r.park_x == null || r.park_z == null) {   // a car bought before locations were saved: it is left beside the player once, then its spot is saved
+      if (!dealerBusy && !parkedVehicles.some(v => v.id === r.id) && live < 6) { const p = navFree(px + 20, pz + 20); const car = createOwnedCar(r, p[0], p[1], player.rotation.y); saveParking(car, p[0], p[1], player.rotation.y); live++; }
+      continue;
+    }
+    const d = Math.hypot(r.park_x - px, r.park_z - pz), have = parkedVehicles.find(v => v.id === r.id);
+    if (!have && d < 260 && live < 6) { createOwnedCar(r, r.park_x, r.park_z, r.park_yaw || 0); live++; }
+    else if (have && have !== activeVehicle && d > 420) { scene.remove(have.root); parkedVehicles.splice(parkedVehicles.indexOf(have), 1); live--; }
+  }
+}
+setInterval(streamOwnedCars, 1500);
 function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;was.engineOn=false;hideStartPin();activeVehicle=null;was.root.userData.setLights?.({});was.root.userData.setOccupant?.(false);setCameraMode(cameraMode===3?0:cameraMode);{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
     for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(!collidesWithBuilding(tx,tz)){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
-  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
+  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;saveParking(was,was.root.position.x,was.root.position.z,was.root.rotation.y);toast('You have exited the vehicle. Your car stays parked here. Press E near it to get in.'); }
 const vehicleActionButton=document.createElement('button');
 vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
 vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';

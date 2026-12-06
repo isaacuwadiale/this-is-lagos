@@ -22,7 +22,7 @@ function render() {
     const price = Number(i.amount_ngn), enough = bal >= price, ask = confirming === i.sale_id;
     return `<div class="tilAccDetail"><b>${swatch(i.color)}${esc(i.vehicle_name)}</b> · Car ID ${esc(i.car_id)}<br>
       <span class="tilAccMuted">From player ${esc(i.other_player_id || '—')}${i.other_name ? ' · ' + esc(i.other_name) : ''}</span><br>
-      Agreed amount: <b>${ngn(price)}</b><br>Your balance: <b>${ngn(bal)}</b> → after buying: <b>${enough ? ngn(bal - price) : 'not enough'}</b>
+      ${i.park_label ? `Parked at: <b>${esc(i.park_label)}</b> (the car stays there; you collect it in person)<br>` : ''}Agreed amount: <b>${ngn(price)}</b><br>Your balance: <b>${ngn(bal)}</b> → after buying: <b>${enough ? ngn(bal - price) : 'not enough'}</b>
       ${enough ? '' : `<br><span style="color:#ffc9c9;font-weight:700">Your balance is ${ngn(price - bal)} short. Add funds with a voucher first.</span>`}
       ${ask
         ? `<div style="margin-top:8px;padding:9px;border-radius:10px;background:rgba(0,0,0,.25)"><b>Please confirm.</b> ${ngn(price)} will be deducted from your balance and ${esc(i.car_id)} will be registered to you. This cannot be undone.<br>
