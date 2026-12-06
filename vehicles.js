@@ -36,6 +36,71 @@ function loft(stations, material, n = 4, N = 40) {
 
 const box = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; };
 
+
+// ---- lamp rig: glowing lamps, visible light beams + road light pool, brake / reverse glow and turn-signal lamps ----
+let _glowTex = null;
+function glowTexture() {
+  if (_glowTex) return _glowTex;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const c = cv.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.55)'); g.addColorStop(0.6, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+  _glowTex = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) _glowTex.colorSpace = THREE.SRGBColorSpace;
+  return _glowTex;
+}
+// cfg (car-local metres, +z = front): headX/headY/headZ, tailX/tailY/tailZ, sigX (front + rear corner x), sigFY/sigFZ, sigRY/sigRZ, tailBoxes (add red tail lamps)
+export function makeLampRig(root, cfg) {
+  const AD = THREE.AdditiveBlending, glow = glowTexture();
+  const halo = (color, size, x, y, z) => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color, blending: AD, transparent: true, depthWrite: false, toneMapped: false }));
+    s.scale.set(size, size, 1); s.position.set(x, y, z); s.visible = false; s.renderOrder = 20; root.add(s); return s;
+  };
+  const lampBox = (w, h, d, hex, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: hex, toneMapped: false })); m.position.set(x, y, z); root.add(m); return m; };
+  const heads = [], tails = [], revs = [], sigs = { l: [], r: [] };
+  const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, blending: AD, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const beams = [], pools = [];
+  for (const sg of [-1, 1]) {
+    // headlight glow + a visible cone of light (fades out along its length)
+    heads.push(halo(0xfff2cf, 1.5, sg * cfg.headX, cfg.headY, cfg.headZ + 0.12));
+    const geo = new THREE.CylinderGeometry(1.55, 0.14, 15, 24, 1, true), pos = geo.attributes.position, col = [];
+    for (let i = 0; i < pos.count; i++) { const k = pos.getY(i) > 0 ? 0 : 1; col.push(1.0 * k, 0.94 * k, 0.74 * k); }   // near end bright, far end black = invisible when additive
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const cone = new THREE.Mesh(geo, beamMat); cone.rotation.x = Math.PI / 2 + 0.05; cone.rotation.z = sg * 0.02;
+    cone.position.set(sg * cfg.headX, cfg.headY - 0.35, cfg.headZ + 7.5); cone.visible = false; cone.renderOrder = 19; root.add(cone); beams.push(cone);
+  }
+  // light pool on the road ahead
+  const poolMat = new THREE.MeshBasicMaterial({ map: glow, color: 0xfff0c8, blending: AD, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16), poolMat); pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.04, cfg.headZ + 9); pool.visible = false; pool.renderOrder = 18; root.add(pool);
+  // rear: tail lamps (red), brake glow, reverse lamps (white)
+  for (const sg of [-1, 1]) {
+    if (cfg.tailBoxes) tails.push({ mesh: lampBox(0.34, 0.16, 0.06, 0x5a0a10, sg * cfg.tailX, cfg.tailY, cfg.tailZ) });
+    tails.push({ halo: halo(0xff1a1a, 1.0, sg * cfg.tailX, cfg.tailY, cfg.tailZ - 0.12) });
+    revs.push(halo(0xffffff, 0.8, sg * (cfg.revX || cfg.tailX + 0.3), cfg.revY || cfg.tailY - 0.3, cfg.tailZ - 0.1));
+  }
+  // turn signals: amber lamps at the four corners, they blink with the dashboard arrows
+  const sigDim = 0x4a2d00, sigLit = 0xffa800;
+  for (const [side, sg] of [['l', 1], ['r', -1]]) {          // car-local +x is the driver's left
+    for (const [z, y, dz, name] of [[cfg.sigFZ, cfg.sigFY, 0.06, 'f'], [cfg.sigRZ, cfg.sigRY, -0.06, 'r']]) {
+      const b = lampBox(0.16, 0.07, 0.05, sigDim, sg * cfg.sigX, y, z + dz); const h = halo(0xff9a00, 0.85, sg * cfg.sigX, y, z + dz * 3);
+      sigs[side].push({ b, h });
+    }
+  }
+  return {
+    tailMeshes: tails.filter(t => t.mesh).map(t => t.mesh),
+    update({ head = false, brake = false, reverse = false, sigL = false, sigR = false } = {}) {
+      for (const h of heads) { h.visible = head; h.material.opacity = 1; }
+      for (const b of beams) b.visible = head;
+      pool.visible = head;
+      for (const t of tails) {
+        if (t.mesh) t.mesh.material.color.setHex(brake ? 0xff2a2a : head ? 0xb0121c : 0x5a0a10);
+        if (t.halo) { t.halo.visible = brake || head; t.halo.scale.setScalar(brake ? 1.7 : 0.8); t.halo.material.opacity = brake ? 1 : 0.55; }
+      }
+      for (const r of revs) r.visible = reverse;
+      for (const side of ['l', 'r']) { const on = side === 'l' ? sigL : sigR; for (const s of sigs[side]) { s.b.material.color.setHex(on ? sigLit : sigDim); s.h.visible = on; } }
+    }
+  };
+}
+
 export function makeGLECoupe(color = 0x234f83) {
   const root = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.55 });
@@ -119,10 +184,14 @@ export function makeGLECoupe(color = 0x234f83) {
   root.userData.wheels = wheels;
 
   // lamp control: head (headlights + tail position lights), brake, reverse
-  root.userData.setLights = ({ head = false, brake = false, reverse = false } = {}) => {
+  const lampRig = makeLampRig(root, { headX: 0.66, headY: 0.86, headZ: 2.40, tailX: 0.66, tailY: 0.93, tailZ: -2.46, revX: 0.98, revY: 0.62, sigX: 0.80, sigFY: 0.72, sigFZ: 2.42, sigRY: 0.80, sigRZ: -2.46 });
+  root.userData.setLights = (o = {}) => {
+    const { head = false, brake = false, reverse = false } = o;
     headMat.color.setHex(head ? 0xffffff : 0x9aa6ad);
     tailMat.color.setHex(brake ? 0xff2a2a : head ? 0xb0121c : 0x5a0a10);
     reverseMat.color.setHex(reverse ? 0xffffff : 0x8a8f94);
+    lampRig.update(o);
+    root.userData.setDash?.(o);       // dashboard indicator arrows
   };
 
   attachCabin(root, paint, glass, chrome);
@@ -157,26 +226,39 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
   };
   // ---- instrument cluster: tachometer + speedometer face (drawn once on a canvas), live needles and a digital readout ----
   const makeClusterFace = () => {
-    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 192;
-    const c = cv.getContext('2d');
-    c.fillStyle = '#04070a'; c.fillRect(0, 0, 512, 192);
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 384;   // drawn at 2x so the figures stay crisp on phones
+    const c = cv.getContext('2d'); c.scale(2, 2);
+    c.fillStyle = '#02050a'; c.fillRect(0, 0, 512, 192);
     const dial = (cx, cy, r, max, step, fmt, redFrom, title) => {
-      c.strokeStyle = '#5d7385'; c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.stroke();
+      // lit dial backing
+      const bg = c.createRadialGradient(cx, cy, r * 0.1, cx, cy, r + 8); bg.addColorStop(0, 'rgba(24,78,112,0.70)'); bg.addColorStop(0.75, 'rgba(10,30,46,0.85)'); bg.addColorStop(1, 'rgba(4,10,16,0.95)');
+      c.fillStyle = bg; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.fill();
+      c.shadowColor = '#46d4ff'; c.shadowBlur = 10; c.strokeStyle = '#8eeaff'; c.lineWidth = 2.5; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.stroke();
       c.textAlign = 'center'; c.textBaseline = 'middle';
       for (let v = 0; v <= max + 0.001; v += step / 2) {
         const major = Math.abs(v % step) < 0.001, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom;
-        const r0 = r - (major ? 15 : 8);
-        c.strokeStyle = red ? '#ff4636' : '#e8eef2'; c.lineWidth = major ? 3 : 1.5;
+        const r0 = r - (major ? 17 : 9);
+        c.shadowColor = red ? '#ff3a2a' : '#46d4ff'; c.shadowBlur = major ? 9 : 6;
+        c.strokeStyle = red ? '#ff6a58' : '#eafcff'; c.lineWidth = major ? 3.6 : 2;
         c.beginPath(); c.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); c.lineTo(cx + Math.sin(a) * (r - 2), cy - Math.cos(a) * (r - 2)); c.stroke();
-        if (major) { c.fillStyle = red ? '#ff7a6c' : '#f4f8fa'; c.font = 'bold 14px sans-serif'; c.fillText(fmt(v), cx + Math.sin(a) * (r - 28), cy - Math.cos(a) * (r - 28)); }
+        if (major) {
+          const tx = cx + Math.sin(a) * (r - 32), ty = cy - Math.cos(a) * (r - 32);
+          c.font = 'bold 20px "Segoe UI", Arial, sans-serif'; c.fillStyle = red ? '#ffb0a4' : '#f4fdff';
+          c.shadowBlur = 12; c.fillText(fmt(v), tx, ty); c.shadowBlur = 5; c.fillText(fmt(v), tx, ty);   // drawn twice = brighter glow
+        }
       }
-      c.fillStyle = '#8fa6b8'; c.font = 'bold 12px sans-serif'; c.fillText(title, cx, cy + r * 0.55);
+      c.shadowColor = '#46d4ff'; c.shadowBlur = 8; c.fillStyle = '#9eeeff'; c.font = 'bold 13px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + r * 0.42);
+      c.shadowBlur = 0;
     };
-    dial(130, 96, 76, 8, 1, v => String(v), 6.5, 'x1000 rpm');
-    dial(382, 96, 76, 120, 20, v => String(v), 999, 'km/h');
-    const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; return t;
+    dial(130, 96, 80, 8, 1, v => String(v), 6.5, 'x1000 rpm');
+    dial(382, 96, 80, 120, 20, v => String(v), 999, 'km/h');
+    const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
   };
-  const ndl = () => { const geo = new THREE.BoxGeometry(0.005, 0.056, 0.003); geo.translate(0, 0.028, 0); return geo; };
+  const ndl = () => { const geo = new THREE.BoxGeometry(0.0065, 0.060, 0.003); geo.translate(0, 0.030, 0); return geo; };
+  let dashL = null, dashR = null, dashState = {};
+  const DASH_OFF = 0x0d2a14, DASH_ON = 0x3cff70;
+  const applyDash = () => { if (dashL) dashL.material.color.setHex(dashState.sigL ? DASH_ON : DASH_OFF); if (dashR) dashR.material.color.setHex(dashState.sigR ? DASH_ON : DASH_OFF); };
+  root.userData.setDash = (o = {}) => { dashState = o; applyDash(); };
   let interior = null, occupied = false, steerSpin = null, steerAngle = 0, speedNeedle = null, tachNeedle = null, digiCtx = null, digiTex = null, lastShown = -1, speedKmh = 0;
   const showSpeed = () => {
     if (!interior || !speedNeedle) return;
@@ -186,9 +268,10 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const r = Math.round(speedKmh);
     if (r !== lastShown) {
       lastShown = r;
-      digiCtx.fillStyle = '#04070a'; digiCtx.fillRect(0, 0, 128, 48);
-      digiCtx.fillStyle = '#7fe3ff'; digiCtx.font = 'bold 30px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
-      digiCtx.fillStyle = '#8fa6b8'; digiCtx.font = 'bold 11px sans-serif'; digiCtx.fillText('km/h', 64, 40);
+      digiCtx.fillStyle = '#02050a'; digiCtx.fillRect(0, 0, 128, 48);
+      digiCtx.shadowColor = '#46d4ff'; digiCtx.shadowBlur = 8;
+      digiCtx.fillStyle = '#b4f2ff'; digiCtx.font = 'bold 30px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
+      digiCtx.fillStyle = '#8fe3ff'; digiCtx.font = 'bold 11px sans-serif'; digiCtx.fillText('km/h', 64, 40); digiCtx.shadowBlur = 0;
       digiTex.needsUpdate = true;
     }
   };
@@ -249,7 +332,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), screenMat); scr.rotation.y = Math.PI; scr.position.set(0, 1.0, 0.609); g.add(scr);
     // instrument cluster: mounted in the dash face directly behind the (smaller) steering wheel, entirely below the top of the dashboard (y 1.11)
     // (no housing box: the speedometer stands alone so nothing frames or covers it)
-    const cl = new THREE.Group(); cl.position.set(0.4, 1.07, 0.60); cl.rotation.x = 0.2; cl.scale.setScalar(0.6); g.add(cl);
+    const cl = new THREE.Group(); cl.position.set(0.4, 1.065, 0.60); cl.rotation.x = 0.2; cl.scale.setScalar(0.66); g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
     face.rotation.y = Math.PI; cl.add(face);                                    // faces the driver (-z)
@@ -260,6 +343,11 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
     const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
     digi.rotation.y = Math.PI; digi.position.set(0, -0.045, -0.003); cl.add(digi);
+    // turn-signal indicator arrows between the two dials (green, blink with the signal lamps outside)
+    const arrowShape = new THREE.Shape(); [[0.021, 0], [0.002, 0.019], [0.002, 0.008], [-0.021, 0.008], [-0.021, -0.008], [0.002, -0.008], [0.002, -0.019]].forEach(([x, y], i) => i ? arrowShape.lineTo(x, y) : arrowShape.moveTo(x, y));
+    const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+    const mkArrow = (x, flip) => { const m = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: DASH_OFF, toneMapped: false, side: THREE.DoubleSide })); m.rotation.y = Math.PI; m.scale.x = flip ? -1 : 1; m.position.set(x, 0.047, -0.004); cl.add(m); return m; };
+    dashL = mkArrow(0.029, true); dashR = mkArrow(-0.029, false); applyDash();
     // ---- pedals in the driver's footwell (left-hand drive: brake under the wheel, accelerator to its right = -x) ----
     const makePedal = (x, padW, padH) => {
       const pv = new THREE.Group(); pv.position.set(x, 0.80, 0.56); pv.rotation.x = PEDAL_REST;

@@ -154,6 +154,19 @@ body.in-car .right-controls .control{height:42px!important}
 body.in-car .right-controls .control span{font-size:16px}
 body.in-car .right-controls .control small{font-size:7px}
 @media(max-height:520px){body.in-car .right-controls{gap:3px!important}body.in-car .right-controls .control{height:32px!important}body.in-car .right-controls .control small{display:none}#zoomSlot{height:32px}}
-@media (hover:hover) and (pointer:fine) and (min-width:901px){#tilCarPad .cp-left,#tilCarPad .cp-drive>[data-dir]{display:none}.mobile-pad{display:none!important}}
+@media (hover:hover) and (pointer:fine) and (min-width:901px){#tilCarPad .cp-steer,#tilCarPad .cp-drive>[data-dir]{display:none}#tilCarPad .cp-ctrl .cp-mini{flex:none!important;width:40px!important;height:36px!important}.mobile-pad{display:none!important}}
 /* the "enter vehicle" prompt sits above both clusters */
 #tilVehicleAction{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 112px)!important;max-width:calc(100vw - 24px)}
+
+/* small driving controls (EXIT / LIGHTS / SIGNALS / HAZARD) sitting on top of the steering buttons */
+#tilCarPad .cp-ctrl{display:flex;gap:3px;width:100%}
+#tilCarPad .cp-ctrl .cp-mini{flex:1 1 0;min-width:26px;width:auto!important;height:clamp(28px,8vw,34px)!important;border-radius:9px!important;font-size:13px!important;display:flex;align-items:center;justify-content:center;pointer-events:auto}
+#tilCarPad .cp-mini span{font-size:14px;line-height:1}
+#tilCarPad .cp-mini svg{width:62%;height:62%;fill:currentColor;pointer-events:none}
+#tilCarPad .cp-exit{background:rgba(23,76,134,.85)!important}
+#tilCarPad .cp-lights.on{background:rgba(184,134,11,.92)!important;box-shadow:0 0 10px rgba(255,214,90,.8)}
+#tilCarPad .cp-sig{color:#ffb84a}
+#tilCarPad .cp-haz{color:#ff7a6c}
+#tilCarPad .cp-sig.on{background:rgba(255,168,0,.95)!important;color:#1a1000;box-shadow:0 0 12px rgba(255,168,0,.9);animation:cpBlink .7s steps(1) infinite}
+#tilCarPad .cp-haz.on{background:rgba(220,40,30,.95)!important;color:#fff;box-shadow:0 0 12px rgba(255,70,50,.9);animation:cpBlink .7s steps(1) infinite}
+@keyframes cpBlink{0%{filter:brightness(1.25)}50%{filter:brightness(.55)}}

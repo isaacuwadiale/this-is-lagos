@@ -2,7 +2,7 @@
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { makeGLECoupe, attachCabin, GLE_DIMENSIONS } from './vehicles.js';
+import { makeGLECoupe, attachCabin, makeLampRig, GLE_DIMENSIONS } from './vehicles.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { circleVsAabb, circleVsCircle, circleVsObb, obbVsAabb, obbVsObb, obbVsCircle } from './collision.js';   // shape-based collision (see collision.js)
 import { createMultiplayer } from './multiplayer.js';   // shared online world (see multiplayer.js)
@@ -2814,12 +2814,20 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
       const wheel = new THREE.Mesh(vehicleWheelGeo, vehicleWheelMat); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, 0.42, z); root.add(wheel);
     }
     for (const x of [-0.72, 0.72]) { const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34,0.16,0.08), vehicleLightMat); lamp.position.set(x,0.83,2.14); root.add(lamp); }
+    const lampRig = makeLampRig(root, { headX: 0.72, headY: 0.83, headZ: 2.16, tailX: 0.72, tailY: 0.83, tailZ: -2.16, tailBoxes: true, revX: 0.30, revY: 0.62, sigX: 0.98, sigFY: 0.83, sigFZ: 2.14, sigRY: 0.83, sigRZ: -2.14 });
+    root.userData.setLights = (o = {}) => { lampRig.update(o); root.userData.setDash?.(o); };
   }
   root.scale.setScalar(scale * VEHICLE_SCALE);
   return root;
 }
 let dealerCatalogue = [], dealerDisplayGroups = [], displayVehicles = [], parkedVehicles = [], activeVehicle = null, vehicleSpeed = 0;
 let headlightsOn = false, vehSteer = 0, vehPrevYaw = 0, vehBraking = false;
+let signalMode = 0, sigTurned = false;   // turn signals: 0 off, 1 left, 2 right, 3 hazards
+const sigLit = (mode) => { const on = (Math.floor(performance.now() / 350) & 1) === 0; return { sigL: on && (mode === 1 || mode === 3), sigR: on && (mode === 2 || mode === 3) }; };   // everyone blinks in step
+function setSignal(m) {
+  signalMode = signalMode === m ? 0 : m; sigTurned = false;
+  if (activeVehicle) toast(['Signals OFF', 'Left signal ON', 'Right signal ON', 'Hazard lights ON'][signalMode]);
+}
 const TYRE_LOCK = Math.PI / 3, WHEEL_LOCK = Math.PI * 2;   // front tyres turn 60 degrees each way (doubled) while the steering wheel turns a full 360 degrees each way (720 lock to lock)
 // Chase camera: sits behind the car and keeps whatever angle the player drags to, while following the car's turns.
 function chaseCamBehind(yaw) { lookAngle = yaw + Math.PI; vehPrevYaw = yaw; }
@@ -3127,7 +3135,7 @@ function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps 
   u.setOccupant?.(!final, false);
   u.setSteer?.((e.s || 0) * (WHEEL_LOCK / TYRE_LOCK));
   u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
-  u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3 });
+  u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3, ...sigLit(e.g || 0) });
 }
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
@@ -3184,24 +3192,28 @@ vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(
 document.body.appendChild(vehicleActionButton);
 // DRIVING PAD (replaces every walking button while in a car): left = exit / lights / brake, right = accelerate / steer / reverse. Fixed grid, no overlaps.
 const carPad=document.createElement('div');carPad.id='tilCarPad';
-carPad.innerHTML='<div class="cp-left"><div class="cp-steer"><button type="button" data-dir="left" aria-label="Steer left">◀</button><button type="button" data-dir="right" aria-label="Steer right">▶</button></div></div><div class="cp-right"><div class="cp-drive"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div></div>';
+carPad.innerHTML='<div class="cp-left"><div class="cp-ctrl"></div><div class="cp-steer"><button type="button" data-dir="left" aria-label="Steer left">◀</button><button type="button" data-dir="right" aria-label="Steer right">▶</button></div></div><div class="cp-right"><div class="cp-drive"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div></div>';
 carPad.addEventListener('contextmenu',e=>e.preventDefault());
 document.body.appendChild(carPad);
 // EXIT and LIGHTS live in the right-hand icon column (with PLAYER / MAIL / ALERTS), at the bottom, only while driving.
-const vehicleExitButton=document.createElement('button');vehicleExitButton.type='button';vehicleExitButton.className='control cp-exit';vehicleExitButton.setAttribute('aria-label','Exit vehicle');vehicleExitButton.innerHTML='<span>🚪</span><small>EXIT</small>';
-const vehicleLightsButton=document.createElement('button');vehicleLightsButton.type='button';vehicleLightsButton.className='control cp-lights';vehicleLightsButton.setAttribute('aria-label','Headlights');vehicleLightsButton.innerHTML='<span>💡</span><small>LIGHTS</small>';
+const SIG_L_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 L12 3 V8.5 H22 V15.5 H12 V21 Z"/></svg>',SIG_R_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12 L12 3 V8.5 H2 V15.5 H12 V21 Z"/></svg>',HAZ_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L23 21 H1 Z M12 8 L6.5 18 H17.5 Z" fill-rule="evenodd"/></svg>';
+const miniBtn=(cls,label,html,fn)=>{const b=document.createElement('button');b.type='button';b.className='cp-mini '+cls;b.setAttribute('aria-label',label);b.title=label;b.innerHTML=html;b.addEventListener('click',fn);return b;};
+const vehicleExitButton=miniBtn('cp-exit','Exit vehicle','<span>🚪</span>',()=>{if(activeVehicle)exitVehicle();});
+const vehicleLightsButton=miniBtn('cp-lights','Headlights','<span>💡</span>',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
+const vehicleSigLButton=miniBtn('cp-sig cp-sigl','Left signal (Q)',SIG_L_SVG,()=>{if(activeVehicle)setSignal(1);});
+const vehicleHazButton=miniBtn('cp-haz','Hazard lights (X)',HAZ_SVG,()=>{if(activeVehicle)setSignal(3);});
+const vehicleSigRButton=miniBtn('cp-sig cp-sigr','Right signal (R)',SIG_R_SVG,()=>{if(activeVehicle)setSignal(2);});
+const ctrlRow=carPad.querySelector('.cp-ctrl');[vehicleExitButton,vehicleLightsButton,vehicleSigLButton,vehicleHazButton,vehicleSigRButton].forEach(b=>ctrlRow.appendChild(b));
+function placeCarIcons(){}   // EXIT / LIGHTS / SIGNALS now sit in the small control row above the steering buttons
 const vehicleBrakeButton=carPad.querySelector('.cp-brake');
-function placeCarIcons(){const col=document.querySelector('.right-controls');if(col){col.appendChild(vehicleExitButton);col.appendChild(vehicleLightsButton);}}
-vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
-vehicleExitButton.addEventListener('click',()=>{if(activeVehicle)exitVehicle();});
 // STEERING: normal left / right buttons (hold to steer, release to centre) - handled by the data-dir hold buttons below.
 const holdBtn=(el,key)=>{el.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs[key]=true;try{el.setPointerCapture(e.pointerId);}catch(_){}});for(const ev of ['pointerup','pointerleave','pointercancel','lostpointercapture'])el.addEventListener(ev,()=>{touchDirs[key]=false;});};
 holdBtn(vehicleBrakeButton,'brake');
 carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
 let carUiOn=false;
-function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;}}}
-function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
+function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;signalMode=0;sigTurned=false;}}}
+function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);vehicleSigLButton.classList.toggle('on',signalMode===1||signalMode===3);vehicleSigRButton.classList.toggle('on',signalMode===2||signalMode===3);vehicleHazButton.classList.toggle('on',signalMode===3);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
 function showDealerCatalogue(shop) {
@@ -4706,7 +4718,7 @@ renderer.domElement.addEventListener('wheel', e => {
 // ============================================================================
 // INPUT
 // ============================================================================
-window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else tryEnterVehicle(nearestVehicle());} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
+window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else tryEnterVehicle(nearestVehicle());} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (!e.repeat && activeVehicle) { if (k === 'q') setSignal(1); else if (k === 'r') setSignal(2); else if (k === 'x') setSignal(3); } if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
 window.addEventListener('keyup', e => { keys[(e.key || '').toLowerCase()] = false; });
 let pointer = null;
 renderer.domElement.style.touchAction = 'none';
@@ -4813,7 +4825,7 @@ function animate() {
     // BRAKE: Space, or S while rolling forward / W while reversing. Handbrake (Space) is stronger.
     const handbrake = !!(keys[' '] || keys.space || touchDirs.brake);
     const braking = handbrake || (vehicleSpeed > 1 && forward < 0) || (vehicleSpeed < -1 && forward > 0);
-    vehBraking = braking && Math.abs(vehicleSpeed) > 0.3;
+    vehBraking = handbrake || (braking && Math.abs(vehicleSpeed) > 0.3);   // brake lights stay on for as long as the brake is held, even when stopped
     const P = vehPerf(activeVehicle);   // top speed / acceleration / braking / engine power as set by the admin for this model
     vehicleSpeed = advanceSpeed(P, vehicleSpeed, throttle, braking, handbrake, frameDt);   // the same function the Admin Portal uses for its preview
     const prevYaw = player.rotation.y;
@@ -4878,7 +4890,9 @@ function animate() {
     activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
     activeVehicle.root.userData.setSteer?.(vehSteer * (WHEEL_LOCK / TYRE_LOCK));   // steering wheel: 360 degrees each way when the tyres are at 30 degrees
     // lamps: headlights (H), brake lights (braking), reverse lamps
-    activeVehicle.root.userData.setLights?.({ head: headlightsOn, brake: vehBraking, reverse: vehicleSpeed < -0.3 });
+    if ((signalMode === 1 && vehSteer > TYRE_LOCK * 0.3) || (signalMode === 2 && vehSteer < -TYRE_LOCK * 0.3)) sigTurned = true;   // turn made ...
+    else if (sigTurned && Math.abs(vehSteer) < TYRE_LOCK * 0.08 && (signalMode === 1 || signalMode === 2)) { signalMode = 0; sigTurned = false; }   // ... wheel back to centre: the signal cancels itself
+    activeVehicle.root.userData.setLights?.({ head: headlightsOn, brake: vehBraking, reverse: vehicleSpeed < -0.3, ...sigLit(signalMode) });
     {
       const fx = Math.sin(yawNow), fz = Math.cos(yawNow), rx = Math.cos(yawNow), rz = -Math.sin(yawNow);
       carBeams.forEach((L, i) => {
@@ -4935,8 +4949,8 @@ function netLocal() {
   const car = activeVehicle || null;   // showroom test drives are broadcast as well (as a temporary car)
   return {
     x: player.position.x, z: player.position.z, yaw: player.rotation.y, anim: car ? 0 : netAnim, appearance: { ...avatarSettings },
-    car: car && car.display ? { id: 'td-' + (window.tilGetUserId?.() || ''), x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking,
-                 name: car.name, color: car.color, cat: car.catalogue?.id, owner: null, td: 1, dsp: car.id } : car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking,
+    car: car && car.display ? { id: 'td-' + (window.tilGetUserId?.() || ''), x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking, sg: signalMode,
+                 name: car.name, color: car.color, cat: car.catalogue?.id, owner: null, td: 1, dsp: car.id } : car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking, sg: signalMode,
                  name: car.name, color: car.color, cat: car.catalogId, owner: car.ownerId } : null
   };
 }

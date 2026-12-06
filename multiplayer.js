@@ -183,7 +183,7 @@ export function createMultiplayer(ctx) {
     let rec = carRecs.get(c.id);
     if (!rec) { rec = { id: c.id, track: new Track(), car, driver: null, seen: now, endAt: 0, sx: NaN, sz: NaN, sr: 0, dsp: c.td ? c.dsp : null }; carRecs.set(c.id, rec); }
     rec.car = car; rec.seen = now;
-    rec.track.push(t == null ? now : t, c.x, c.z, c.r, { v: c.v || 0, s: c.s || 0, h: !!c.h, b: !!c.b });
+    rec.track.push(t == null ? now : t, c.x, c.z, c.r, { v: c.v || 0, s: c.s || 0, h: !!c.h, b: !!c.b, g: c.g || 0 });
     if (c.dr) { rec.driver = c.dr; rec.endAt = 0; car.remoteDriver = c.dr; car.remoteSeen = now; }
     else if (!rec.endAt) rec.endAt = now + INTERP_MS + 60;   // driver got out: finish the movement, then park the car
   }
@@ -243,7 +243,7 @@ export function createMultiplayer(ctx) {
   // ---------------------------------------------------------------- outgoing state
   function packCar(car, me) {
     const c = me.car;
-    return { id: c.id, x: r2(c.x), z: r2(c.z), r: Math.round(c.yaw * 1000) / 1000, v: r2(c.v), s: Math.round(c.steer * 1000) / 1000, h: c.head ? 1 : 0, b: c.brake ? 1 : 0,
+    return { id: c.id, x: r2(c.x), z: r2(c.z), r: Math.round(c.yaw * 1000) / 1000, v: r2(c.v), s: Math.round(c.steer * 1000) / 1000, h: c.head ? 1 : 0, b: c.brake ? 1 : 0, g: c.sg || 0,
              nm: c.name, col: c.color, cat: c.cat, own: c.owner, dr: uid, td: c.td ? 1 : 0, dsp: c.dsp || null };
   }
   function tick(dtMs) {
