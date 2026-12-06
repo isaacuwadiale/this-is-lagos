@@ -1,7 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './supabase-config.js';
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+// eventsPerSecond: the shared multiplayer world sends up to 20 position updates a second (the library default would cap it at 10).
+const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { realtime: { params: { eventsPerSecond: 40 } } });
 window.tilSupabase = supabase; // Shared client for later game features; publishable key only.
 
 const style = document.createElement('style');
@@ -99,6 +100,7 @@ let gameReady = false;
 let pendingCharacterRestore = null;
 let characterSaveTimer = null;
 let characterSaveInProgress = false;
+let lastSavedCharacter = null;   // what the last successful save contained: nothing is written again until the player has actually moved
 let characterLoaded = false;   // true only after the saved character row has really been read from the server
 
 // Authenticated player's Supabase records. Tables are loaded individually so one
@@ -199,6 +201,10 @@ async function saveCurrentGameState() {
   if (!currentUser || !gameReady || !characterLoaded || currentCharacter?.is_customized !== true || typeof window.tilGetGameState !== 'function' || characterSaveInProgress) return;
   const state = window.tilGetGameState();
   if (!state) return;
+  {
+    const p = state.position || {}, last = lastSavedCharacter, appKey = JSON.stringify(state.appearance || {});
+    if (last && last.appKey === appKey && Math.hypot((p.x || 0) - last.x, (p.z || 0) - last.z) < 0.5 && Math.abs((p.rotationY || 0) - last.r) < 0.2) return;   // nothing changed: no database write
+  }
   characterSaveInProgress = true;
   try {
     const row = {
@@ -215,6 +221,7 @@ async function saveCurrentGameState() {
       .single();
     if (error) throw error;
     currentCharacter = data;
+    lastSavedCharacter = { x: state.position?.x || 0, z: state.position?.z || 0, r: state.position?.rotationY || 0, appKey: JSON.stringify(state.appearance || {}) };
   } catch (e) {
     console.warn('This Is Lagos character save failed:', e.message);
   } finally {
@@ -224,8 +231,11 @@ async function saveCurrentGameState() {
 
 function startCharacterAutosave() {
   if (characterSaveTimer) clearInterval(characterSaveTimer);
-  characterSaveTimer = setInterval(saveCurrentGameState, 20000);
+  lastSavedCharacter = null;
+  characterSaveTimer = setInterval(saveCurrentGameState, 2000);   // every 2 s while the player is moving (a save that would change nothing is skipped), one request at a time
 }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveCurrentGameState(); });
+window.addEventListener('pagehide', () => saveCurrentGameState());
 
 window.addEventListener('til-game-ready', () => {
   gameReady = true;

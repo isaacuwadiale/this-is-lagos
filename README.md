@@ -156,3 +156,15 @@ Walking up to the front door of any of the 20 Grand Garage dealerships (or into 
 - **Exact performance:** `vehicle-performance.js` is the single model used by both the game and the Admin Portal. Whatever the admin sets for top speed, acceleration, braking and engine power is exactly how the car drives (the speedometer reaches and holds the top speed exactly). Inventory Management shows the real figures (0-100 km/h time, time to top speed, stopping distance from 100 km/h) live while the admin types.
 - **Never changed by the admin, same for every present and future car:** steering lock (60 degrees), steering-wheel turn, steering response rate, turning angle / turn-rate scale, cornering limit at speed, reverse speed, wheelbase and track.
 - **Setup:** run `vehicle-sales-setup.sql` once (after `vehicle-units-resale-setup.sql`). Upload `vehicle-performance.js` and `vehicle-trade.js` (new) with the changed files.
+
+## Shared multiplayer world
+
+Every signed-in player is in the same world and sees the others walk and drive in real time.
+
+**One-time setup:** run `multiplayer-world-setup.sql` in the Supabase SQL editor (safe to run again). Without it, players still see each other, but cars cannot be lent and driven by others.
+
+* **Live sync** (`multiplayer.js`): Supabase Realtime broadcast, up to 20 updates/s per moving player (10-15/s in crowds), nearby players only (1200-unit squares). Others are drawn ~110 ms in the past and interpolated, so they glide.
+* **Lending a car:** a car always stays its owner's. Another player walks up, presses E, and must type the owner's 5-digit PIN. The PIN is verified on the server (`til_vehicle_claim`), never sent to other browsers; 5 wrong tries lock that player out of that car for 30 s. One driver at a time; the lease expires 15 s after a crash.
+* **Saving:** live movement uses Realtime, not the database. The driver saves the car 2x/s while moving (one request at a time, newest wins) and again on exit; the character saves every 2 s while moving, and when the tab is hidden or closed.
+* **Collisions** (`collision.js`): walkers are circles, cars are oriented boxes the size of the full body, and buildings, walls, trees, street-light and bus-sign poles, shelters and pitches are boxes. Walker vs walker, walker vs car, car vs car, car vs walker and car vs building are all exact shape tests, so no part of one object enters another. A car stops dead on a head-on hit.
+* Each browser enforces its own collisions (there is no game server), so very high latency can cause a brief overlap and a determined cheater could bend the rules.

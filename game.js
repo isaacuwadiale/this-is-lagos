@@ -2,7 +2,10 @@
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { makeGLECoupe, attachCabin } from './vehicles.js';
+import { makeGLECoupe, attachCabin, GLE_DIMENSIONS } from './vehicles.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { circleVsAabb, circleVsCircle, circleVsObb, obbVsAabb, obbVsObb, obbVsCircle } from './collision.js';   // shape-based collision (see collision.js)
+import { createMultiplayer } from './multiplayer.js';   // shared online world (see multiplayer.js)
 import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';   // admin-set top speed / acceleration / braking / engine power
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
@@ -1455,6 +1458,12 @@ function updateEntranceWindow() {
 
 const CELL = 64, detailGrid = new Map();
 const STREET_BLOCK_CELL = 24, streetBlockGrid = new Map();
+const poleSeen = new Set();
+function registerPole(x, z) {   // street-light and bus-sign poles are solid (once per pole, even when a chunk is rebuilt)
+  const k = Math.round(x * 4) + ',' + Math.round(z * 4);
+  if (poleSeen.has(k)) return;
+  poleSeen.add(k); registerStreetBlock(x, z, 0.45, 0.45);
+}
 function registerStreetBlock(x, z, rx, rz) {
   const b = { minX: x-rx, maxX: x+rx, minZ: z-rz, maxZ: z+rz };
   for (let gx=Math.floor(b.minX/STREET_BLOCK_CELL); gx<=Math.floor(b.maxX/STREET_BLOCK_CELL); gx++)
@@ -1803,7 +1812,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const px = gx + side * (half + POLE_LINE), toRoad = -side;
       const rot = side < 0 ? 0 : Math.PI;                     // the arm's local +x axis must point toward the road
       const hx = px + toRoad * armLen * 0.9;
-      poles.push({ x: px, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
+      poles.push({ x: px, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(px, q);
       arms.push({ x: px, y: 0, z: q, ry: rot, sx: armLen, sy: 1, sz: 1 });
       heads.push({ x: hx, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: hx, y: 0.1, z: q, sx: 120, sy: 1, sz: 120 });
@@ -1825,7 +1834,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       // Round blue BUS STOP sign on a metal bar, at the approach end of the shelter (disc faces along the road; text on both faces).
       {
         const px = gx + side * (half + 3.3), pz = q + side * (SHELTER_LEN / 2 + 1.5), fo = BUS_SIGN_THICK / 2 + 0.02;
-        busSignPoles.push({ x: px, y: 0, z: pz, sx: 1, sy: BUS_SIGN_Y, sz: 1 });
+        busSignPoles.push({ x: px, y: 0, z: pz, sx: 1, sy: BUS_SIGN_Y, sz: 1 }); registerPole(px, pz);
         busSignDiscs.push({ x: px, y: BUS_SIGN_Y, z: pz, sx: 1, sy: 1, sz: 1 });
         busSignFaces.push({ x: px, y: BUS_SIGN_Y, z: pz + fo, ry: 0, sx: BUS_SIGN_R * 2, sy: BUS_SIGN_R * 2, sz: 1 },
                           { x: px, y: BUS_SIGN_Y, z: pz - fo, ry: Math.PI, sx: BUS_SIGN_R * 2, sy: BUS_SIGN_R * 2, sz: 1 });
@@ -1859,7 +1868,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       // (The old code used the opposite sign, so the arm pointed away from the road while the lamp head sat on the other side.)
       const rot = side * Math.PI / 2;
       const hz = pz + toRoad * armLen * 0.9;
-      poles.push({ x: q, y: 0, z: pz, ry: rot, sx: 1, sy: 1, sz: 1 });
+      poles.push({ x: q, y: 0, z: pz, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(q, pz);
       arms.push({ x: q, y: 0, z: pz, ry: rot, sx: armLen, sy: 1, sz: 1 });
       heads.push({ x: q, y: 0, z: hz, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: q, y: 0.1, z: hz, sx: 120, sy: 1, sz: 120 });
@@ -1878,7 +1887,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       }
       {
         const px = q - side * (SHELTER_LEN / 2 + 1.5), pz = gz + side * (half + 3.3), fo = BUS_SIGN_THICK / 2 + 0.02;
-        busSignPoles.push({ x: px, y: 0, z: pz, sx: 1, sy: BUS_SIGN_Y, sz: 1 });
+        busSignPoles.push({ x: px, y: 0, z: pz, sx: 1, sy: BUS_SIGN_Y, sz: 1 }); registerPole(px, pz);
         busSignDiscs.push({ x: px, y: BUS_SIGN_Y, z: pz, ry: Math.PI / 2, sx: 1, sy: 1, sz: 1 });
         busSignFaces.push({ x: px + fo, y: BUS_SIGN_Y, z: pz, ry: Math.PI / 2, sx: BUS_SIGN_R * 2, sy: BUS_SIGN_R * 2, sz: 1 },
                           { x: px - fo, y: BUS_SIGN_Y, z: pz, ry: -Math.PI / 2, sx: BUS_SIGN_R * 2, sy: BUS_SIGN_R * 2, sz: 1 });
@@ -2302,9 +2311,11 @@ function imageSizeOf(b) {   // read width/height from the file header without de
   }
   return null;
 }
+let capDepth = 0;   // how many model loads currently use the decode cap (the local character and other players' characters can overlap)
 function capImageDecode(max) {   // while the GLB loads, decode oversized textures at a reduced size; returns an undo function
   const native = window.createImageBitmap;
   if (!native) return () => {};
+  if (capDepth++ > 0) return () => { capDepth--; };   // the cap is already installed by another load: share it, the last one to finish removes it
   window.createImageBitmap = async function (src, opts) {
     try {
       if (src instanceof Blob) {
@@ -2317,7 +2328,7 @@ function capImageDecode(max) {   // while the GLB loads, decode oversized textur
     } catch (_e) { /* fall through to a normal decode */ }
     return native.call(window, src, opts);
   };
-  return () => { window.createImageBitmap = native; };
+  return () => { if (--capDepth === 0) window.createImageBitmap = native; };
 }
 function shrinkTexture(tex, max) {   // post-decode fallback (Safari/iOS decode on their own)
   const img = tex?.image;
@@ -2330,6 +2341,7 @@ function shrinkTexture(tex, max) {   // post-decode fallback (Safari/iOS decode 
 }
 
 let avatarMixer = null, avatarModel = null, avatarActions = {}, activeAvatarAction = null;
+const avatarTemplates = {};   // gender -> { model, clips, baseY }: loaded character models that other players' characters are copied from
 let avatarGroundAlignElapsed = 0;
 try {
   const saved = JSON.parse(localStorage.getItem('til-character') || 'null');
@@ -2419,7 +2431,7 @@ async function fetchCapped(url, maxBytes, onBytes, signal) {
 }
 
 const avatarTexReport = new Set();   // texture sizes actually in memory (shown in ?debug)
-function attachAvatar(gltf) {
+function attachAvatar(gltf, gender = 'male') {
   const model = gltf.scene;
   const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
   model.scale.setScalar(2.35 / (size.y || 2.3));
@@ -2449,6 +2461,7 @@ function attachAvatar(gltf) {
   avatarModel = model;
   player.add(avatarModel);
   buildFootSamples(model);
+  avatarTemplates[gender] = { model, clips: gltf.animations || [], baseY: model.position.y, gender };   // other players of this gender are cloned from it
   if (gltf.animations?.length) {
     avatarMixer = new THREE.AnimationMixer(avatarModel);
     for (const clip of gltf.animations) {
@@ -2510,7 +2523,8 @@ function disposeCurrentAvatar() {
   loadedAvatarGender = null; avatarTexReport.clear(); avatarFootSamples = [];
   if (avatarModel) {
     player.remove(avatarModel);
-    avatarModel.traverse(o => {
+    const isTemplate = Object.values(avatarTemplates).some(t => t.model === avatarModel);   // other players' characters share its geometry and textures: keep them alive
+    if (!isTemplate) avatarModel.traverse(o => {
       if (o.geometry) o.geometry.dispose();
       for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
         if (!m) continue;
@@ -2564,7 +2578,7 @@ async function loadAvatarForGender(gender = 'male') {
       gltf.scene.traverse(o => { o.geometry?.dispose?.(); for (const m of (Array.isArray(o.material) ? o.material : [o.material])) m?.dispose?.(); });
       settled = true; restoreDecode(); return;
     }
-    try { attachAvatar(gltf); } catch (err) { fail(err); return; }
+    try { attachAvatar(gltf, gender); } catch (err) { fail(err); return; }
     if (gender === 'female') for (const a of Object.values(avatarActions)) a.setEffectiveTimeScale(FEMALE_ANIM_SPEED);
     settled = true; restoreDecode();
     loadedAvatarGender = gender;
@@ -2573,6 +2587,129 @@ async function loadAvatarForGender(gender = 'male') {
     toast(gender === 'female' ? 'Female character loaded' : 'Male character loaded');
   }, fail);
 }
+
+// ============================================================================
+// OTHER PLAYERS' CHARACTERS (shared online world)
+// Same-gender players are copies of the already loaded character model (shared geometry and textures: almost no extra memory).
+// The other gender is loaded once on desktop. Until a model is available (and on phones for the other gender) a simple
+// figure in the player's own colours is shown.
+// ============================================================================
+const remoteTemplateLoads = {};
+function prepareRemoteModel(gltf) {
+  const model = gltf.scene;
+  const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+  model.scale.setScalar(2.35 / (size.y || 2.3));
+  model.position.y -= new THREE.Box3().setFromObject(model).min.y;
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    if (o.geometry?.morphAttributes && Object.keys(o.geometry.morphAttributes).length) o.geometry.morphAttributes = {};
+    o.morphTargetInfluences = undefined; o.morphTargetDictionary = undefined;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m) continue;
+      for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) shrinkTexture(m[k], AVATAR_TEX_MAX);
+    }
+  });
+  for (const clip of gltf.animations || []) clip.tracks = clip.tracks.filter(t => !/^root.position(?:\(.*\))?$/i.test(t.name) && !/morphTargetInfluences/.test(t.name));
+  return model;
+}
+function loadRemoteTemplate(gender) {
+  if (avatarTemplates[gender]) return Promise.resolve(avatarTemplates[gender]);
+  if (IS_MOBILE || NO_AVATAR) return Promise.resolve(null);
+  if (remoteTemplateLoads[gender]) return remoteTemplateLoads[gender];
+  const url = gender === 'female' ? FEMALE_AVATAR : AVATAR_FULL;
+  return remoteTemplateLoads[gender] = (async () => {
+    let restore = null;
+    try {
+      const buf = await fetchCapped(url, AVATAR_MAX_BYTES, () => {}, new AbortController().signal);
+      restore = capImageDecode(AVATAR_TEX_MAX);
+      const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, url.slice(0, url.lastIndexOf('/') + 1), res, rej));
+      const model = prepareRemoteModel(gltf);
+      avatarTemplates[gender] = { model, clips: gltf.animations || [], baseY: model.position.y, gender };
+      return avatarTemplates[gender];
+    } catch (e) {
+      console.warn('Other players\' character model not loaded:', gender, e?.message || e);
+      return null;
+    } finally { restore?.(); delete remoteTemplateLoads[gender]; }
+  })();
+}
+function buildFigure(ap) {
+  const g = new THREE.Group();
+  const d = avatarDefaults, skin = mat(ap.skin || d.skin, 0.72), hairM = mat(ap.hair || d.hair, 0.92), shirt = mat(ap.top || d.top);
+  const trousers = mat(ap.bottom || d.bottom), shoe = mat(ap.shoes || d.shoes);
+  const part = (key, make, material, x, y, z, sx = 1, sy = 1, sz = 1) => {
+    const m = new THREE.Mesh(AV[key] || (AV[key] = make()), material); m.position.set(x, y, z); m.scale.set(sx, sy, sz); g.add(m); return m;
+  };
+  part('body', () => new THREE.CapsuleGeometry(0.34, 0.72, 6, 12), shirt, 0, 1.08, 0, 1.05, 1, 0.72);
+  part('neck', () => new THREE.CylinderGeometry(0.105, 0.12, 0.22, 12), skin, 0, 1.72, 0);
+  part('head', () => new THREE.SphereGeometry(0.29, 20, 16), skin, 0, 2.02, 0, 0.88, 1.12, 0.9);
+  part('hair', () => new THREE.SphereGeometry(0.295, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), hairM, 0, 2.18, -0.005, 1, 0.7, 1);
+  const arms = [], legs = [];
+  for (const side of [-1, 1]) {
+    const a = part('arm', () => new THREE.CapsuleGeometry(0.105, 0.53, 4, 8), skin, side * 0.39, 1.12, 0, 1, 1, 0.95); a.rotation.z = side * -0.12; arms.push(a);
+    legs.push(part('leg', () => new THREE.CapsuleGeometry(0.135, 0.52, 4, 8), trousers, side * 0.16, 0.39, 0, 1, 1, 0.9));
+    part('shoe', () => UNIT_BOX, shoe, side * 0.16, 0.105, -0.075, 0.22, 0.13, 0.38);
+  }
+  g.position.y = -0.2;   // the local character's feet stand on the ground slab top (y = -0.2)
+  return { group: g, arms, legs };
+}
+function createRemoteAvatar(ap) {
+  ap = ap || {};
+  const gender = String(ap.gender).toLowerCase() === 'female' ? 'female' : 'male';
+  const object = new THREE.Group();
+  const st = { mixer: null, actions: {}, cur: null, anim: -1, clone: null, dead: false, tries: 0, timer: 0, t: 0 };
+  const figure = buildFigure(ap);
+  object.add(figure.group);
+  const pick = (anim, force) => {
+    if (anim === st.anim && !force) return;
+    st.anim = anim;
+    if (!st.mixer) return;
+    const names = Object.keys(st.actions);
+    const idle = names.find(n => n.includes('idle')), walk = names.find(n => n.includes('walk')), run = names.find(n => n.includes('run'));
+    const next = st.actions[anim === 0 ? (idle || names[0]) : anim === 2 ? (run || walk) : (walk || run)] || st.actions[names[0]];
+    if (next && next !== st.cur) { next.reset().fadeIn(0.2).play(); st.cur?.fadeOut(0.2); st.cur = next; }
+  };
+  const useTemplate = t => {
+    if (st.dead || !t || st.clone) return;
+    const clone = SkeletonUtils.clone(t.model);
+    clone.position.y = t.baseY - 0.2;   // same foot height as the local character
+    object.add(clone); st.clone = clone; figure.group.visible = false;
+    st.mixer = new THREE.AnimationMixer(clone);
+    for (const clip of t.clips) {
+      const a = st.mixer.clipAction(clip);
+      if (gender === 'female') a.setEffectiveTimeScale(FEMALE_ANIM_SPEED);
+      st.actions[clip.name.toLowerCase()] = a;
+    }
+    pick(Math.max(st.anim, 0), true);
+  };
+  const tryModel = async () => {
+    if (st.dead || st.clone || NO_AVATAR) return;
+    let t = avatarTemplates[gender];
+    const mineNow = (avatarSettings.gender || 'male') === gender;
+    if (!t && !mineNow) t = await loadRemoteTemplate(gender);
+    if (st.dead) return;
+    if (t) useTemplate(t);
+    else if (mineNow && ++st.tries < 40) st.timer = setTimeout(tryModel, 1500);   // our own model of that gender is still loading
+  };
+  tryModel();
+  return {
+    object,
+    setAnim: pick.bind(null),
+    update(dt) {
+      if (st.mixer) { st.mixer.update(dt); return; }
+      st.t += dt * (st.anim === 2 ? 10 : 6);
+      const sw = st.anim ? Math.sin(st.t) * (st.anim === 2 ? 0.8 : 0.55) : 0;
+      figure.legs[0].rotation.x = sw; figure.legs[1].rotation.x = -sw; figure.arms[0].rotation.x = -sw * 0.8; figure.arms[1].rotation.x = sw * 0.8;
+    },
+    dispose() {
+      st.dead = true; clearTimeout(st.timer);
+      st.mixer?.stopAllAction();
+      st.clone?.traverse(o => o.skeleton?.dispose?.());
+      object.removeFromParent();
+    }
+  };
+}
+
 window.tilLoadAvatarGender = loadAvatarForGender;
 if (NO_AVATAR) loadingBadge.remove(); else loadAvatarForGender(avatarSettings.gender || 'male');
 
@@ -2635,7 +2772,7 @@ const vehicleLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
 // (showroom door = 26 wide x 13 high, avenue = 48 wide). 4 -> GLE Coupe is ~20 long / ~8.6 wide / ~6.9 tall and fits the door and the lanes.
 const VEHICLE_SCALE = 3.2;   // was 5, then 4: cars are now 36% smaller than the original so they fit the 48-wide avenues properly
 const VEHICLE_ENTER_RANGE = 3.4 * VEHICLE_SCALE;     // how close (to the car's centre) you must stand to press E
-const VEHICLE_HALF_W = 1.05 * VEHICLE_SCALE, VEHICLE_HALF_L = 2.4 * VEHICLE_SCALE;   // collision footprint
+const VEHICLE_HALF_W = Math.max(1.05, GLE_DIMENSIONS.width / 2) * VEHICLE_SCALE, VEHICLE_HALF_L = Math.max(2.4, GLE_DIMENSIONS.length / 2) * VEHICLE_SCALE;   // collision footprint = the full body of the car, so no part of it can enter anything
 function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
   const root = new THREE.Group();
   if (/gle|mercedes|benz|coupe/i.test(String(vehicleName))) {
@@ -2710,25 +2847,27 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 @media(max-width:700px){#startPinWindow{bottom:150px}}
 </style>`);
 document.body.appendChild(pinEl);
-let pinVeh = null, pinBuf = '', pinMsg = '', pinFails = 0, pinLockUntil = 0;
+let pinVeh = null, pinBuf = '', pinMsg = '', pinFails = 0, pinLockUntil = 0, pinBusy = false;
 function renderPin() {
   if (!pinVeh) return;
   const name = String(pinVeh.name || 'your car').replace(/[&<>"']/g, '');
   pinEl.innerHTML = `<div class="sp-eyebrow">START THE ENGINE${pinVeh.carId ? ' · ' + String(pinVeh.carId).replace(/[^A-Za-z0-9-]/g, '') : ''}</div><div class="sp-title">${name}</div>
-    <div class="sp-dots">${[0, 1, 2, 3, 4].map(i => i < pinBuf.length ? '●' : '○').join('')}</div><div class="sp-msg">${pinMsg || 'Enter your 5-digit start PIN'}</div>
+    <div class="sp-dots">${[0, 1, 2, 3, 4].map(i => i < pinBuf.length ? '●' : '○').join('')}</div><div class="sp-msg">${pinMsg || (pinVeh.foreign ? 'Enter the 5-digit PIN the owner gave you' : 'Enter your 5-digit start PIN')}</div>
     <div class="sp-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}<button type="button" data-k="del" aria-label="Delete">⌫</button><button type="button" data-k="0">0</button><button type="button" data-k="cancel" aria-label="Cancel">✕</button></div>
-    <button class="sp-out" type="button" data-k="cancel">Get out of the car</button><div class="sp-hint">The PIN was mailed to you when you bought the car.</div>`;
+    <button class="sp-out" type="button" data-k="cancel">${pinVeh.foreign ? 'Cancel' : 'Get out of the car'}</button><div class="sp-hint">${pinVeh.foreign ? 'This car belongs to another player. Ask them for its PIN.' : 'The PIN was mailed to you when you bought the car.'}</div>`;
 }
 function askStartPin(v) { pinVeh = v; pinBuf = ''; pinMsg = ''; renderPin(); pinEl.classList.add('show'); }
 function hideStartPin() { pinEl.classList.remove('show'); pinVeh = null; pinBuf = ''; pinMsg = ''; }
 function pinPress(k) {
   if (!pinVeh) return;
-  if (k === 'cancel') { exitVehicle(); return; }
+  if (k === 'cancel') { if (pinVeh.foreign) { hideStartPin(); return; } exitVehicle(); return; }
+  if (pinBusy) return;
   if (Date.now() < pinLockUntil) { pinMsg = 'Too many wrong tries. Wait a moment.'; renderPin(); return; }
   if (k === 'del') pinBuf = pinBuf.slice(0, -1);
   else if (/^[0-9]$/.test(k) && pinBuf.length < 5) pinBuf += k;
   pinMsg = '';
   if (pinBuf.length === 5) {
+    if (pinVeh.foreign) { checkBorrowPin(); return; }   // another player's car: the server checks the PIN
     if (pinBuf === String(pinVeh.pin)) {
       const v = pinVeh; v.engineOn = true; pinFails = 0; hideStartPin(); toast('Engine started · WASD to drive · E to exit'); return;
     }
@@ -2771,7 +2910,7 @@ async function syncParkedVehicles() {   // a car that was sold (or transferred) 
     if (error || !Array.isArray(data)) return;   // never remove anything on a failed check
     const mine = new Set(data.map(r => r.id));
     for (const pv of [...parkedVehicles]) {
-      if (mine.has(pv.id) || String(pv.id).startsWith('owned-')) continue;
+      if (pv.world || mine.has(pv.id) || String(pv.id).startsWith('owned-')) continue;
       if (activeVehicle === pv) exitVehicle();
       scene.remove(pv.root); parkedVehicles.splice(parkedVehicles.indexOf(pv), 1);
     }
@@ -2826,37 +2965,143 @@ function spawnPurchasedVehicle(vehicle, shop) {
   toast('Your new car is on the forecourt. Press E beside it, then enter the start PIN from your mail.');
 }
 // Solid cars: is the point (x,z) inside any parked / showroom car's footprint? (the car being driven is skipped)
-function insideVehicleFootprint(x, z, margin = 0.6, skip = null) {
+// ============================================================================
+// COLLISION (shape based, see collision.js)
+// Walking players are circles, cars are oriented boxes (their full body), buildings / walls / trees / poles / pitches are boxes.
+// Nothing may overlap anything else, not even by a corner. Other players and the cars they drive are solid too.
+// ============================================================================
+let mp = null;                 // the multiplayer world (created at the end of this file)
+let netAnim = 0;               // 0 idle, 1 walking, 2 running: sent to other players
+const WALKER_R = 0.5, SKIN = 0.06;
+const _rects = [];
+function staticRectsNear(x, z, rad) {   // every fixed box (buildings, walls, trees, poles, pitches, shelters) near a point
+  _rects.length = 0;
+  const x0 = x - rad, x1 = x + rad, z0 = z - rad, z1 = z + rad;
+  for (let bi = Math.floor(x0 / ROAD_SPACING); bi <= Math.floor(x1 / ROAD_SPACING); bi++)
+    for (let bj = Math.floor(z0 / ROAD_SPACING); bj <= Math.floor(z1 / ROAD_SPACING); bj++) { const r = infillAt(bi, bj); if (r) _rects.push(r); }
+  for (let gx = Math.floor(x0 / CELL); gx <= Math.floor(x1 / CELL); gx++)
+    for (let gz = Math.floor(z0 / CELL); gz <= Math.floor(z1 / CELL); gz++) { const l = detailGrid.get(gx + ',' + gz); if (l) for (const b of l) _rects.push(b); }
+  for (let gx = Math.floor(x0 / STREET_BLOCK_CELL); gx <= Math.floor(x1 / STREET_BLOCK_CELL); gx++)
+    for (let gz = Math.floor(z0 / STREET_BLOCK_CELL); gz <= Math.floor(z1 / STREET_BLOCK_CELL); gz++) { const l = streetBlockGrid.get(gx + ',' + gz); if (l) for (const b of l) _rects.push(b); }
+  for (const b of amenityColliders) if (b.maxX >= x0 && b.minX <= x1 && b.maxZ >= z0 && b.minZ <= z1) _rects.push(b);
+  return _rects;
+}
+const carObb = v => ({ x: v.root.position.x, z: v.root.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: v.root.rotation.y });
+function forEachSolidCar(x, z, rad, skip, fn) {   // parked, showroom and other players' cars near a point
   for (const list of [parkedVehicles, displayVehicles]) for (const v of list) {
-    if (v === skip || v === activeVehicle || !v.root.visible) continue;
-    const dx = x - v.root.position.x, dz = z - v.root.position.z;
-    if (Math.abs(dx) > 20 || Math.abs(dz) > 20) continue;
-    const ry = v.root.rotation.y, l = dx * Math.sin(ry) + dz * Math.cos(ry), w = dx * Math.cos(ry) - dz * Math.sin(ry);
-    if (Math.abs(l) < VEHICLE_HALF_L + margin && Math.abs(w) < VEHICLE_HALF_W + margin) return true;
+    if (v === skip || !v.root.visible) continue;
+    if (Math.abs(v.root.position.x - x) > rad || Math.abs(v.root.position.z - z) > rad) continue;
+    fn(v);
   }
+}
+// How deep a walking player standing at (x, z) would be inside something: > 0 = overlapping, <= 0 = clear.
+function walkerPenetration(x, z) {
+  let pen = -Infinity;
+  for (const b of staticRectsNear(x, z, WALKER_R + 2)) { const p = circleVsAabb(x, z, WALKER_R, b, SKIN); if (p > pen) pen = p; }
+  forEachSolidCar(x, z, VEHICLE_HALF_L + 3, activeVehicle, v => { const p = circleVsObb(x, z, WALKER_R, carObb(v), SKIN); if (p > pen) pen = p; });
+  if (mp) for (const w of mp.walkers()) { const p = circleVsCircle(x, z, WALKER_R, w.x, w.z, w.r, SKIN); if (p > pen) pen = p; }
+  return pen;
+}
+// Would a car with its centre at (cx, cz) and heading yaw overlap anything?
+function carBlockedObb(cx, cz, yaw, skip) {
+  const o = { x: cx, z: cz, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw }, reach = Math.hypot(o.hw, o.hl) + 1;
+  for (const b of staticRectsNear(cx, cz, reach)) if (obbVsAabb(o, b, SKIN)) return true;
+  let hit = false;
+  forEachSolidCar(cx, cz, reach * 2, skip, v => { if (!hit && obbVsObb(o, carObb(v), SKIN)) hit = true; });
+  if (hit) return true;
+  if (mp) for (const w of mp.walkers()) if (obbVsCircle(o, w.x, w.z, w.r, SKIN)) return true;
   return false;
 }
 function nearestVehicle() {   // closest parked OR showroom display car within reach
   let best = null, bd = VEHICLE_ENTER_RANGE;
   for (const v of [...parkedVehicles, ...displayVehicles]) {
-    if (!v.root.visible) continue;
+    if (!v.root.visible || v.remoteDriver) continue;   // a car another player is driving cannot be entered
     const d = Math.hypot(v.root.position.x - player.position.x, v.root.position.z - player.position.z);
     if (d < bd) { bd = d; best = v; }
   }
   return best;
 }
+
+// ---- driving another player's car: the owner tells you the car's PIN, the server checks it, the car stays theirs ----
+function askBorrowPin(v) { pinVeh = v; pinBuf = ''; pinMsg = ''; pinBusy = false; renderPin(); pinEl.classList.add('show'); }
+async function checkBorrowPin() {
+  const v = pinVeh, pin = pinBuf;
+  pinBusy = true; pinMsg = 'Checking PIN…'; renderPin();
+  const r = mp ? await mp.claimCar(v, pin) : { ok: false, reason: 'network' };
+  pinBusy = false;
+  if (pinVeh !== v) {   // the window was closed while the server was checking
+    if (r.ok) { const p = v.root.position; mp.saveDriven(v, p.x, p.z, v.root.rotation.y, null, true); }
+    return;
+  }
+  if (r.ok) { hideStartPin(); v.pin = null; enterVehicle(v); v.engineOn = true; return; }
+  pinBuf = '';
+  pinMsg = r.reason === 'wrong_pin' ? `Wrong PIN. ${r.attempts_left ?? ''} ${r.attempts_left === 1 ? 'try' : 'tries'} left.`
+    : r.reason === 'locked' ? `Too many wrong tries. Wait ${r.retry_seconds || 30} seconds.`
+    : r.reason === 'in_use' ? 'Someone else is driving this car.'
+    : r.reason === 'not_found' ? 'This car no longer exists.'
+    : r.reason === 'setup_missing' ? 'Car sharing is not set up yet (run multiplayer-world-setup.sql in Supabase).'
+    : 'Could not check the PIN. Check your connection.';
+  renderPin();
+}
+function tryEnterVehicle(v) {
+  if (!v || activeVehicle) return;
+  if (v.remoteDriver) { toast('Another player is driving this car.'); return; }
+  if (v.display || !mp || !mp.isRunning()) { enterVehicle(v); return; }
+  if (v.foreign) { askBorrowPin(v); return; }
+  enterVehicle(v);   // my own car: take it at once, the server confirms (nobody else may be driving it)
+  v.claimed = true;
+  mp.claimCar(v, null).then(r => {
+    if (r && r.ok === false && r.reason === 'in_use' && activeVehicle === v) { v.claimed = false; v.noSave = true; hideStartPin(); exitVehicle(); v.noSave = false; toast('Another player is driving your car right now.'); }
+    else if (r && r.ok === false) v.claimed = false;
+  });
+}
+// ---- cars of other players (parked, or being driven by someone else) ----
+function createWorldCar(info) {
+  if (!info || !info.id) return null;
+  const have = parkedVehicles.find(c => c.id === info.id);
+  if (have) return have;
+  const myId = window.tilGetUserId?.() || null, mine = !!info.owner && info.owner === myId;
+  const root = makeVehicleVisual(colorInt(info.color), 1, info.name || '');
+  root.position.set(Number(info.x) || 0, 0.3, Number(info.z) || 0); root.rotation.y = Number(info.yaw) || 0; scene.add(root);
+  const row = mine ? (window.tilPlayerData?.ownedVehicles || []).find(r => r.id === info.id) : null;
+  const car = { id: info.id, name: info.name || 'Car', root, carId: null, color: info.color, pin: mine ? (row?.start_pin || null) : null, catalogId: info.catalogId,
+                specs: vehicleSpecs.get(info.catalogId), ownerId: info.owner || null, foreign: !mine, world: true };
+  parkedVehicles.push(car);
+  return car;
+}
+function pruneWorldCars(x, z, maxDist, keep) {   // forget other players' cars that are far away (or all of them, maxDist < 0)
+  for (let i = parkedVehicles.length - 1; i >= 0; i--) {
+    const c = parkedVehicles[i];
+    if (!c.world || c.claimed || c === activeVehicle || c.remoteDriver) continue;
+    if (maxDist >= 0 && (keep.has(c.id) || Math.hypot(c.root.position.x - x, c.root.position.z - z) <= maxDist)) continue;
+    scene.remove(c.root); parkedVehicles.splice(i, 1);
+  }
+}
+function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps and driver of a car somebody else is driving
+  const u = car.root.userData, e = s.e || {}, wh = u.wheels;
+  if (wh) {
+    const roll = ((e.v || 0) / VEHICLE_SCALE) / wh.radius * dt;
+    for (let i = 0; i < wh.spin.length; i++) wh.spin[i].rotation.x += roll;
+    for (const p of wh.steer) p.rotation.y = e.s || 0;
+  }
+  u.setOccupant?.(!final, false);
+  u.setSteer?.((e.s || 0) * (WHEEL_LOCK / TYRE_LOCK));
+  u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
+  u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3 });
+}
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
   const root=makeVehicleVisual(colorInt(v.color),1,v.vehicle_name||v.name);root.position.set(x,0.3,z);root.rotation.y=yaw||0;scene.add(root);
-  const car={id:v.id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id)};
+  const car={id:v.id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id),ownerId:window.tilGetUserId?.()||null,foreign:false};
   parkedVehicles.push(car); return car;
 }
-function saveParking(pv, x, z, yaw) {   // the car's position is saved at once, like the character's position
-  if (!pv || pv.display || !pv.id || String(pv.id).startsWith('owned-') || !window.tilSupabase || !window.tilGetUserId?.()) return;
+function saveParking(pv, x, z, yaw, release) {   // the car's position is saved at once, like the character's position (release = the driver is getting out)
+  if (!pv || pv.noSave || pv.display || !pv.id || String(pv.id).startsWith('owned-') || !window.tilSupabase || !window.tilGetUserId?.()) return;
   let label = null;
   try { label = `${navStreet(x, z)}, ${mapNearestDistrict(x, z)}`; } catch (_) {}
-  pv.savedX = x; pv.savedZ = z;
-  try { Promise.resolve(window.tilSupabase.rpc('til_park_vehicle', { p_owned_id: pv.id, p_x: x, p_z: z, p_yaw: yaw, p_label: label })).catch(() => {}); } catch (_) {}
+  pv.savedX = x; pv.savedZ = z; pv.savedAt = Date.now();
+  if (mp && mp.isRunning() && (pv.claimed || pv.foreign)) mp.saveDriven(pv, x, z, yaw, label, !!release);   // one request at a time, newest position wins; also renews the driver lease
+  else try { Promise.resolve(window.tilSupabase.rpc('til_park_vehicle', { p_owned_id: pv.id, p_x: x, p_z: z, p_yaw: yaw, p_label: label })).catch(() => {}); } catch (_) {}
   const row = (window.tilPlayerData?.ownedVehicles || []).find(r => r.id === pv.id);
   if (row) { row.park_x = x; row.park_z = z; row.park_yaw = yaw; if (label) row.park_label = label; }
 }
@@ -2865,10 +3110,11 @@ function saveDrivenCar(force) {
   const v = activeVehicle;
   if (!v || v.display) return;
   const x = v.root.position.x, z = v.root.position.z;
-  if (!force && v.savedX !== undefined && Math.hypot(x - v.savedX, z - v.savedZ) < 1.5) return;
+  const stale = !v.savedAt || Date.now() - v.savedAt > 5000;   // standing still: still tell the server every 5 s that someone is in the car
+  if (!force && !stale && v.savedX !== undefined && Math.hypot(x - v.savedX, z - v.savedZ) < 0.4) return;
   saveParking(v, x, z, v.root.rotation.y);
 }
-setInterval(() => saveDrivenCar(false), 1000);
+setInterval(() => saveDrivenCar(false), 500);   // 2 saves a second while driving (live movement for other players goes over Realtime, not the database)
 window.addEventListener('pagehide', () => saveDrivenCar(true));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDrivenCar(true); });
 function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){existing.pin=v.start_pin||existing.pin;existing.specs=existing.specs||vehicleSpecs.get(v.catalog_vehicle_id);enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); existing=createOwnedCar(v,p[0],p[1],player.rotation.y); saveParking(existing,p[0],p[1],player.rotation.y); enterVehicle(existing); }
@@ -2877,7 +3123,7 @@ function streamOwnedCars() {
   const rows = window.tilPlayerData?.ownedVehicles;
   if (!window.tilGetUserId?.() || !Array.isArray(rows)) return;
   const px = player.position.x, pz = player.position.z;
-  let live = parkedVehicles.filter(v => !v.display).length;
+  let live = parkedVehicles.filter(v => !v.display && !v.world).length;
   for (const r of rows) {
     if (r.park_x == null || r.park_z == null) {   // a car bought before locations were saved: it is left beside the player once, then its spot is saved
       if (!dealerBusy && !parkedVehicles.some(v => v.id === r.id) && live < 6) { const p = navFree(px + 20, pz + 20); const car = createOwnedCar(r, p[0], p[1], player.rotation.y); saveParking(car, p[0], p[1], player.rotation.y); live++; }
@@ -2885,13 +3131,13 @@ function streamOwnedCars() {
     }
     const d = Math.hypot(r.park_x - px, r.park_z - pz), have = parkedVehicles.find(v => v.id === r.id);
     if (!have && d < 260 && live < 6) { createOwnedCar(r, r.park_x, r.park_z, r.park_yaw || 0); live++; }
-    else if (have && have !== activeVehicle && d > 420) { scene.remove(have.root); parkedVehicles.splice(parkedVehicles.indexOf(have), 1); live--; }
+    else if (have && have !== activeVehicle && !have.world && !have.remoteDriver && !have.claimed && d > 420) { scene.remove(have.root); parkedVehicles.splice(parkedVehicles.indexOf(have), 1); live--; }
   }
 }
 setInterval(streamOwnedCars, 1500);
 function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;was.engineOn=false;hideStartPin();activeVehicle=null;was.root.userData.setLights?.({});was.root.userData.setOccupant?.(false);setCameraMode(cameraMode===3?0:cameraMode);{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
-    for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(!collidesWithBuilding(tx,tz)){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
-  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;saveParking(was,was.root.position.x,was.root.position.z,was.root.rotation.y);toast('You have exited the vehicle. Your car stays parked here. Press E near it to get in.'); }
+    for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(walkerPenetration(tx,tz)<=0){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
+  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;saveParking(was,was.root.position.x,was.root.position.z,was.root.rotation.y,true);mp?.announceParked(was);toast('You have exited the vehicle. Your car stays parked here. Press E near it to get in.'); }
 const vehicleActionButton=document.createElement('button');
 vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
 vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
@@ -2907,8 +3153,8 @@ vehicleBrakeButton.style.cssText=vehicleActionButton.style.cssText.replace('bott
 document.body.appendChild(vehicleBrakeButton);
 vehicleBrakeButton.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs.brake=true;});
 for(const ev of ['pointerup','pointerleave','pointercancel'])vehicleBrakeButton.addEventListener(ev,()=>{touchDirs.brake=false;});
-vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}enterVehicle(nearestVehicle());});
-function updateVehicleActionButton(){const drv=activeVehicle?'block':'none';vehicleLightsButton.style.display=drv;vehicleBrakeButton.style.display=drv;vehicleLightsButton.style.background=headlightsOn?'#b8860b':'#174c86';if(activeVehicle){vehicleActionButton.style.display='block';vehicleActionButton.textContent='EXIT VEHICLE (E)';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':'ENTER VEHICLE (E)';}
+vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
+function updateVehicleActionButton(){const drv=activeVehicle?'block':'none';vehicleLightsButton.style.display=drv;vehicleBrakeButton.style.display=drv;vehicleLightsButton.style.background=headlightsOn?'#b8860b':'#174c86';if(activeVehicle){vehicleActionButton.style.display='block';vehicleActionButton.textContent='EXIT VEHICLE (E)';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
 function showDealerCatalogue(shop) {
@@ -4412,7 +4658,7 @@ renderer.domElement.addEventListener('wheel', e => {
 // ============================================================================
 // INPUT
 // ============================================================================
-window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else enterVehicle(nearestVehicle());} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
+window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else tryEnterVehicle(nearestVehicle());} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
 window.addEventListener('keyup', e => { keys[(e.key || '').toLowerCase()] = false; });
 let pointer = null;
 renderer.domElement.style.touchAction = 'none';
@@ -4486,6 +4732,8 @@ function animate() {
   const forward = (keys.w || keys.arrowup || touchDirs.up ? 1 : 0) - (keys.s || keys.arrowdown || touchDirs.down ? 1 : 0);
   const side = (keys.d || keys.arrowright || touchDirs.right ? 1 : 0) - (keys.a || keys.arrowleft || touchDirs.left ? 1 : 0);
   const moving = !!(forward || side), running = moving && !!(keys.shift || touchDirs.run);
+  netAnim = moving ? (running ? 2 : 1) : 0;
+  mp?.update(frameDt);   // other players and their cars: interpolate, animate, update their collision circles
 
   if (avatarMixer && !activeVehicle) {
     const names = Object.keys(avatarActions);
@@ -4523,13 +4771,7 @@ function animate() {
     const prevYaw = player.rotation.y;
     vehSteer += (((engineOk ? -side : 0) * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
-    const carBlockedAt = (cx, cz, yaw) => {
-      const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-      for (const l of [-1, -0.5, 0, 0.5, 1]) for (const w of (Math.abs(l) === 1 ? [-1, -0.5, 0, 0.5, 1] : [-1, 1])) {
-        { const qx = cx + fx * l * VEHICLE_HALF_L + rx * w * VEHICLE_HALF_W, qz = cz + fz * l * VEHICLE_HALF_L + rz * w * VEHICLE_HALF_W; if (collidesWithBuilding(qx, qz) || insideVehicleFootprint(qx, qz, 0.2)) return true; }
-      }
-      return false;
-    };
+    const carBlockedAt = (cx, cz, yaw) => carBlockedObb(cx, cz, yaw, activeVehicle);   // true box-against-box / box-against-wall / box-against-player test
     // a car that was placed touching something may drive out of it freely until it is clear once
     if (activeVehicle.escaping === undefined) activeVehicle.escaping = carBlockedAt(player.position.x, player.position.z, prevYaw);
     // REAL-CAR STEERING: the car turns about a point on the line of the REAR AXLE (kinematic "bicycle" model), not about its own centre,
@@ -4567,7 +4809,7 @@ function animate() {
     player.rotation.y = yawNow;
     if (activeVehicle.escaping && !carBlockedAt(player.position.x, player.position.z, yawNow)) activeVehicle.escaping = false;
     const moved = Math.hypot(player.position.x - x0, player.position.z - z0), wanted = Math.abs(dist);
-    if (wanted > 0.02 && moved < wanted * 0.4) vehicleSpeed *= 0.25;   // hit something: lose most of the speed
+    if (wanted > 0.02 && moved < wanted * 0.4) vehicleSpeed = moved < wanted * 0.1 ? 0 : vehicleSpeed * 0.25;   // hit something: a full stop on a head-on hit, otherwise lose most of the speed
     // wheels roll with the real ground speed and the front wheels steer
     const wh = activeVehicle.root.userData.wheels;
     if (wh) {
@@ -4608,12 +4850,14 @@ function animate() {
     const rideSpeed = nav.active && NAV_SPEEDS[nav.mode] > NAV_SPEEDS.walk ? NAV_SPEEDS[nav.mode] : 0;
     const distance = (rideSpeed || (running ? 5.0 : 2.3)) * frameDt, dx = ix * distance, dz = iz * distance;
     const steps = Math.max(1, Math.ceil(distance / 0.2));
+    let pen = walkerPenetration(player.position.x, player.position.z);   // > 0 only if something already overlaps (e.g. just spawned inside it): then only moves that do not go deeper are allowed
     for (let i = 0; i < steps; i++) {
       const nextX = Math.max(-5210, Math.min(5210, player.position.x + dx / steps));
       const nextZ = Math.max(-5210, Math.min(5210, player.position.z + dz / steps));
-      const inCar = insideVehicleFootprint(player.position.x, player.position.z);   // already overlapping a car (e.g. just spawned): may walk out
-      if (!collidesWithBuilding(nextX, player.position.z) && (inCar || !insideVehicleFootprint(nextX, player.position.z))) player.position.x = nextX;
-      if (!collidesWithBuilding(player.position.x, nextZ) && (inCar || !insideVehicleFootprint(player.position.x, nextZ))) player.position.z = nextZ;
+      const penX = walkerPenetration(nextX, player.position.z);
+      if (penX <= 0 || penX <= pen) { player.position.x = nextX; pen = penX; }
+      const penZ = walkerPenetration(player.position.x, nextZ);
+      if (penZ <= 0 || penZ <= pen) { player.position.z = nextZ; pen = penZ; }
     }
     player.rotation.y = Math.atan2(dx, dz);
     if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
@@ -4634,6 +4878,31 @@ function animate() {
   updateTrafficLights();
   updateCamera();
   if (!contextLost) renderer.render(scene, camera);
+}
+
+// ============================================================================
+// SHARED ONLINE WORLD: start when a player is signed in, stop when they sign out
+// ============================================================================
+function netLocal() {
+  const car = activeVehicle && !activeVehicle.display ? activeVehicle : null;
+  return {
+    x: player.position.x, z: player.position.z, yaw: player.rotation.y, anim: car ? 0 : netAnim, appearance: { ...avatarSettings },
+    car: car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking,
+                 name: car.name, color: car.color, cat: car.catalogId, owner: car.ownerId } : null
+  };
+}
+mp = createMultiplayer({
+  THREE, scene,
+  getLocal: netLocal,
+  getUserId: () => window.tilGetUserId?.() || null,
+  getActiveCar: () => activeVehicle,
+  getCar: id => parkedVehicles.find(c => c.id === id) || null,
+  createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar
+});
+{
+  const syncWorld = () => { const id = window.tilGetUserId?.(); if (id) setTimeout(() => { if (window.tilGetUserId?.() === id) mp.start(id); }, 1500); else mp.stop(); };
+  window.addEventListener('til-player-data-loaded', syncWorld);
+  syncWorld();
 }
 
 updateStreamedChunks(true);
