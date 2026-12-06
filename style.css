@@ -132,9 +132,11 @@ body.in-car #tilCarPad{display:flex}
 #tilCarPad button{border:1px solid rgba(255,255,255,.35);background:rgba(12,42,27,.68);color:#f4fff6;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font:800 12px system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;padding:0;line-height:1.15}
 #tilCarPad button small{display:block;font-size:9px;font-weight:600;opacity:.75}
 /* driving pad: accelerate / reverse + brake at the left, steering at the right; EXIT and LIGHTS join the right-hand icon column */
-#tilCarPad .cp-left{align-items:stretch}
-#tilCarPad .cp-left>button{width:clamp(96px,29vw,128px)!important;height:clamp(44px,12vw,54px)!important;font-size:20px!important}
-#tilCarPad .cp-left>.cp-brake{height:clamp(36px,10vw,44px)!important;font-size:11px!important;letter-spacing:.5px;background:rgba(150,36,36,.78)}
+#tilCarPad .cp-steer{display:flex;gap:6px}
+#tilCarPad .cp-right{align-items:flex-end}
+#tilCarPad .cp-drive{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+#tilCarPad .cp-drive>button{width:clamp(96px,29vw,128px)!important;height:clamp(44px,12vw,54px)!important;font-size:20px!important}
+#tilCarPad .cp-drive>.cp-brake{height:clamp(36px,10vw,44px)!important;font-size:11px!important;letter-spacing:.5px;background:rgba(105,10,10,.94)!important;border-color:rgba(255,120,120,.45)}
 #tilCarPad .cp-gap{display:block;width:clamp(48px,14.5vw,64px);height:1px;flex:none}
 .right-controls .cp-exit,.right-controls .cp-lights{display:none!important}
 body.in-car .right-controls .cp-exit,body.in-car .right-controls .cp-lights{display:flex!important}
@@ -145,6 +147,6 @@ body.in-car .right-controls .control{height:42px!important}
 body.in-car .right-controls .control span{font-size:16px}
 body.in-car .right-controls .control small{font-size:7px}
 @media(max-height:520px){body.in-car .right-controls{gap:3px!important}body.in-car .right-controls .control{height:32px!important}body.in-car .right-controls .control small{display:none}#zoomSlot{height:32px}}
-@media (hover:hover) and (pointer:fine) and (min-width:901px){#tilCarPad .cp-right,#tilCarPad .cp-left>[data-dir]{display:none}.mobile-pad{display:none!important}}
+@media (hover:hover) and (pointer:fine) and (min-width:901px){#tilCarPad .cp-left,#tilCarPad .cp-drive>[data-dir]{display:none}.mobile-pad{display:none!important}}
 /* the "enter vehicle" prompt sits above both clusters */
 #tilVehicleAction{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 112px)!important;max-width:calc(100vw - 24px)}

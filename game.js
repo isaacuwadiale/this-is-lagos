@@ -3184,7 +3184,7 @@ vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(
 document.body.appendChild(vehicleActionButton);
 // DRIVING PAD (replaces every walking button while in a car): left = exit / lights / brake, right = accelerate / steer / reverse. Fixed grid, no overlaps.
 const carPad=document.createElement('div');carPad.id='tilCarPad';
-carPad.innerHTML='<div class="cp-left"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div><div class="cp-right"><div><button type="button" data-dir="left" aria-label="Steer left">◀</button><i class="cp-gap"></i><button type="button" data-dir="right" aria-label="Steer right">▶</button></div></div>';
+carPad.innerHTML='<div class="cp-left"><div class="cp-steer"><button type="button" data-dir="left" aria-label="Steer left">◀</button><i class="cp-gap"></i><button type="button" data-dir="right" aria-label="Steer right">▶</button></div></div><div class="cp-right"><div class="cp-drive"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div></div>';
 carPad.addEventListener('contextmenu',e=>e.preventDefault());
 document.body.appendChild(carPad);
 // EXIT and LIGHTS live in the right-hand icon column (with PLAYER / MAIL / ALERTS), at the bottom, only while driving.
