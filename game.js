@@ -3184,10 +3184,14 @@ vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(
 document.body.appendChild(vehicleActionButton);
 // DRIVING PAD (replaces every walking button while in a car): left = exit / lights / brake, right = accelerate / steer / reverse. Fixed grid, no overlaps.
 const carPad=document.createElement('div');carPad.id='tilCarPad';
-carPad.innerHTML='<div class="cp-left"><button type="button" class="cp-exit">EXIT<small>E</small></button><button type="button" class="cp-lights">LIGHTS<small>H</small></button><button type="button" class="cp-brake">BRAKE<small>SPACE</small></button></div><div class="cp-right"><button type="button" data-dir="up">▲</button><div><button type="button" data-dir="left">◀</button><button type="button" data-dir="down">▼</button><button type="button" data-dir="right">▶</button></div></div>';
+carPad.innerHTML='<div class="cp-left"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div><div class="cp-right"><div><button type="button" data-dir="left" aria-label="Steer left">◀</button><i class="cp-gap"></i><button type="button" data-dir="right" aria-label="Steer right">▶</button></div></div>';
 carPad.addEventListener('contextmenu',e=>e.preventDefault());
 document.body.appendChild(carPad);
-const vehicleLightsButton=carPad.querySelector('.cp-lights'),vehicleBrakeButton=carPad.querySelector('.cp-brake'),vehicleExitButton=carPad.querySelector('.cp-exit');
+// EXIT and LIGHTS live in the right-hand icon column (with PLAYER / MAIL / ALERTS), at the bottom, only while driving.
+const vehicleExitButton=document.createElement('button');vehicleExitButton.type='button';vehicleExitButton.className='control cp-exit';vehicleExitButton.setAttribute('aria-label','Exit vehicle');vehicleExitButton.innerHTML='<span>🚪</span><small>EXIT</small>';
+const vehicleLightsButton=document.createElement('button');vehicleLightsButton.type='button';vehicleLightsButton.className='control cp-lights';vehicleLightsButton.setAttribute('aria-label','Headlights');vehicleLightsButton.innerHTML='<span>💡</span><small>LIGHTS</small>';
+const vehicleBrakeButton=carPad.querySelector('.cp-brake');
+function placeCarIcons(){const col=document.querySelector('.right-controls');if(col){col.appendChild(vehicleExitButton);col.appendChild(vehicleLightsButton);}}
 vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
 vehicleExitButton.addEventListener('click',()=>{if(activeVehicle)exitVehicle();});
 const holdBtn=(el,key)=>{el.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs[key]=true;try{el.setPointerCapture(e.pointerId);}catch(_){}});for(const ev of ['pointerup','pointerleave','pointercancel','lostpointercapture'])el.addEventListener(ev,()=>{touchDirs[key]=false;});};
@@ -3195,7 +3199,7 @@ holdBtn(vehicleBrakeButton,'brake');
 carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
 let carUiOn=false;
-function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;}}}
+function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;}}}
 function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 

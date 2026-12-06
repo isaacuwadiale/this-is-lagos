@@ -148,7 +148,16 @@ function renderReader() {
     <div class="a"><button type="button" class="tm-del">Delete</button></div>`;
 }
 
-function renderAll() { updateBadges(); renderList(); renderReader(); renderMailbox(); }
+function renderAll() { updateBadges(); renderList(); renderReader(); renderMailbox(); if (!S.sel) showPane(false); }
+// Phones: the inbox is two swipeable panes (list | message). If the message pane is left showing with nothing
+// selected (after reading, deleting, switching folder or reopening) the folder looks empty until a page refresh.
+function showPane(reader, smooth) {
+  if (innerWidth > 700) return;
+  const bd = shade.querySelector('.tm-body'); if (!bd) return;
+  const left = reader ? bd.scrollWidth : 0;
+  if (Math.abs(bd.scrollLeft - (reader ? bd.scrollWidth - bd.clientWidth : 0)) < 2) return;
+  bd.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
+}
 
 // ------------------------------------------------------------------ data
 async function rpc(name, args) {
@@ -277,6 +286,7 @@ function openPanel(tab, selectId) {
   S.open = true;
   shade.classList.add('open');
   renderAll();
+  requestAnimationFrame(() => showPane(!!S.sel));
   if (S.sel) markRead([S.sel]);
   refresh();
 }
@@ -287,14 +297,14 @@ btnMail.addEventListener('click', () => openPanel('mail'));
 btnNote.addEventListener('click', () => openPanel('notification'));
 shade.addEventListener('click', e => { if (e.target === shade) closePanel(); });
 shade.querySelector('.tm-x').addEventListener('click', closePanel);
-shade.querySelectorAll('.tm-tabs button').forEach(b => b.addEventListener('click', () => { S.tab = b.dataset.tab; S.sel = null; renderAll(); }));
+shade.querySelectorAll('.tm-tabs button').forEach(b => b.addEventListener('click', () => { S.tab = b.dataset.tab; S.sel = null; renderAll(); showPane(false); }));
 $markAll.addEventListener('click', markAllRead);
 $list.addEventListener('click', e => {
   const it = e.target.closest('.tm-item'); if (!it) return;
   S.sel = it.dataset.id; renderAll(); markRead([S.sel]);
-  const bd = shade.querySelector('.tm-body'); if (innerWidth <= 700) bd.scrollTo({ left: bd.scrollWidth, behavior: 'smooth' });   // phones: slide across to the message
+  showPane(true, true);   // phones: slide across to the message
 });
-$read.addEventListener('click', e => { if (e.target.closest('.tm-del')) deleteSelected(); if (e.target.closest('.tm-back')) shade.querySelector('.tm-body').scrollTo({ left: 0, behavior: 'smooth' }); });
+$read.addEventListener('click', e => { if (e.target.closest('.tm-del')) deleteSelected(); if (e.target.closest('.tm-back')) showPane(false, true); });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && S.open) { closePanel(); e.stopPropagation(); } }, true);
 
 // ------------------------------------------------------------------ session + live delivery
