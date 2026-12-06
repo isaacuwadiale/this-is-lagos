@@ -6,7 +6,7 @@
 // Database: vehicle-sales-setup.sql
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ngn = n => '₦' + Number(n || 0).toLocaleString('en-NG');
-const balance = () => Number(window.tilPlayerData?.finances?.cash_balance_kobo || 0) / 100;
+const balance = () => { const w = window.tilPlayerData?.wallet; return (Number(w?.deposited_available_kobo || 0) + Number(w?.earned_available_kobo || 0)) / 100; };   // the wallet that vouchers fill
 const fieldCss = 'width:100%;box-sizing:border-box;margin:4px 0;padding:9px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.15);color:inherit;font:inherit';
 const btnCss = 'margin-top:6px;margin-right:6px;cursor:pointer;border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.22);color:inherit;border-radius:10px;padding:9px 14px;font:700 12px inherit';
 const hintFor = e => /could not find the function|schema cache/i.test(e?.message || '') ? 'Selling cars is not installed yet (run vehicle-sales-setup.sql in Supabase).' : (e?.message || 'Something went wrong.');

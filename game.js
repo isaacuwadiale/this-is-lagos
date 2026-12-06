@@ -2872,7 +2872,7 @@ window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserI
 function showDealerCatalogue(shop) {
   fetchDealerCatalogue().then(list=>{
     const available=list.filter(v=>Number(v.total_stock)>Number(v.sold_count||0));
-    const cash=Number(window.tilPlayerData?.finances?.cash_balance_kobo||0)/100;
+    const w0=window.tilPlayerData?.wallet,cash=(Number(w0?.deposited_available_kobo||0)+Number(w0?.earned_available_kobo||0))/100;
     const rows=available.length?available.map(v=>`<div style="padding:12px;border:1px solid rgba(255,255,255,.15);border-radius:12px;margin:8px 0"><div style="display:flex;justify-content:space-between;gap:12px"><b>${String(v.name).replace(/[&<>"']/g,'')}</b><b>${currencyNGN(v.price_ngn)}</b></div><div style="font-size:12px;opacity:.72;margin:5px 0">${v.vehicle_type} · ${v.top_speed} km/h · ${v.power_hp} HP · ${Math.max(0,v.total_stock-v.sold_count)} available citywide</div><button data-buy-vehicle="${v.id}">Purchase vehicle</button></div>`).join(''):'<p>No vehicles are currently available. Check back later.</p>';
     modal(shop.name,`<p>One display vehicle per model. All 20 dealerships share the same stock.</p><p><b>Your game cash:</b> ${currencyNGN(cash)}</p><div style="max-height:48vh;overflow:auto">${rows}</div>`,[['Close',null,true]]);
     document.querySelectorAll('[data-buy-vehicle]').forEach(btn=>btn.onclick=async()=>{
@@ -2928,7 +2928,8 @@ document.body.appendChild(dealerEl);
 let dealerShown = null, dealerDismissed = null, dealerList = [], dealerIdx = 0, dealerBusy = false, dealerConfirm = null,
     dealerError = '', dealerFetchedAt = 0, dealerLoading = false;
 const dEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const dealerBalance = () => Number(window.tilPlayerData?.finances?.cash_balance_kobo || 0) / 100;
+const walletKobo = () => { const w = window.tilPlayerData?.wallet; return Number(w?.deposited_available_kobo || 0) + Number(w?.earned_available_kobo || 0); };   // the wallet that vouchers fill
+const dealerBalance = () => walletKobo() / 100;
 const dealerQty = v => Math.max(0, Number(v.total_stock) - Number(v.sold_count || 0));
 function dealerStreetName(shop) {   // the road the showroom's front entrance faces (same naming as building addresses)
   const part = Math.floor(shop.x / ROAD_SPACING) + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0;
