@@ -3194,20 +3194,13 @@ const vehicleBrakeButton=carPad.querySelector('.cp-brake');
 function placeCarIcons(){const col=document.querySelector('.right-controls');if(col){col.appendChild(vehicleExitButton);col.appendChild(vehicleLightsButton);}}
 vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
 vehicleExitButton.addEventListener('click',()=>{if(activeVehicle)exitVehicle();});
-// STEERING SLIDER: a small rounded box with a circle. Circle in the middle = straight; the further it is pushed to one side, the harder the car steers that way. Let go and it springs back to the centre.
-const steerPad=carPad.querySelector('.cp-slider'),steerKnob=carPad.querySelector('.cp-knob');let steerPtr=null;const STEER_SLIDER_CURVE=2;   // 1 = linear; 2 = gentle near the centre (half push = 1/4 steering), full push = full wheel lock
-function setSteerKnob(v){v=Math.max(-1,Math.min(1,v));touchDirs.steer=Math.abs(v)<0.08?0:Math.sign(v)*Math.pow(Math.abs(v),STEER_SLIDER_CURVE);const travel=Math.max(0,(steerPad.clientWidth-steerKnob.clientWidth)/2-3);steerKnob.style.transform='translateX('+(v*travel)+'px)';}
-function steerFromEvent(e){const r=steerPad.getBoundingClientRect(),travel=Math.max(1,(r.width-steerKnob.clientWidth)/2-3);setSteerKnob((e.clientX-(r.left+r.width/2))/travel);}
-steerPad.addEventListener('pointerdown',e=>{e.preventDefault();steerPtr=e.pointerId;try{steerPad.setPointerCapture(e.pointerId);}catch(_){}steerKnob.classList.remove('rel');steerFromEvent(e);});
-steerPad.addEventListener('pointermove',e=>{if(e.pointerId===steerPtr)steerFromEvent(e);});
-const steerEnd=e=>{if(e&&e.pointerId!==steerPtr)return;steerPtr=null;steerKnob.classList.add('rel');setSteerKnob(0);};
-for(const ev of ['pointerup','pointercancel','lostpointercapture'])steerPad.addEventListener(ev,steerEnd);
+// STEERING: normal left / right buttons (hold to steer, release to centre) - handled by the data-dir hold buttons below.
 const holdBtn=(el,key)=>{el.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs[key]=true;try{el.setPointerCapture(e.pointerId);}catch(_){}});for(const ev of ['pointerup','pointerleave','pointercancel','lostpointercapture'])el.addEventListener(ev,()=>{touchDirs[key]=false;});};
 holdBtn(vehicleBrakeButton,'brake');
 carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
 let carUiOn=false;
-function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;steerPtr=null;setSteerKnob(0);}}}
+function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;}}}
 function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
