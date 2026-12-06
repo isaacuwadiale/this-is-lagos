@@ -3195,8 +3195,8 @@ function placeCarIcons(){const col=document.querySelector('.right-controls');if(
 vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
 vehicleExitButton.addEventListener('click',()=>{if(activeVehicle)exitVehicle();});
 // STEERING SLIDER: a small rounded box with a circle. Circle in the middle = straight; the further it is pushed to one side, the harder the car steers that way. Let go and it springs back to the centre.
-const steerPad=carPad.querySelector('.cp-slider'),steerKnob=carPad.querySelector('.cp-knob');let steerPtr=null;
-function setSteerKnob(v){v=Math.max(-1,Math.min(1,v));touchDirs.steer=Math.abs(v)<0.08?0:v;const travel=Math.max(0,(steerPad.clientWidth-steerKnob.clientWidth)/2-3);steerKnob.style.transform='translateX('+(v*travel)+'px)';}
+const steerPad=carPad.querySelector('.cp-slider'),steerKnob=carPad.querySelector('.cp-knob');let steerPtr=null;const STEER_SLIDER_GAIN=0.25;   // full slider push = 1/4 of full steering lock (raise towards 1 for sharper turns)
+function setSteerKnob(v){v=Math.max(-1,Math.min(1,v));touchDirs.steer=Math.abs(v)<0.08?0:v*STEER_SLIDER_GAIN;const travel=Math.max(0,(steerPad.clientWidth-steerKnob.clientWidth)/2-3);steerKnob.style.transform='translateX('+(v*travel)+'px)';}
 function steerFromEvent(e){const r=steerPad.getBoundingClientRect(),travel=Math.max(1,(r.width-steerKnob.clientWidth)/2-3);setSteerKnob((e.clientX-(r.left+r.width/2))/travel);}
 steerPad.addEventListener('pointerdown',e=>{e.preventDefault();steerPtr=e.pointerId;try{steerPad.setPointerCapture(e.pointerId);}catch(_){}steerKnob.classList.remove('rel');steerFromEvent(e);});
 steerPad.addEventListener('pointermove',e=>{if(e.pointerId===steerPtr)steerFromEvent(e);});
