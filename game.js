@@ -2607,7 +2607,11 @@ function prepareRemoteModel(gltf) {
     o.morphTargetInfluences = undefined; o.morphTargetDictionary = undefined;
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       if (!m) continue;
-      for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) shrinkTexture(m[k], AVATAR_TEX_MAX);
+      if (IS_MOBILE) for (const k of ['normalMap', 'aoMap']) if (m[k]) { m[k].image?.close?.(); m[k] = null; m.needsUpdate = true; }   // phones: same savings as the local character
+      for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (m[k]) {
+        shrinkTexture(m[k], AVATAR_TEX_MAX);
+        if (IS_MOBILE && k === 'map') { m[k].generateMipmaps = false; m[k].minFilter = THREE.LinearFilter; }
+      }
     }
   });
   for (const clip of gltf.animations || []) clip.tracks = clip.tracks.filter(t => !/^root.position(?:\(.*\))?$/i.test(t.name) && !/morphTargetInfluences/.test(t.name));
@@ -2615,9 +2619,9 @@ function prepareRemoteModel(gltf) {
 }
 function loadRemoteTemplate(gender) {
   if (avatarTemplates[gender]) return Promise.resolve(avatarTemplates[gender]);
-  if (IS_MOBILE || NO_AVATAR) return Promise.resolve(null);
+  if (NO_AVATAR) return Promise.resolve(null);
   if (remoteTemplateLoads[gender]) return remoteTemplateLoads[gender];
-  const url = gender === 'female' ? FEMALE_AVATAR : AVATAR_FULL;
+  const url = gender === 'female' ? FEMALE_AVATAR : (IS_MOBILE ? AVATAR_MOBILE : AVATAR_FULL);
   return remoteTemplateLoads[gender] = (async () => {
     let restore = null;
     try {
@@ -2657,7 +2661,7 @@ function createRemoteAvatar(ap) {
   ap = ap || {};
   const gender = String(ap.gender).toLowerCase() === 'female' ? 'female' : 'male';
   const object = new THREE.Group();
-  const st = { mixer: null, actions: {}, cur: null, anim: -1, clone: null, dead: false, tries: 0, timer: 0, t: 0 };
+  const st = { mixer: null, actions: {}, cur: null, anim: -1, clone: null, dead: false, tries: 0, timer: 0, t: 0, want: false };
   const figure = buildFigure(ap);
   object.add(figure.group);
   const pick = (anim, force) => {
@@ -2670,8 +2674,8 @@ function createRemoteAvatar(ap) {
     if (next && next !== st.cur) { next.reset().fadeIn(0.2).play(); st.cur?.fadeOut(0.2); st.cur = next; }
   };
   const useTemplate = t => {
-    if (st.dead || !t || st.clone) return;
-    const clone = SkeletonUtils.clone(t.model);
+    if (st.dead || !t || st.clone || !st.want) return;
+    const clone = SkeletonUtils.clone(t.model);   // geometry and textures are shared with the template: a copy only costs its own bones
     clone.position.y = t.baseY - 0.2;   // same foot height as the local character
     object.add(clone); st.clone = clone; figure.group.visible = false;
     st.mixer = new THREE.AnimationMixer(clone);
@@ -2682,19 +2686,31 @@ function createRemoteAvatar(ap) {
     }
     pick(Math.max(st.anim, 0), true);
   };
+  const dropClone = () => {   // player is far away / outside the model budget: back to the light figure, bones released
+    if (!st.clone) return;
+    st.mixer?.stopAllAction(); st.mixer?.uncacheRoot?.(st.clone);
+    st.clone.traverse(o => o.skeleton?.dispose?.());
+    object.remove(st.clone);
+    st.clone = null; st.mixer = null; st.actions = {}; st.cur = null; figure.group.visible = true;
+  };
   const tryModel = async () => {
-    if (st.dead || st.clone || NO_AVATAR) return;
+    if (st.dead || st.clone || !st.want || NO_AVATAR) return;
     let t = avatarTemplates[gender];
     const mineNow = (avatarSettings.gender || 'male') === gender;
-    if (!t && !mineNow) t = await loadRemoteTemplate(gender);
-    if (st.dead) return;
+    if (!t && !mineNow) t = await loadRemoteTemplate(gender);   // the other gender: loaded once for everybody (also on phones)
+    if (st.dead || !st.want) return;
     if (t) useTemplate(t);
     else if (mineNow && ++st.tries < 40) st.timer = setTimeout(tryModel, 1500);   // our own model of that gender is still loading
   };
-  tryModel();
   return {
     object,
     setAnim: pick.bind(null),
+    wantReal(on) {
+      on = !!on;
+      if (on === st.want) return;
+      st.want = on; clearTimeout(st.timer); st.tries = 0;
+      if (on) tryModel(); else dropClone();
+    },
     update(dt) {
       if (st.mixer) { st.mixer.update(dt); return; }
       st.t += dt * (st.anim === 2 ? 10 : 6);
@@ -2703,8 +2719,7 @@ function createRemoteAvatar(ap) {
     },
     dispose() {
       st.dead = true; clearTimeout(st.timer);
-      st.mixer?.stopAllAction();
-      st.clone?.traverse(o => o.skeleton?.dispose?.());
+      dropClone();
       object.removeFromParent();
     }
   };
@@ -3067,6 +3082,7 @@ function createWorldCar(info) {
   const car = { id: info.id, name: info.name || 'Car', root, carId: null, color: info.color, pin: mine ? (row?.start_pin || null) : null, catalogId: info.catalogId,
                 specs: vehicleSpecs.get(info.catalogId), ownerId: info.owner || null, foreign: !mine, world: true };
   parkedVehicles.push(car);
+  warmCarShaders(car);
   return car;
 }
 function pruneWorldCars(x, z, maxDist, keep) {   // forget other players' cars that are far away (or all of them, maxDist < 0)
@@ -3076,6 +3092,22 @@ function pruneWorldCars(x, z, maxDist, keep) {   // forget other players' cars t
     if (maxDist >= 0 && (keep.has(c.id) || Math.hypot(c.root.position.x - x, c.root.position.z - z) <= maxDist)) continue;
     scene.remove(c.root); parkedVehicles.splice(i, 1);
   }
+}
+// The first time anybody sits in a car the cabin is built and the body/glass materials are recompiled (clipped body, see-through glass).
+// Done on the spot that froze the camera for a moment. Do it once, quietly, right after the first car appears; every later car reuses the compiled shaders.
+let carShadersWarm = false;
+function warmCarShaders(car) {
+  if (carShadersWarm || !car?.root?.userData?.setOccupant) return;
+  setTimeout(() => {
+    if (carShadersWarm || car === activeVehicle || !car.root.parent) return;
+    carShadersWarm = true;
+    const u = car.root.userData;
+    try {
+      u.setOccupant(true, false);
+      if (renderer.compileAsync) renderer.compileAsync(scene, camera).catch(() => {}); else renderer.compile(scene, camera);
+      u.setOccupant(false, false);
+    } catch (_) { try { u.setOccupant(false, false); } catch (__) {} }
+  }, 1200);
 }
 function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps and driver of a car somebody else is driving
   const u = car.root.userData, e = s.e || {}, wh = u.wheels;
@@ -3093,7 +3125,7 @@ function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.drive
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
   const root=makeVehicleVisual(colorInt(v.color),1,v.vehicle_name||v.name);root.position.set(x,0.3,z);root.rotation.y=yaw||0;scene.add(root);
   const car={id:v.id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id),ownerId:window.tilGetUserId?.()||null,foreign:false};
-  parkedVehicles.push(car); return car;
+  parkedVehicles.push(car); warmCarShaders(car); return car;
 }
 function saveParking(pv, x, z, yaw, release) {   // the car's position is saved at once, like the character's position (release = the driver is getting out)
   if (!pv || pv.noSave || pv.display || !pv.id || String(pv.id).startsWith('owned-') || !window.tilSupabase || !window.tilGetUserId?.()) return;
@@ -4897,7 +4929,8 @@ mp = createMultiplayer({
   getUserId: () => window.tilGetUserId?.() || null,
   getActiveCar: () => activeVehicle,
   getCar: id => parkedVehicles.find(c => c.id === id) || null,
-  createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar
+  createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar,
+  realAvatarLimit: IS_MOBILE ? { max: 4, dist: 110 } : { max: 10, dist: 220 }   // how many other players get the full character model at once
 });
 {
   const syncWorld = () => { const id = window.tilGetUserId?.(); if (id) setTimeout(() => { if (window.tilGetUserId?.() === id) mp.start(id); }, 1500); else mp.stop(); };

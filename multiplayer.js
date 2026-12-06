@@ -11,8 +11,9 @@
 // game.js passes in everything this module needs (scene access, avatar factory, car factory) through `ctx`.
 
 const CELL = 1200;                 // world units per network square
-const INTERP_MS = 110;             // remote objects are drawn this far in the past
-const MAX_EXTRAP_MS = 150;         // if a packet is late, keep moving at the last speed for at most this long
+const INTERP_MS = 160;             // remote objects are drawn this far in the past (must be longer than the slowest send interval, 100 ms)
+const MAX_EXTRAP_MS = 120;         // if a packet is late, keep moving at the last speed for at most this long
+const SNAP_DIST = 40;              // a jump bigger than this (teleport, entering a home) is not smoothed
 const PLAYER_TIMEOUT = 5000;       // no packet for this long: the player has left
 const CAR_TIMEOUT = 4000;          // no packet from a driver for this long: the car is treated as parked
 const WALKER_R = 0.5;              // collision radius of a walking player (shared with game.js)
@@ -35,11 +36,13 @@ class Track {
     if (!s.length) return false;
     const rt = now - INTERP_MS, last = s[s.length - 1];
     if (s.length === 1 || rt >= last.t) {
-      const prev = s[s.length - 2];
       out.x = last.x; out.z = last.z; out.r = last.r; out.e = last.e;
-      if (prev && last.t > prev.t) {
-        const dt = Math.min(Math.max(rt - last.t, 0), MAX_EXTRAP_MS), k = dt / (last.t - prev.t);
-        out.x += (last.x - prev.x) * k; out.z += (last.z - prev.z) * k;
+      // late packet: carry on at the last speed, measured over at least 30 ms so two packets that arrived together cannot give a huge speed
+      let prev = null;
+      for (let i = s.length - 2; i >= 0; i--) if (last.t - s[i].t >= 30) { prev = s[i]; break; }
+      if (prev && Math.hypot(last.x - prev.x, last.z - prev.z) < SNAP_DIST) {
+        const dt = Math.min(Math.max(rt - last.t, 0), MAX_EXTRAP_MS), span = last.t - prev.t;
+        out.x += (last.x - prev.x) / span * dt; out.z += (last.z - prev.z) / span * dt;
       }
       return true;
     }
@@ -47,12 +50,25 @@ class Track {
     for (let i = s.length - 2; i >= 0; i--) {
       const a = s[i], b = s[i + 1];
       if (rt >= a.t) {
+        if (Math.hypot(b.x - a.x, b.z - a.z) > SNAP_DIST) { out.x = b.x; out.z = b.z; out.r = b.r; out.e = b.e; return true; }
         const k = (rt - a.t) / (b.t - a.t || 1);
         out.x = a.x + (b.x - a.x) * k; out.z = a.z + (b.z - a.z) * k; out.r = a.r + rad(a.r, b.r) * k; out.e = b.e;
         return true;
       }
     }
     return false;
+  }
+}
+
+// Sender clock -> my clock. Packets carry the sender's own timestamp, so network jitter does not make the movement uneven.
+class Clock {
+  constructor() { this.off = null; }
+  map(ts, now) {
+    if (!Number.isFinite(ts)) return now;
+    const raw = now - ts;
+    if (this.off === null || raw < this.off) this.off = raw;         // the fastest packet shows the true offset
+    else this.off += (raw - this.off) * 0.02;                          // follow slow clock drift
+    return ts + this.off;
   }
 }
 
@@ -113,6 +129,10 @@ export function createMultiplayer(ctx) {
     sp.scale.set(5, 1.25, 1); sp.position.y = 3.5; sp.renderOrder = 5;
     return sp;
   }
+  function buildLabelOnly(p, ap) {
+    if (p.label) { p.group.remove(p.label); p.label.material.map?.dispose(); p.label.material.dispose(); }
+    p.label = makeLabel(ap?.name || 'Player'); p.group.add(p.label); p.name = ap?.name || 'Player';
+  }
   function buildPlayerVisual(p, ap) {
     p.avatar?.dispose?.(); if (p.label) { p.group.remove(p.label); p.label.material.map?.dispose(); p.label.material.dispose(); }
     p.avatar = ctx.createRemoteAvatar(ap || {});
@@ -123,12 +143,13 @@ export function createMultiplayer(ctx) {
   function ensurePlayer(id, ap) {
     let p = players.get(id);
     if (p) return p;
-    p = { id, track: new Track(), group: new THREE.Group(), avatar: null, label: null, name: '', apKey: '', seen: 0, driving: null, anim: 0 };
+    p = { id, track: new Track(), clock: new Clock(), group: new THREE.Group(), avatar: null, label: null, name: '', apKey: '', gender: '', seen: 0, driving: null, anim: 0, sx: NaN, sz: NaN, sr: 0, far: 1e9 };
     p.group.visible = false; ctx.scene.add(p.group);
-    buildPlayerVisual(p, ap);
+    if (ap) { buildPlayerVisual(p, ap); p.gender = genderOf(ap); }   // without the appearance there is nothing to draw yet (a guessed male figure used to appear first, then be replaced)
     players.set(id, p);
     return p;
   }
+  const genderOf = ap => String(ap?.gender).toLowerCase() === 'female' ? 'female' : 'male';
 
   // ---------------------------------------------------------------- incoming state
   function onState(m) {
@@ -138,14 +159,19 @@ export function createMultiplayer(ctx) {
     if (m.ap) {
       const key = JSON.stringify(m.ap);
       if (!p) { p = ensurePlayer(m.u, m.ap); p.apKey = key; }
-      else if (p.apKey !== key) { p.apKey = key; buildPlayerVisual(p, m.ap); }
+      else if (p.apKey !== key) {
+        p.apKey = key;
+        if (!p.avatar || p.gender !== genderOf(m.ap)) { buildPlayerVisual(p, m.ap); p.gender = genderOf(m.ap); }   // a different character is only built when the gender really changed
+        else if (p.name !== (m.ap.name || 'Player')) buildLabelOnly(p, m.ap);
+      }
     }
     if (!p) p = ensurePlayer(m.u, null);
     p.seen = now; p.driving = m.d || null; p.anim = m.a || 0;
-    p.track.push(now, m.x, m.z, m.r, { a: m.a || 0, d: m.d || null });
-    if (m.c) onCar(m.c, now);
+    const t = p.clock.map(m.ts, now);
+    p.track.push(t, m.x, m.z, m.r, { a: m.a || 0, d: m.d || null });
+    if (m.c) onCar(m.c, now, t);
   }
-  function onCar(c, now) {
+  function onCar(c, now, t) {
     if (!c || !c.id) return;
     const active = ctx.getActiveCar();
     if (active && active.id === c.id) return;           // never let an echo move the car I am driving
@@ -153,9 +179,9 @@ export function createMultiplayer(ctx) {
     if (!car) car = ctx.createWorldCar({ id: c.id, name: c.nm, color: c.col, catalogId: c.cat, owner: c.own, x: c.x, z: c.z, yaw: c.r });
     if (!car) return;
     let rec = carRecs.get(c.id);
-    if (!rec) { rec = { id: c.id, track: new Track(), car, driver: null, seen: now, endAt: 0 }; carRecs.set(c.id, rec); }
+    if (!rec) { rec = { id: c.id, track: new Track(), car, driver: null, seen: now, endAt: 0, sx: NaN, sz: NaN, sr: 0 }; carRecs.set(c.id, rec); }
     rec.car = car; rec.seen = now;
-    rec.track.push(now, c.x, c.z, c.r, { v: c.v || 0, s: c.s || 0, h: !!c.h, b: !!c.b });
+    rec.track.push(t == null ? now : t, c.x, c.z, c.r, { v: c.v || 0, s: c.s || 0, h: !!c.h, b: !!c.b });
     if (c.dr) { rec.driver = c.dr; rec.endAt = 0; car.remoteDriver = c.dr; car.remoteSeen = now; }
     else if (!rec.endAt) rec.endAt = now + INTERP_MS + 60;   // driver got out: finish the movement, then park the car
   }
@@ -167,28 +193,44 @@ export function createMultiplayer(ctx) {
   }
 
   // ---------------------------------------------------------------- per-frame update (called from animate)
+  const ease = (cur, target, k) => Number.isFinite(cur) ? cur + (target - cur) * k : target;
+  let lastRank = 0;
   function update(dt) {
     if (!running) return;
-    const now = performance.now(), me = ctx.getLocal();
+    const now = performance.now(), me = ctx.getLocal(), k = 1 - Math.exp(-dt * 22);   // tiny smoothing: hides the last bit of network jitter
     walkerList.length = 0;
     for (const [id, p] of players) {
       if (now - p.seen > PLAYER_TIMEOUT) { removePlayer(id); continue; }
       if (!p.track.sample(now, tmp)) continue;
-      const far = Math.hypot(tmp.x - me.x, tmp.z - me.z);
-      p.group.position.set(tmp.x, 0, tmp.z);
-      p.group.rotation.y = tmp.r;
-      p.group.visible = !p.driving && far < 900;
+      p.far = Math.hypot(tmp.x - me.x, tmp.z - me.z);
+      if (!Number.isFinite(p.sx) || Math.hypot(tmp.x - p.sx, tmp.z - p.sz) > SNAP_DIST) { p.sx = tmp.x; p.sz = tmp.z; p.sr = tmp.r; }
+      else { p.sx = ease(p.sx, tmp.x, k); p.sz = ease(p.sz, tmp.z, k); p.sr += rad(p.sr, tmp.r) * k; }
+      p.group.position.set(p.sx, 0, p.sz);
+      p.group.rotation.y = p.sr;
+      p.group.visible = !!p.avatar && !p.driving && p.far < 900;
       if (p.group.visible) {
-        p.avatar?.setAnim(tmp.e?.a || 0);
-        if (far < 160) p.avatar?.update(dt);
-        walkerList.push({ x: tmp.x, z: tmp.z, r: WALKER_R, id });
+        p.avatar.setAnim(tmp.e?.a || 0);
+        if (p.far < 160) p.avatar.update(dt);
+        walkerList.push({ x: p.sx, z: p.sz, r: WALKER_R, id });
       }
     }
+    // Only the nearest few players get the full character model; everybody else is the light figure. 20 people in one place stay playable on a phone.
+    if (now - lastRank > 400) {
+      lastRank = now;
+      const lim = ctx.realAvatarLimit || { max: 8, dist: 160 }, order = [];
+      for (const p of players.values()) if (p.avatar) order.push(p);
+      order.sort((a, b) => a.far - b.far);
+      order.forEach((p, i) => p.avatar.wantReal(i < lim.max && p.far < lim.dist && !p.driving));
+    }
+    const mine = ctx.getActiveCar();
     for (const [id, rec] of carRecs) {
+      if (mine && mine.id === id) { carRecs.delete(id); continue; }   // I am driving it now: nobody else's old movement may touch it
       if (rec.endAt && now >= rec.endAt) { finishCar(rec); continue; }
       if (!rec.endAt && now - rec.seen > CAR_TIMEOUT) { finishCar(rec); continue; }
       if (rec.track.sample(now, tmp)) {
-        rec.car.root.position.set(tmp.x, 0.3, tmp.z); rec.car.root.rotation.y = tmp.r;
+        if (!Number.isFinite(rec.sx) || Math.hypot(tmp.x - rec.sx, tmp.z - rec.sz) > SNAP_DIST) { rec.sx = tmp.x; rec.sz = tmp.z; rec.sr = tmp.r; }
+        else { rec.sx = ease(rec.sx, tmp.x, k); rec.sz = ease(rec.sz, tmp.z, k); rec.sr += rad(rec.sr, tmp.r) * k; }
+        rec.car.root.position.set(rec.sx, 0.3, rec.sz); rec.car.root.rotation.y = rec.sr;
         ctx.applyRemoteCar(rec.car, tmp, dt, false);
       }
     }
@@ -210,13 +252,13 @@ export function createMultiplayer(ctx) {
     if (sendAcc < 1000 / hz - 4) return;
     sendAcc = 0;
     const now = performance.now();
-    const msg = { u: uid, x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: me.anim | 0 };
+    const msg = { u: uid, ts: Math.round(performance.now()), x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: me.anim | 0 };
     if (me.car) { msg.d = me.car.id; msg.c = packCar(null, me); }
     const apKey = JSON.stringify(me.appearance || {});
     const changed = !lastSent || Math.abs(lastSent.x - msg.x) > 0.02 || Math.abs(lastSent.z - msg.z) > 0.02 || Math.abs(lastSent.r - msg.r) > 0.01 || lastSent.a !== msg.a ||
                     (me.car && (!lastSent.c || Math.abs(lastSent.c.x - msg.c.x) > 0.02 || Math.abs(lastSent.c.z - msg.c.z) > 0.02 || Math.abs(lastSent.c.r - msg.c.r) > 0.01 || lastSent.c.v !== msg.c.v || lastSent.c.s !== msg.c.s || lastSent.c.h !== msg.c.h || lastSent.c.b !== msg.c.b)) || !!lastSent.d !== !!msg.d;
     if (!changed && now - lastSentAt < 1000) return;
-    if (apKey !== lastApKey || now - lastApAt > 3000) { msg.ap = me.appearance; lastApKey = apKey; lastApAt = now; }
+    if (apKey !== lastApKey || now - lastApAt > 1500) { msg.ap = me.appearance; lastApKey = apKey; lastApAt = now; }
     lastSent = msg; lastSentAt = now;
     send('s', msg);
   }
@@ -226,7 +268,7 @@ export function createMultiplayer(ctx) {
     const me = ctx.getLocal();
     const c = { id: car.id, x: r2(car.root.position.x), z: r2(car.root.position.z), r: Math.round(car.root.rotation.y * 1000) / 1000, v: 0, s: 0, h: 0, b: 0,
                 nm: car.name, col: car.color, cat: car.catalogId, own: car.ownerId, dr: 0 };
-    const msg = { u: uid, x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: 0, c };
+    const msg = { u: uid, ts: Math.round(performance.now()), x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: 0, c };
     send('s', msg); setTimeout(() => send('s', msg), 250);
     lastSent = null;
   }
