@@ -24,17 +24,18 @@ const rad = (a, b) => { const d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI *
 const r2 = v => Math.round(v * 100) / 100;
 
 class Track {
-  constructor() { this.s = []; }
+  constructor() { this.s = []; this.avg = 100; }
   push(t, x, z, r, e) {
     const s = this.s, last = s[s.length - 1];
     if (last && t <= last.t) return;
+    if (last && t - last.t < 1000) this.avg += ((t - last.t) - this.avg) * 0.15;   // how often packets really arrive
     s.push({ t, x, z, r, e: e || {} });
     if (s.length > 16) s.shift();
   }
   sample(now, out) {
     const s = this.s;
     if (!s.length) return false;
-    const rt = now - INTERP_MS, last = s[s.length - 1];
+    const rt = now - Math.min(320, Math.max(INTERP_MS, this.avg * 1.8 + 30)), last = s[s.length - 1];
     if (s.length === 1 || rt >= last.t) {
       out.x = last.x; out.z = last.z; out.r = last.r; out.e = last.e;
       // late packet: carry on at the last speed, measured over at least 30 ms so two packets that arrived together cannot give a huge speed
@@ -176,10 +177,11 @@ export function createMultiplayer(ctx) {
     const active = ctx.getActiveCar();
     if (active && active.id === c.id) return;           // never let an echo move the car I am driving
     let car = ctx.getCar(c.id);
-    if (!car) car = ctx.createWorldCar({ id: c.id, name: c.nm, color: c.col, catalogId: c.cat, owner: c.own, x: c.x, z: c.z, yaw: c.r });
+    if (!car) car = ctx.createWorldCar({ id: c.id, name: c.nm, color: c.col, catalogId: c.cat, owner: c.own, x: c.x, z: c.z, yaw: c.r, temp: !!c.td });
     if (!car) return;
+    if (c.td && c.dsp && c.dr) ctx.setDisplayRemote(c.dsp, true);   // the showroom copy of a car being test-driven is hidden while it drives
     let rec = carRecs.get(c.id);
-    if (!rec) { rec = { id: c.id, track: new Track(), car, driver: null, seen: now, endAt: 0, sx: NaN, sz: NaN, sr: 0 }; carRecs.set(c.id, rec); }
+    if (!rec) { rec = { id: c.id, track: new Track(), car, driver: null, seen: now, endAt: 0, sx: NaN, sz: NaN, sr: 0, dsp: c.td ? c.dsp : null }; carRecs.set(c.id, rec); }
     rec.car = car; rec.seen = now;
     rec.track.push(t == null ? now : t, c.x, c.z, c.r, { v: c.v || 0, s: c.s || 0, h: !!c.h, b: !!c.b });
     if (c.dr) { rec.driver = c.dr; rec.endAt = 0; car.remoteDriver = c.dr; car.remoteSeen = now; }
@@ -189,6 +191,8 @@ export function createMultiplayer(ctx) {
     const car = rec.car, s = rec.track.s[rec.track.s.length - 1];
     if (car && s) { car.root.position.set(s.x, 0.3, s.z); car.root.rotation.y = s.r; ctx.applyRemoteCar(car, { x: s.x, z: s.z, r: s.r, e: { v: 0, s: 0, h: false, b: false } }, 0, true); }
     if (car) { car.remoteDriver = null; car.dbDriver = null; }
+    if (rec.dsp) ctx.setDisplayRemote(rec.dsp, false);
+    if (car && car.temp) ctx.removeTempCar(car);   // a test-drive car goes back to the showroom: nothing stays parked in the street
     carRecs.delete(rec.id);
   }
 
@@ -240,14 +244,14 @@ export function createMultiplayer(ctx) {
   function packCar(car, me) {
     const c = me.car;
     return { id: c.id, x: r2(c.x), z: r2(c.z), r: Math.round(c.yaw * 1000) / 1000, v: r2(c.v), s: Math.round(c.steer * 1000) / 1000, h: c.head ? 1 : 0, b: c.brake ? 1 : 0,
-             nm: c.name, col: c.color, cat: c.cat, own: c.owner, dr: uid };
+             nm: c.name, col: c.color, cat: c.cat, own: c.owner, dr: uid, td: c.td ? 1 : 0, dsp: c.dsp || null };
   }
   function tick(dtMs) {
     if (!running) return;
     const me = ctx.getLocal();
     if (!me || !Number.isFinite(me.x)) return;
     if (cellKey(cellOf(me.x), cellOf(me.z)) !== ownCell) syncChannels(me.x, me.z);
-    const near = players.size, hz = near > 12 ? 10 : near > 6 ? 15 : 20;
+    const near = players.size, hz = near > 12 ? 6 : near > 6 ? 8 : 10;
     sendAcc += dtMs;
     if (sendAcc < 1000 / hz - 4) return;
     sendAcc = 0;
@@ -267,7 +271,7 @@ export function createMultiplayer(ctx) {
     if (!running || !car || !car.root) return;
     const me = ctx.getLocal();
     const c = { id: car.id, x: r2(car.root.position.x), z: r2(car.root.position.z), r: Math.round(car.root.rotation.y * 1000) / 1000, v: 0, s: 0, h: 0, b: 0,
-                nm: car.name, col: car.color, cat: car.catalogId, own: car.ownerId, dr: 0 };
+                nm: car.name, col: car.color, cat: car.catalogId, own: car.ownerId, dr: 0, td: car.td ? 1 : 0, dsp: car.dsp || null };
     const msg = { u: uid, ts: Math.round(performance.now()), x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: 0, c };
     send('s', msg); setTimeout(() => send('s', msg), 250);
     lastSent = null;

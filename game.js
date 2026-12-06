@@ -34,8 +34,9 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: IS_MOBILE ? 'default' : 'high-performance',
   stencil: false
 });
-let renderScale = IS_MOBILE ? 0.85 : 1.0;
-const MAX_DPR = IS_MOBILE ? 1.0 : Math.min(devicePixelRatio || 1, 1.15);
+const MIN_SCALE = IS_MOBILE ? 0.6 : 0.6;   // never below ~1.2 pixels per CSS pixel on a 2x phone
+let renderScale = IS_MOBILE ? 0.8 : 1.0;   // 0.8 x 2 = 1.6 pixels per CSS pixel on a phone
+const MAX_DPR = IS_MOBILE ? Math.min(devicePixelRatio || 1, 2) : Math.min(devicePixelRatio || 1, 1.15);   // phones were drawn at 1 pixel per CSS pixel or less = blocky / dotted lines
 renderer.setPixelRatio(MAX_DPR * renderScale);
 renderer.setSize(innerWidth, innerHeight);
 renderer.localClippingEnabled = true;   // the car body is clipped open around the cabin so the interior shows in driver view
@@ -2957,11 +2958,11 @@ function renderDealerDisplays(catalogue) {
     g.position.set(shop.x + (-50 + (i%6)*20), 0.3, shop.z - 20 + Math.floor(i/6)*34);
     g.rotation.y = Math.PI; g.userData.shop = shop; g.userData.home = { x:g.position.x, y:g.position.y, z:g.position.z, ry:Math.PI }; g.visible = false;   // cars face the entrance (-Z)
     scene.add(g); dealerDisplayGroups.push(g);
-    displayVehicles.push({ id:`display-${shop.id}-${v.id||i}`, name:v.name, root:g, display:true, catalogue:v });
+    displayVehicles.push({ id:`display-${shop.id}-${v.id||i}`, name:v.name, root:g, display:true, catalogue:v, color:'#'+col.toString(16).padStart(6,'0') });
   });
 }
 // Showroom cars only exist visually while their showroom is near (otherwise they would hover over empty ground).
-setInterval(() => { const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = g.userData.driven || (Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420); } }, 700);
+setInterval(() => { const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = !g.userData.remoteTest && (g.userData.driven || (Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420)); } }, 700);
 function currencyNGN(n) { return '₦'+Number(n||0).toLocaleString('en-NG'); }
 async function fetchDealerCatalogue() {
   const sb=window.tilSupabase; if(!sb || !window.tilGetUserId?.()) throw new Error('Please sign in to view the vehicle catalogue.');
@@ -3030,7 +3031,7 @@ function carBlockedObb(cx, cz, yaw, skip) {
 function nearestVehicle() {   // closest parked OR showroom display car within reach
   let best = null, bd = VEHICLE_ENTER_RANGE;
   for (const v of [...parkedVehicles, ...displayVehicles]) {
-    if (!v.root.visible || v.remoteDriver) continue;   // a car another player is driving cannot be entered
+    if (!v.root.visible || v.remoteDriver || v.temp) continue;   // a car another player is driving (or test-driving) cannot be entered
     const d = Math.hypot(v.root.position.x - player.position.x, v.root.position.z - player.position.z);
     if (d < bd) { bd = d; best = v; }
   }
@@ -3080,11 +3081,18 @@ function createWorldCar(info) {
   root.position.set(Number(info.x) || 0, 0.3, Number(info.z) || 0); root.rotation.y = Number(info.yaw) || 0; scene.add(root);
   const row = mine ? (window.tilPlayerData?.ownedVehicles || []).find(r => r.id === info.id) : null;
   const car = { id: info.id, name: info.name || 'Car', root, carId: null, color: info.color, pin: mine ? (row?.start_pin || null) : null, catalogId: info.catalogId,
-                specs: vehicleSpecs.get(info.catalogId), ownerId: info.owner || null, foreign: !mine, world: true };
+                specs: vehicleSpecs.get(info.catalogId), ownerId: info.owner || null, foreign: !mine, world: true, temp: !!info.temp };
   parkedVehicles.push(car);
   warmCarShaders(car);
   return car;
 }
+function removeTempCar(car) {   // a showroom car somebody test-drove: it went back to the shop, so the visitor's copy disappears
+  if (!car) return;
+  const i = parkedVehicles.indexOf(car); if (i >= 0) parkedVehicles.splice(i, 1);
+  scene.remove(car.root);
+  car.root.traverse(o => { o.geometry?.dispose?.(); for (const m of (Array.isArray(o.material) ? o.material : [o.material])) if (m && m !== vehicleGlassMat && m !== vehicleWheelMat && m !== vehicleLightMat) m.dispose?.(); });
+}
+function setDisplayRemote(id, on) { const d = displayVehicles.find(x => x.id === id); if (d) { d.root.userData.remoteTest = !!on; if (on) d.root.visible = false; } }
 function pruneWorldCars(x, z, maxDist, keep) {   // forget other players' cars that are far away (or all of them, maxDist < 0)
   for (let i = parkedVehicles.length - 1; i >= 0; i--) {
     const c = parkedVehicles[i];
@@ -3169,24 +3177,26 @@ function streamOwnedCars() {
 setInterval(streamOwnedCars, 1500);
 function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;was.engineOn=false;hideStartPin();activeVehicle=null;was.root.userData.setLights?.({});was.root.userData.setOccupant?.(false);setCameraMode(cameraMode===3?0:cameraMode);{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
     for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(walkerPenetration(tx,tz)<=0){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
-  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;saveParking(was,was.root.position.x,was.root.position.z,was.root.rotation.y,true);mp?.announceParked(was);toast('You have exited the vehicle. Your car stays parked here. Press E near it to get in.'); }
-const vehicleActionButton=document.createElement('button');
-vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
+  if(was.display){ mp?.announceParked({ id:'td-'+(window.tilGetUserId?.()||''), root:was.root, name:was.name, color:was.color, catalogId:was.catalogue?.id, ownerId:null, td:1, dsp:was.id }); const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;saveParking(was,was.root.position.x,was.root.position.z,was.root.rotation.y,true);mp?.announceParked(was);toast('You have exited the vehicle. Your car stays parked here. Press E near it to get in.'); }
+const vehicleActionButton=document.createElement('button');   // "enter / start" prompt shown on foot next to a car (the exit button lives in the driving pad)
+vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='ENTER VEHICLE';
 vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
 document.body.appendChild(vehicleActionButton);
-const vehicleLightsButton=document.createElement('button');
-vehicleLightsButton.type='button';vehicleLightsButton.textContent='HEADLIGHTS (H)';
-vehicleLightsButton.style.cssText=vehicleActionButton.style.cssText.replace('bottom:76px','bottom:76px').replace('translateX(-50%)','translateX(calc(-50% - 150px))');
-document.body.appendChild(vehicleLightsButton);
+// DRIVING PAD (replaces every walking button while in a car): left = exit / lights / brake, right = accelerate / steer / reverse. Fixed grid, no overlaps.
+const carPad=document.createElement('div');carPad.id='tilCarPad';
+carPad.innerHTML='<div class="cp-left"><button type="button" class="cp-exit">EXIT<small>E</small></button><button type="button" class="cp-lights">LIGHTS<small>H</small></button><button type="button" class="cp-brake">BRAKE<small>SPACE</small></button></div><div class="cp-right"><button type="button" data-dir="up">▲</button><div><button type="button" data-dir="left">◀</button><button type="button" data-dir="down">▼</button><button type="button" data-dir="right">▶</button></div></div>';
+carPad.addEventListener('contextmenu',e=>e.preventDefault());
+document.body.appendChild(carPad);
+const vehicleLightsButton=carPad.querySelector('.cp-lights'),vehicleBrakeButton=carPad.querySelector('.cp-brake'),vehicleExitButton=carPad.querySelector('.cp-exit');
 vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
-const vehicleBrakeButton=document.createElement('button');
-vehicleBrakeButton.type='button';vehicleBrakeButton.textContent='BRAKE (SPACE)';
-vehicleBrakeButton.style.cssText=vehicleActionButton.style.cssText.replace('bottom:76px','bottom:76px').replace('translateX(-50%)','translateX(calc(-50% + 150px))');
-document.body.appendChild(vehicleBrakeButton);
-vehicleBrakeButton.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs.brake=true;});
-for(const ev of ['pointerup','pointerleave','pointercancel'])vehicleBrakeButton.addEventListener(ev,()=>{touchDirs.brake=false;});
+vehicleExitButton.addEventListener('click',()=>{if(activeVehicle)exitVehicle();});
+const holdBtn=(el,key)=>{el.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs[key]=true;try{el.setPointerCapture(e.pointerId);}catch(_){}});for(const ev of ['pointerup','pointerleave','pointercancel','lostpointercapture'])el.addEventListener(ev,()=>{touchDirs[key]=false;});};
+holdBtn(vehicleBrakeButton,'brake');
+carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
-function updateVehicleActionButton(){const drv=activeVehicle?'block':'none';vehicleLightsButton.style.display=drv;vehicleBrakeButton.style.display=drv;vehicleLightsButton.style.background=headlightsOn?'#b8860b':'#174c86';if(activeVehicle){vehicleActionButton.style.display='block';vehicleActionButton.textContent='EXIT VEHICLE (E)';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
+let carUiOn=false;
+function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;}}}
+function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
 function showDealerCatalogue(shop) {
@@ -3456,6 +3466,7 @@ function applyCamAdjust() {
 }
 camera.rotation.order = 'YXZ';
 function updateCamera() {
+  if (!!activeVehicle !== carUiOn) syncCarUi();
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
   const requiredFar = Math.max(LOAD_RADIUS * 1.05, cameraDistance + LOAD_RADIUS * 1.15);
   if (Math.abs(camera.far - requiredFar) > 1) {
@@ -4740,7 +4751,7 @@ function animate() {
     if (dbgEl) dbgEl.textContent = `fps ${fps.toFixed(0)}  scale ${renderScale.toFixed(2)}\ncalls ${renderer.info.render.calls}  tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k\ngeometries ${renderer.info.memory.geometries}  textures ${renderer.info.memory.textures}\nchunks ${loadedChunks.size}  jobs ${taskQueue.length}\nJS heap ${performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : 'n/a'}\nv0.76  avatar: ${avatarInfo}`;
     fpsSampleTime = 0; fpsFrames = 0;
     if (fps < 26) { slowSamples++; fastSamples = 0; } else if (fps > 55) { fastSamples++; slowSamples = 0; } else slowSamples = fastSamples = 0;
-    if (slowSamples >= 2 && renderScale > 0.6) { renderScale = Math.max(0.6, renderScale - 0.1); applyResolution(); slowSamples = 0; }
+    if (slowSamples >= 2 && renderScale > MIN_SCALE) { renderScale = Math.max(MIN_SCALE, renderScale - 0.1); applyResolution(); slowSamples = 0; }
     else if (fastSamples >= 5 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
   }
 
@@ -4916,10 +4927,11 @@ function animate() {
 // SHARED ONLINE WORLD: start when a player is signed in, stop when they sign out
 // ============================================================================
 function netLocal() {
-  const car = activeVehicle && !activeVehicle.display ? activeVehicle : null;
+  const car = activeVehicle || null;   // showroom test drives are broadcast as well (as a temporary car)
   return {
     x: player.position.x, z: player.position.z, yaw: player.rotation.y, anim: car ? 0 : netAnim, appearance: { ...avatarSettings },
-    car: car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking,
+    car: car && car.display ? { id: 'td-' + (window.tilGetUserId?.() || ''), x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking,
+                 name: car.name, color: car.color, cat: car.catalogue?.id, owner: null, td: 1, dsp: car.id } : car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking,
                  name: car.name, color: car.color, cat: car.catalogId, owner: car.ownerId } : null
   };
 }
@@ -4929,7 +4941,7 @@ mp = createMultiplayer({
   getUserId: () => window.tilGetUserId?.() || null,
   getActiveCar: () => activeVehicle,
   getCar: id => parkedVehicles.find(c => c.id === id) || null,
-  createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar,
+  createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar, removeTempCar, setDisplayRemote,
   realAvatarLimit: IS_MOBILE ? { max: 4, dist: 110 } : { max: 10, dist: 220 }   // how many other players get the full character model at once
 });
 {

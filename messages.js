@@ -48,7 +48,9 @@ style.textContent = `
 .tm-toast b{display:block;font-size:13px}
 .tm-toast span{display:block;color:#c8e3d0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 @keyframes tmIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
-@media(max-width:700px){#tilMailBox{width:96vw;height:90vh}.tm-body{grid-template-columns:1fr;grid-template-rows:42% 1fr}.tm-listwrap{border-right:0;border-bottom:1px solid rgba(255,255,255,.14)}.tm-read{padding:14px}}
+@media(max-width:700px){#tilMailBox{width:98vw;height:92vh;max-height:none}.tm-body{display:flex!important;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}.tm-listwrap,.tm-read{flex:0 0 100%;min-width:100%;height:100%;scroll-snap-align:start;border:0!important}.tm-read{overflow-y:auto;padding:14px 16px}.tm-back{display:inline-block!important}.tm-hint{display:block!important}}
+.tm-back,.tm-hint{display:none}.tm-back{margin:0 0 10px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.1);color:#fff;border-radius:10px;padding:7px 12px;font:700 12px "DM Sans",system-ui,sans-serif;cursor:pointer}.tm-hint{text-align:center;font-size:11px;color:#9fc3ac;padding:6px}
+@media(max-width:700px){#tilMailBox{width:98vw;height:92vh;max-height:none}.tm-body{grid-template-columns:1fr;grid-template-rows:42% 1fr}.tm-listwrap{border-right:0;border-bottom:1px solid rgba(255,255,255,.14)}.tm-read{padding:14px}}
 `;
 document.head.appendChild(style);
 
@@ -140,7 +142,7 @@ function renderReader() {
     $read.innerHTML = `<div class="tm-empty">${itemsFor(S.tab).length ? 'Select a message to read it.' : ''}</div>`;
     return;
   }
-  $read.innerHTML = `<h3>${esc(m.kind === 'mail' ? (m.subject || '(no subject)') : 'Notification')}</h3>
+  $read.innerHTML = `<button type="button" class="tm-back">‹ Inbox</button><h3>${esc(m.kind === 'mail' ? (m.subject || '(no subject)') : 'Notification')}</h3>
     <div class="m">${m.kind === 'mail' ? 'From: This Is Lagos · ' : ''}${esc(fmt(m.created_at))}</div>
     <div class="b">${esc(m.body)}</div>
     <div class="a"><button type="button" class="tm-del">Delete</button></div>`;
@@ -290,8 +292,9 @@ $markAll.addEventListener('click', markAllRead);
 $list.addEventListener('click', e => {
   const it = e.target.closest('.tm-item'); if (!it) return;
   S.sel = it.dataset.id; renderAll(); markRead([S.sel]);
+  const bd = shade.querySelector('.tm-body'); if (innerWidth <= 700) bd.scrollTo({ left: bd.scrollWidth, behavior: 'smooth' });   // phones: slide across to the message
 });
-$read.addEventListener('click', e => { if (e.target.closest('.tm-del')) deleteSelected(); });
+$read.addEventListener('click', e => { if (e.target.closest('.tm-del')) deleteSelected(); if (e.target.closest('.tm-back')) shade.querySelector('.tm-body').scrollTo({ left: 0, behavior: 'smooth' }); });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && S.open) { closePanel(); e.stopPropagation(); } }, true);
 
 // ------------------------------------------------------------------ session + live delivery
