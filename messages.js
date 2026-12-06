@@ -180,6 +180,7 @@ async function refresh() {
     if (S.primed) {
       const fresh = all.filter(m => !m.read_at && !S.known.has(m.recipient_id)).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       fresh.slice(-3).forEach(showToast);
+      if (fresh.length) { try { Promise.resolve(window.tilRefreshPlayerData?.()).catch(() => {}); } catch (_) {} }   // a new mail can come with a car (purchase / transfer): refresh the account data
     } else {
       S.primed = true;
       const t = S.counts.mail + S.counts.notification;

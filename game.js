@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makeGLECoupe, attachCabin } from './vehicles.js';
+import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';   // admin-set top speed / acceleration / braking / engine power
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
@@ -2675,6 +2676,121 @@ function setHeadlights(on) {
   headlightsOn = !!on;
   if (activeVehicle) toast(headlightsOn ? 'Headlights ON · H to switch off' : 'Headlights OFF');
 }
+// ============================================================================
+// VEHICLE PERFORMANCE (set by the admin for each model) + 5-DIGIT START PIN
+// Only the numbers the admin sets change how a car performs: top speed, acceleration (1-100), braking (1-100) and
+// engine power. Steering lock, turning angle and wheel turn are the Mercedes-Benz GLE 53 AMG Coupe's, for every car.
+// Every owned car must be started with its PIN before it will move (showroom demo cars have no PIN).
+// ============================================================================
+const vehicleSpecs = new Map();   // catalogue id -> specs row set by the admin
+const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
+function vehPerf(v) { return perfFromSpecs(v?.specs || v?.catalogue); }   // owned car: its model's specs; showroom demo car: the catalogue row
+async function loadOwnedSpecs() {
+  const sb = window.tilSupabase;
+  const ids = [...new Set((window.tilPlayerData?.ownedVehicles || []).map(r => r.catalog_vehicle_id).filter(Boolean))];
+  if (!sb || !ids.length) return;
+  try { const { data } = await sb.from('til_vehicle_catalog').select('*').in('id', ids); (data || []).forEach(r => vehicleSpecs.set(r.id, r)); } catch (_) {}
+}
+window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) loadOwnedSpecs(); });
+
+const pinEl = document.createElement('div');
+pinEl.id = 'startPinWindow';
+document.head.insertAdjacentHTML('beforeend', `<style>
+#startPinWindow{position:fixed;left:50%;bottom:90px;transform:translate(-50%,16px);width:min(300px,calc(100vw - 20px));box-sizing:border-box;padding:14px;border-radius:18px;background:rgba(16,40,66,.78);color:#fff;border:1px solid rgba(160,205,255,.5);box-shadow:0 10px 30px rgba(0,0,0,.35);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font:13px/1.35 "DM Sans",system-ui,sans-serif;z-index:1600;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;text-align:center;-webkit-user-select:none;user-select:none}
+#startPinWindow.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#startPinWindow .sp-eyebrow{font-size:9px;font-weight:800;letter-spacing:1.6px;color:#cfe6ff}
+#startPinWindow .sp-title{font-size:16px;font-weight:800;margin:2px 0 8px}
+#startPinWindow .sp-dots{font-size:26px;letter-spacing:10px;margin:4px 0;min-height:34px}
+#startPinWindow .sp-msg{min-height:18px;font-size:12px;color:#ffd9a6;font-weight:700;margin-bottom:6px}
+#startPinWindow .sp-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+#startPinWindow .sp-pad button{height:46px;border:0;border-radius:11px;background:rgba(255,255,255,.2);color:#fff;font:800 19px system-ui,sans-serif;cursor:pointer;padding:0}
+#startPinWindow .sp-pad button:active{background:rgba(255,255,255,.38)}
+#startPinWindow .sp-out{margin-top:9px;width:100%;border:0;border-radius:10px;padding:10px;background:rgba(0,20,50,.5);color:#fff;font:700 12px system-ui,sans-serif;cursor:pointer}
+#startPinWindow .sp-hint{font-size:10px;color:#cfe6ff;margin-top:7px}
+@media(max-width:700px){#startPinWindow{bottom:150px}}
+</style>`);
+document.body.appendChild(pinEl);
+let pinVeh = null, pinBuf = '', pinMsg = '', pinFails = 0, pinLockUntil = 0;
+function renderPin() {
+  if (!pinVeh) return;
+  const name = String(pinVeh.name || 'your car').replace(/[&<>"']/g, '');
+  pinEl.innerHTML = `<div class="sp-eyebrow">START THE ENGINE${pinVeh.carId ? ' · ' + String(pinVeh.carId).replace(/[^A-Za-z0-9-]/g, '') : ''}</div><div class="sp-title">${name}</div>
+    <div class="sp-dots">${[0, 1, 2, 3, 4].map(i => i < pinBuf.length ? '●' : '○').join('')}</div><div class="sp-msg">${pinMsg || 'Enter your 5-digit start PIN'}</div>
+    <div class="sp-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}<button type="button" data-k="del" aria-label="Delete">⌫</button><button type="button" data-k="0">0</button><button type="button" data-k="cancel" aria-label="Cancel">✕</button></div>
+    <button class="sp-out" type="button" data-k="cancel">Get out of the car</button><div class="sp-hint">The PIN was mailed to you when you bought the car.</div>`;
+}
+function askStartPin(v) { pinVeh = v; pinBuf = ''; pinMsg = ''; renderPin(); pinEl.classList.add('show'); }
+function hideStartPin() { pinEl.classList.remove('show'); pinVeh = null; pinBuf = ''; pinMsg = ''; }
+function pinPress(k) {
+  if (!pinVeh) return;
+  if (k === 'cancel') { exitVehicle(); return; }
+  if (Date.now() < pinLockUntil) { pinMsg = 'Too many wrong tries. Wait a moment.'; renderPin(); return; }
+  if (k === 'del') pinBuf = pinBuf.slice(0, -1);
+  else if (/^[0-9]$/.test(k) && pinBuf.length < 5) pinBuf += k;
+  pinMsg = '';
+  if (pinBuf.length === 5) {
+    if (pinBuf === String(pinVeh.pin)) {
+      const v = pinVeh; v.engineOn = true; pinFails = 0; hideStartPin(); toast('Engine started · WASD to drive · E to exit'); return;
+    }
+    pinFails++; pinBuf = ''; pinMsg = 'Wrong PIN. Try again.';
+    if (pinFails >= 5) { pinFails = 0; pinLockUntil = Date.now() + 30000; pinMsg = 'Too many wrong tries. Wait 30 seconds.'; }
+  }
+  renderPin();
+}
+pinEl.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) pinPress(b.dataset.k); });
+window.addEventListener('keydown', e => {   // while the PIN window is open the keyboard types the PIN and nothing else
+  if (!pinVeh) return;
+  const k = e.key;
+  if (/^[0-9]$/.test(k)) pinPress(k); else if (k === 'Backspace') pinPress('del'); else if (k === 'Escape') pinPress('cancel');
+  e.preventDefault(); e.stopPropagation();
+}, true);
+function colorInt(hex) { return /^#[0-9a-f]{6}$/i.test(hex || '') ? parseInt(hex.slice(1), 16) : 0x234f83; }
+
+// ---- 5-minute test drive of showroom demo cars: the car returns to the shop and the driver is put out automatically ----
+const TEST_DRIVE_MS = 5 * 60 * 1000;
+const testBanner = document.createElement('div');
+testBanner.style.cssText = 'position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:1500;display:none;padding:7px 16px;border-radius:999px;background:rgba(18,76,134,.82);color:#fff;border:1px solid rgba(160,205,255,.6);font:800 12px/1.2 system-ui,sans-serif;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none';
+document.body.appendChild(testBanner);
+setInterval(() => {
+  const v = activeVehicle;
+  if (!v || !v.display || !v.testEndsAt) { testBanner.style.display = 'none'; return; }
+  const left = v.testEndsAt - Date.now();
+  if (left <= 0) { testBanner.style.display = 'none'; v.timedOut = true; exitVehicle(); return; }
+  const m = Math.floor(left / 60000), sec = String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
+  testBanner.textContent = `TEST DRIVE · ${m}:${sec} LEFT`;
+  testBanner.style.background = left < 30000 ? 'rgba(170,40,40,.88)' : 'rgba(18,76,134,.82)';
+  testBanner.style.display = 'block';
+}, 250);
+
+// ---- the Account page changed an owned car (sold it / changed its PIN) ----
+async function syncParkedVehicles() {   // a car that was sold (or transferred) must disappear from the seller's world
+  const sb = window.tilSupabase;
+  if (!sb || !window.tilGetUserId?.() || !parkedVehicles.length) return;
+  try {
+    const { data, error } = await sb.from('til_owned_vehicles').select('id');
+    if (error || !Array.isArray(data)) return;   // never remove anything on a failed check
+    const mine = new Set(data.map(r => r.id));
+    for (const pv of [...parkedVehicles]) {
+      if (mine.has(pv.id) || String(pv.id).startsWith('owned-')) continue;
+      if (activeVehicle === pv) exitVehicle();
+      scene.remove(pv.root); parkedVehicles.splice(parkedVehicles.indexOf(pv), 1);
+    }
+  } catch (_) {}
+}
+window.addEventListener('til-player-data-loaded', () => {
+  syncParkedVehicles();
+  const rows = window.tilPlayerData?.ownedVehicles || [];
+  for (const pv of parkedVehicles) { const r = rows.find(x => x.id === pv.id); if (r) { pv.pin = r.start_pin || pv.pin; pv.carId = r.unit_id || pv.carId; } }
+});
+window.addEventListener('til-vehicle-transferred', e => {
+  const i = parkedVehicles.findIndex(x => x.id === e.detail?.id);
+  if (i < 0) return;
+  const pv = parkedVehicles[i];
+  if (activeVehicle === pv) exitVehicle();
+  scene.remove(pv.root); parkedVehicles.splice(i, 1);
+});
+window.tilDriveOwned = id => { const v = (window.tilPlayerData?.ownedVehicles || []).find(x => x.id === id); if (v) spawnOwnedVehicle(v); };
+
 function clearDealerDisplays() { for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; displayVehicles=[]; }
 function renderDealerDisplays(catalogue) {
   clearDealerDisplays();
@@ -2683,7 +2799,7 @@ function renderDealerDisplays(catalogue) {
   // One display car per catalogue model (only while stock remains: total_stock > sold_count), same on all 20 branches.
   // 6 cars per row, 2 rows (cars are ~25 long); every display car can be entered with E and test-driven.
   for (const shop of dealerShops) display.slice(0, 12).forEach((v,i)=>{
-    const col = [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
+    const col = v.display_color ? colorInt(v.display_color) : [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
     const g = makeVehicleVisual(col,1,v.name);
     g.position.set(shop.x + (-50 + (i%6)*20), 0.3, shop.z - 20 + Math.floor(i/6)*34);
     g.rotation.y = Math.PI; g.userData.shop = shop; g.userData.home = { x:g.position.x, y:g.position.y, z:g.position.z, ry:Math.PI }; g.visible = false;   // cars face the entrance (-Z)
@@ -2700,12 +2816,14 @@ async function fetchDealerCatalogue() {
   if(error) throw error; dealerCatalogue=data||[]; renderDealerDisplays(dealerCatalogue); return dealerCatalogue;
 }
 function spawnPurchasedVehicle(vehicle, shop) {
-  const point=[shop.x,shop.z-GARAGE_D/2-20]; const car=makeVehicleVisual(0x234f83,1,vehicle.name||vehicle.vehicle_name);   // appears on the forecourt in front of the entrance, facing the road
+  // The new car waits on the forecourt in front of the entrance (facing the road). The buyer steps out beside it and must
+  // get in (E) and enter the start PIN that was mailed to them before it will move.
+  const point=[shop.x,shop.z-GARAGE_D/2-20]; const car=makeVehicleVisual(colorInt(vehicle.color),1,vehicle.name||vehicle.vehicle_name);
   car.position.set(point[0],0.3,point[1]); car.rotation.y=Math.PI; scene.add(car);
-  const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car};
-  parkedVehicles.push(owned); activeVehicle=owned; vehicleSpeed=0; vehSteer=0;
-  player.position.set(point[0],0,point[1]); player.rotation.y=Math.PI; chaseCamBehind(Math.PI); player.visible=false; setCameraMode(cameraMode);
-  toast('Vehicle purchased. You are now driving. WASD to drive · E to exit.');
+  const owned={id:vehicle.id||vehicle.owned_vehicle_id||('owned-'+Date.now()),name:vehicle.name||vehicle.vehicle_name,root:car,carId:vehicle.carId||null,color:vehicle.color,pin:vehicle.pin||null,catalogId:vehicle.catalogId,specs:vehicle.specs||vehicleSpecs.get(vehicle.catalogId)};
+  parkedVehicles.push(owned);
+  player.position.set(point[0]+VEHICLE_HALF_W+4,0,point[1]); player.rotation.y=-Math.PI/2; lookAngle=player.rotation.y; player.visible=true;
+  toast('Your new car is on the forecourt. Press E beside it, then enter the start PIN from your mail.');
 }
 // Solid cars: is the point (x,z) inside any parked / showroom car's footprint? (the car being driven is skipped)
 function insideVehicleFootprint(x, z, margin = 0.6, skip = null) {
@@ -2727,11 +2845,11 @@ function nearestVehicle() {   // closest parked OR showroom display car within r
   }
   return best;
 }
-function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);toast('Engine started · WASD to drive · E to exit'); }
-function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(0x234f83,1,v.vehicle_name||v.name);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root};parkedVehicles.push(existing);enterVehicle(existing); }
-function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;activeVehicle=null;was.root.userData.setLights?.({});was.root.userData.setOccupant?.(false);setCameraMode(cameraMode===3?0:cameraMode);{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
+function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
+function spawnOwnedVehicle(v) { const id=v.id; let existing=parkedVehicles.find(x=>x.id===id); if(existing){existing.pin=v.start_pin||existing.pin;existing.specs=existing.specs||vehicleSpecs.get(v.catalog_vehicle_id);enterVehicle(existing);return;} const p=navFree(player.position.x+20,player.position.z+20); const root=makeVehicleVisual(colorInt(v.color),1,v.vehicle_name||v.name);root.position.set(p[0],0.3,p[1]);root.rotation.y=player.rotation.y;scene.add(root);existing={id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id)};parkedVehicles.push(existing);enterVehicle(existing); }
+function exitVehicle() { if(!activeVehicle)return;const was=activeVehicle;was.engineOn=false;hideStartPin();activeVehicle=null;was.root.userData.setLights?.({});was.root.userData.setOccupant?.(false);setCameraMode(cameraMode===3?0:cameraMode);{const ry=was.root.rotation.y,o=VEHICLE_HALF_W+3.5,cx=player.position.x,cz=player.position.z;   // step out beside the car, on a side that is free
     for(const [sx,sz] of [[Math.cos(ry),-Math.sin(ry)],[-Math.cos(ry),Math.sin(ry)],[-Math.sin(ry),-Math.cos(ry)],[Math.sin(ry),Math.cos(ry)]]){const tx=cx+sx*o,tz=cz+sz*o;if(!collidesWithBuilding(tx,tz)){player.position.x=tx;player.position.z=tz;break;}}}lookAngle=player.rotation.y;for(const L of carBeams)L.intensity=0;
-  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast('Demo car returned to its showroom spot.'); vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
+  if(was.display){ const h=was.root.userData.home; was.root.position.set(h.x,h.y,h.z); was.root.rotation.y=h.ry; was.root.userData.driven=false; toast(was.timedOut ? 'Your 5-minute test drive is over. The car has returned to the showroom.' : 'Test drive ended. The car has returned to the showroom.'); was.testEndsAt=0; vehicleSpeed=0; player.visible=true; return; }vehicleSpeed=0;player.visible=true;toast('You have exited the vehicle. Press E near your car to enter.'); }
 const vehicleActionButton=document.createElement('button');
 vehicleActionButton.id='tilVehicleAction';vehicleActionButton.type='button';vehicleActionButton.textContent='EXIT VEHICLE';
 vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1500;display:none;border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:12px 16px;background:#174c86;color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer';
@@ -2761,13 +2879,167 @@ function showDealerCatalogue(shop) {
       const vehicle=list.find(v=>v.id===btn.dataset.buyVehicle);if(!vehicle)return;
       if(!window.tilGetUserId?.()){toast('Sign in before purchasing a vehicle.');return;}
       btn.disabled=true;btn.textContent='Processing…';
-      try{const {data,error}=await window.tilSupabase.rpc('til_purchase_vehicle',{p_vehicle_id:vehicle.id});if(error)throw error;
+      try{const {data,error}=await window.tilSupabase.rpc('til_purchase_vehicle',{p_vehicle_id:vehicle.id,p_dealer_name:shop.name});if(error)throw error;
         await window.tilRefreshPlayerData?.();
-        const owned={id:data?.owned_vehicle_id,name:vehicle.name,vehicle_name:vehicle.name};
+        vehicleSpecs.set(vehicle.id,vehicle);
+        const owned={id:data?.owned_vehicle_id,name:vehicle.name,vehicle_name:vehicle.name,pin:data?.start_pin,carId:data?.car_id,color:data?.color,catalogId:vehicle.id,specs:vehicle};
         closeModal();spawnPurchasedVehicle(owned,shop);await fetchDealerCatalogue();
       }catch(e){btn.disabled=false;btn.textContent='Purchase vehicle';alert(e.message||'Purchase could not be completed.');}
     });
   }).catch(e=>modal('Grand Garage',`<p>${String(e.message||e)}</p><p>To activate online dealership purchases, run <b>vehicle-dealership-setup.sql</b> in the Supabase SQL Editor and sign in to your player account.</p>`,[['Close',null,true]]));
+}
+// ============================================================================
+// GRAND GARAGE DOOR WINDOW
+// Appears by itself when the player reaches the front door of ANY dealership (or is inside the showroom):
+// dealership number, location, district, every model with the quantity still for sale, browse with < >, and a
+// Purchase button. Stock and prices come from the admin's vehicle catalogue; all 20 dealerships share one stock pool.
+// The price is deducted from the player's game balance by the server function til_purchase_vehicle (one transaction).
+// ============================================================================
+const DEALER_SHOW = 15, DEALER_HIDE = 22, DEALER_REFRESH_MS = 20000;   // metres from the entrance centre / ms between stock refreshes
+const dealerEl = document.createElement('div');
+dealerEl.id = 'dealerWindow';
+document.head.insertAdjacentHTML('beforeend', `<style>
+#dealerWindow{position:fixed;left:50%;bottom:58px;transform:translate(-50%,16px);width:min(520px,calc(100vw - 20px));box-sizing:border-box;padding:12px 14px;border-radius:16px;background:rgba(18,76,134,.38);color:#fff;text-shadow:0 1px 2px rgba(0,25,55,.9);border:1px solid rgba(160,205,255,.5);box-shadow:0 8px 24px rgba(0,0,0,.22);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font:12px/1.35 "DM Sans",system-ui,sans-serif;z-index:900;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-height:calc(100vh - 90px);overflow-y:auto}
+#dealerWindow.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#dealerWindow .dw-x{position:absolute;top:8px;right:8px;width:28px;height:28px;border:0;border-radius:50%;background:rgba(0,30,70,.5);color:#fff;font:700 15px/28px system-ui,sans-serif;cursor:pointer;padding:0}
+#dealerWindow .dw-eyebrow{font-size:9px;font-weight:800;letter-spacing:1.6px;color:#cfe6ff}
+#dealerWindow .dw-title{font-size:17px;font-weight:800;margin:2px 34px 6px 0}
+#dealerWindow .dw-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+#dealerWindow .dw-grid span{color:#cfe6ff;font-size:10px;display:block}
+#dealerWindow .dw-grid b{font-size:12px}
+#dealerWindow .dw-card{margin-top:10px;padding:10px;border-radius:12px;background:rgba(0,30,70,.34);border:1px solid rgba(160,205,255,.3)}
+#dealerWindow .dw-row{display:flex;align-items:center;gap:8px}
+#dealerWindow .dw-nav{flex:none;width:38px;height:38px;border:0;border-radius:10px;background:rgba(255,255,255,.2);color:#fff;font:800 20px/38px system-ui,sans-serif;cursor:pointer;padding:0}
+#dealerWindow .dw-nav:disabled{opacity:.35;cursor:default}
+#dealerWindow .dw-info{flex:1;min-width:0;text-align:center}
+#dealerWindow .dw-name{font-size:16px;font-weight:800;overflow-wrap:anywhere}
+#dealerWindow .dw-sub{font-size:11px;color:#dcecff;margin-top:2px}
+#dealerWindow .dw-price{font-size:15px;font-weight:800;margin-top:4px}
+#dealerWindow .dw-qty{display:inline-block;margin-top:4px;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.2);font-size:11px;font-weight:700}
+#dealerWindow .dw-buy{width:100%;margin-top:10px;border:0;border-radius:10px;padding:11px;background:#14a35a;color:#fff;font:inherit;font-weight:800;font-size:13px;cursor:pointer}
+#dealerWindow .dw-buy.confirm{background:#e08a00}
+#dealerWindow .dw-buy:disabled{background:rgba(255,255,255,.22);color:#eaf3ff;cursor:default}
+#dealerWindow .dw-msg{margin-top:10px;padding:10px;border-radius:10px;background:rgba(0,30,70,.34);text-align:center}
+#dealerWindow .dw-err{margin-top:8px;color:#ffd6d6;font-weight:700}
+@media(max-width:700px){#dealerWindow{bottom:176px;font-size:11px;max-height:calc(100vh - 200px)}}
+</style>`);
+document.body.appendChild(dealerEl);
+
+let dealerShown = null, dealerDismissed = null, dealerList = [], dealerIdx = 0, dealerBusy = false, dealerConfirm = null,
+    dealerError = '', dealerFetchedAt = 0, dealerLoading = false;
+const dEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dealerBalance = () => Number(window.tilPlayerData?.finances?.cash_balance_kobo || 0) / 100;
+const dealerQty = v => Math.max(0, Number(v.total_stock) - Number(v.sold_count || 0));
+function dealerStreetName(shop) {   // the road the showroom's front entrance faces (same naming as building addresses)
+  const part = Math.floor(shop.x / ROAD_SPACING) + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0;
+  return streetName('z', Math.floor(shop.z / ROAD_SPACING), part);
+}
+function dealerDist(shop) {   // 0 inside the showroom, otherwise metres from the centre of the front entrance
+  const px = player.position.x, pz = player.position.z;
+  if (Math.abs(px - shop.x) < GARAGE_W / 2 + 2 && Math.abs(pz - shop.z) < GARAGE_D / 2 + 2) return 0;
+  return Math.hypot(px - shop.x, pz - (shop.z - GARAGE_D / 2));
+}
+function hideDealerWindow() { dealerEl.classList.remove('show'); dealerShown = null; dealerConfirm = null; dealerError = ''; }
+
+function renderDealerWindow() {
+  const shop = dealerShown; if (!shop) return;
+  const num = shop.name.replace('Grand Garage ', ''), total = dealerList.reduce((s, v) => s + dealerQty(v), 0), n = dealerList.length;
+  const v = dealerList[dealerIdx], bal = dealerBalance();
+  let browse;
+  if (!window.tilGetUserId?.()) browse = '<div class="dw-msg">Sign in to see the cars for sale and buy one.</div>';
+  else if (dealerLoading && !n) browse = '<div class="dw-msg">Loading the stock…</div>';
+  else if (!n) browse = `<div class="dw-msg">${dealerError ? dEsc(dealerError) : 'No cars are for sale right now. The administrator adds new stock regularly.'}</div>`;
+  else {
+    const price = Number(v.price_ngn), qty = dealerQty(v), short = price - bal;
+    const label = dealerBusy ? 'Processing…' : qty <= 0 ? 'Sold out' : short > 0 ? `Not enough balance · need ${currencyNGN(short)} more` : dealerConfirm === v.id ? `Tap again to confirm · ${currencyNGN(price)}` : `Purchase · ${currencyNGN(price)}`;
+    browse = `<div class="dw-card"><div class="dw-row"><button class="dw-nav" data-dw="prev" aria-label="Previous car" ${n < 2 ? 'disabled' : ''}>‹</button>
+      <div class="dw-info"><div class="dw-eyebrow">CAR ${dealerIdx + 1} OF ${n}</div><div class="dw-name">${dEsc(v.name)}</div>
+      <div class="dw-sub">${dEsc(v.vehicle_type)} · ${Number(v.top_speed)} km/h top speed · ${Number(v.power_hp)} HP</div><div class="dw-sub">Acceleration ${Number(v.acceleration)}/100 · Braking ${Number(v.braking)}/100</div>
+      <div class="dw-price">${currencyNGN(price)}</div><span class="dw-qty">${qty} available (shared by all 20 dealerships)</span></div>
+      <button class="dw-nav" data-dw="next" aria-label="Next car" ${n < 2 ? 'disabled' : ''}>›</button></div>
+      <button class="dw-buy${dealerConfirm === v.id && !dealerBusy ? ' confirm' : ''}" data-dw="buy" ${dealerBusy || qty <= 0 || short > 0 ? 'disabled' : ''}>${label}</button>
+      ${dealerError ? `<div class="dw-err">${dEsc(dealerError)}</div>` : ''}</div>`;
+  }
+  dealerEl.innerHTML = `<button class="dw-x" type="button" aria-label="Close">✕</button><div class="dw-eyebrow">GRAND GARAGE DEALERSHIP</div><div class="dw-title">${dEsc(shop.name)}</div>
+    <div class="dw-grid"><div><span>Dealership number</span><b>${dEsc(num)} of ${dealerShops.length}</b></div><div><span>District</span><b>${dEsc(nearestDistrictFor(shop.x, shop.z)[0])}</b></div>
+    <div><span>Location</span><b>${dEsc(dealerStreetName(shop))}</b></div><div><span>Your balance</span><b>${currencyNGN(bal)}</b></div>
+    <div><span>Cars for sale (all dealerships)</span><b>${total}</b></div><div><span>Models available</span><b>${n}</b></div></div>${browse}`;
+}
+
+async function fetchDealerStock() {
+  if (dealerLoading) return;
+  dealerLoading = true;
+  try {
+    const sb = window.tilSupabase;
+    if (!sb || !window.tilGetUserId?.()) throw new Error('Sign in to see the cars for sale.');
+    const { data, error } = await sb.from('til_vehicle_catalog').select('*').eq('active', true).order('name');
+    if (error) throw error;
+    dealerList = (data || []).filter(v => dealerQty(v) > 0);
+    if (dealerIdx >= dealerList.length) dealerIdx = 0;
+    if (dealerConfirm && !dealerList.some(v => v.id === dealerConfirm)) dealerConfirm = null;
+    if (!dealerBusy) dealerError = '';
+  } catch (e) {
+    dealerList = [];
+    dealerError = /relation|does not exist|schema cache/i.test(e.message || '') ? 'The dealership database is not set up yet (run vehicle-dealership-setup.sql).' : (e.message || String(e));
+  } finally {
+    dealerLoading = false; dealerFetchedAt = Date.now();
+    if (dealerShown) renderDealerWindow();
+  }
+}
+
+async function dealerBuy() {
+  const v = dealerList[dealerIdx], shop = dealerShown;
+  if (!v || !shop || dealerBusy) return;
+  if (dealerQty(v) <= 0 || Number(v.price_ngn) > dealerBalance()) { renderDealerWindow(); return; }
+  if (dealerConfirm !== v.id) {   // first tap arms the purchase, second tap confirms (guards against accidental taps)
+    dealerConfirm = v.id; renderDealerWindow();
+    setTimeout(() => { if (dealerConfirm === v.id && !dealerBusy) { dealerConfirm = null; if (dealerShown) renderDealerWindow(); } }, 5000);
+    return;
+  }
+  dealerBusy = true; dealerError = ''; renderDealerWindow();
+  try {
+    const { data, error } = await window.tilSupabase.rpc('til_purchase_vehicle', { p_vehicle_id: v.id, p_dealer_name: shop.name });
+    if (error) throw error;
+    await window.tilRefreshPlayerData?.();
+    dealerBusy = false; hideDealerWindow(); dealerDismissed = shop.id;
+    vehicleSpecs.set(v.id, v);
+    spawnPurchasedVehicle({ id: data?.owned_vehicle_id, name: v.name, vehicle_name: v.name, pin: data?.start_pin, carId: data?.car_id, color: data?.color, catalogId: v.id, specs: v }, shop);
+    toast(`${v.name} bought for ${currencyNGN(v.price_ngn)}, deducted from your balance. Your Car ID and start PIN are in your mail. Press E beside the car to start it.`);
+    fetchDealerCatalogue().catch(() => {});   // refresh the showroom display cars
+    dealerFetchedAt = 0;
+  } catch (e) {
+    dealerBusy = false; dealerConfirm = null;
+    dealerError = /could not find the function|schema cache/i.test(e.message || '') ? 'Car purchases need the latest database update (run vehicle-pin-performance-setup.sql in Supabase).' : (e.message || 'Purchase could not be completed.');
+    await fetchDealerStock();
+    if (dealerShown) renderDealerWindow();
+  }
+}
+
+dealerEl.addEventListener('click', e => {
+  if (!dealerShown) return;
+  if (e.target.closest('.dw-x')) { dealerDismissed = dealerShown.id; hideDealerWindow(); return; }   // stays closed until the player walks away and comes back
+  const b = e.target.closest('[data-dw]'); if (!b || b.disabled) return;
+  if (b.dataset.dw === 'prev' || b.dataset.dw === 'next') {
+    const n = dealerList.length; if (n < 2) return;
+    dealerIdx = (dealerIdx + (b.dataset.dw === 'next' ? 1 : n - 1)) % n; dealerConfirm = null; dealerError = ''; renderDealerWindow();
+  } else if (b.dataset.dw === 'buy') dealerBuy();
+});
+window.addEventListener('til-player-data-loaded', () => { if (dealerShown) renderDealerWindow(); });
+
+function updateDealerWindow() {
+  if (activeVehicle) { if (dealerShown) hideDealerWindow(); return; }
+  let best = null, bd = Infinity;
+  for (const s of dealerShops) { const d = dealerDist(s); if (d < bd) { bd = d; best = s; } }
+  const limit = dealerShown ? DEALER_HIDE : DEALER_SHOW;
+  if (!best || bd > limit) {
+    if (dealerShown) hideDealerWindow();
+    if (!best || bd > DEALER_HIDE) dealerDismissed = null;   // walked away: it may appear again next time
+    return;
+  }
+  if (best.id === dealerDismissed) return;
+  if (dealerShown && dealerShown.id === best.id) { if (Date.now() - dealerFetchedAt > DEALER_REFRESH_MS) fetchDealerStock(); return; }
+  dealerShown = best; dealerIdx = 0; dealerConfirm = null; dealerError = '';
+  renderDealerWindow(); dealerEl.classList.add('show'); fetchDealerStock();
 }
 // ============================================================================
 // CAMERA ADJUST: shift the camera forward / backward, up / down, left / right in every view; the panel hides itself
@@ -4163,6 +4435,7 @@ function animate() {
       districtEl.textContent = n[0];
     }
     updateEntranceWindow();
+    updateDealerWindow();
     updateVehicleActionButton();
     setDay();
   }
@@ -4196,17 +4469,16 @@ function animate() {
 
   if (activeVehicle) {
     player.visible = false;   // the driver is inside the car: never draw (or animate) the character while driving
-    const throttle = forward;
+    const engineOk = activeVehicle.engineOn !== false;   // a car with a PIN does not move until it has been started
+    const throttle = engineOk ? forward : 0;
     // BRAKE: Space, or S while rolling forward / W while reversing. Handbrake (Space) is stronger.
     const handbrake = !!(keys[' '] || keys.space || touchDirs.brake);
     const braking = handbrake || (vehicleSpeed > 1 && forward < 0) || (vehicleSpeed < -1 && forward > 0);
     vehBraking = braking && Math.abs(vehicleSpeed) > 0.3;
-    if (braking) { const dec = Math.min(Math.abs(vehicleSpeed), (handbrake ? 140 : 95) * frameDt); vehicleSpeed -= Math.sign(vehicleSpeed) * dec; }
-    else vehicleSpeed += throttle * 27.5 * frameDt;   // acceleration halved (was 55)
-    vehicleSpeed *= Math.exp(-0.2 * frameDt);   // gentler drag so the doubled top speed can actually be reached (was 0.985 per frame)
-    vehicleSpeed = Math.max(-18, Math.min(110, vehicleSpeed));
+    const P = vehPerf(activeVehicle);   // top speed / acceleration / braking / engine power as set by the admin for this model
+    vehicleSpeed = advanceSpeed(P, vehicleSpeed, throttle, braking, handbrake, frameDt);   // the same function the Admin Portal uses for its preview
     const prevYaw = player.rotation.y;
-    vehSteer += ((-side * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
+    vehSteer += (((engineOk ? -side : 0) * TYRE_LOCK) - vehSteer) * Math.min(1, frameDt * 2.4);   // steering angle follows the key gradually and self-centres on release
     // footprint test: 16 points around the car outline (corners, edges) so thin walls / posts cannot slip between sample points
     const carBlockedAt = (cx, cz, yaw) => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
