@@ -3184,7 +3184,7 @@ vehicleActionButton.style.cssText='position:fixed;left:50%;transform:translateX(
 document.body.appendChild(vehicleActionButton);
 // DRIVING PAD (replaces every walking button while in a car): left = exit / lights / brake, right = accelerate / steer / reverse. Fixed grid, no overlaps.
 const carPad=document.createElement('div');carPad.id='tilCarPad';
-carPad.innerHTML='<div class="cp-left"><div class="cp-steer"><button type="button" data-dir="left" aria-label="Steer left">◀</button><i class="cp-gap"></i><button type="button" data-dir="right" aria-label="Steer right">▶</button></div></div><div class="cp-right"><div class="cp-drive"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div></div>';
+carPad.innerHTML='<div class="cp-left"><div class="cp-steer"><div class="cp-slider" role="slider" aria-label="Steering"><i class="cp-tick"></i><span class="cp-knob"></span></div></div></div><div class="cp-right"><div class="cp-drive"><button type="button" data-dir="up" aria-label="Accelerate">▲</button><button type="button" data-dir="down" aria-label="Reverse">▼</button><button type="button" class="cp-brake">BRAKE</button></div></div>';
 carPad.addEventListener('contextmenu',e=>e.preventDefault());
 document.body.appendChild(carPad);
 // EXIT and LIGHTS live in the right-hand icon column (with PLAYER / MAIL / ALERTS), at the bottom, only while driving.
@@ -3194,12 +3194,20 @@ const vehicleBrakeButton=carPad.querySelector('.cp-brake');
 function placeCarIcons(){const col=document.querySelector('.right-controls');if(col){col.appendChild(vehicleExitButton);col.appendChild(vehicleLightsButton);}}
 vehicleLightsButton.addEventListener('click',()=>{if(activeVehicle)setHeadlights(!headlightsOn);});
 vehicleExitButton.addEventListener('click',()=>{if(activeVehicle)exitVehicle();});
+// STEERING SLIDER: a small rounded box with a circle. Circle in the middle = straight; the further it is pushed to one side, the harder the car steers that way. Let go and it springs back to the centre.
+const steerPad=carPad.querySelector('.cp-slider'),steerKnob=carPad.querySelector('.cp-knob');let steerPtr=null;
+function setSteerKnob(v){v=Math.max(-1,Math.min(1,v));touchDirs.steer=Math.abs(v)<0.08?0:v;const travel=Math.max(0,(steerPad.clientWidth-steerKnob.clientWidth)/2-3);steerKnob.style.transform='translateX('+(v*travel)+'px)';}
+function steerFromEvent(e){const r=steerPad.getBoundingClientRect(),travel=Math.max(1,(r.width-steerKnob.clientWidth)/2-3);setSteerKnob((e.clientX-(r.left+r.width/2))/travel);}
+steerPad.addEventListener('pointerdown',e=>{e.preventDefault();steerPtr=e.pointerId;try{steerPad.setPointerCapture(e.pointerId);}catch(_){}steerKnob.classList.remove('rel');steerFromEvent(e);});
+steerPad.addEventListener('pointermove',e=>{if(e.pointerId===steerPtr)steerFromEvent(e);});
+const steerEnd=e=>{if(e&&e.pointerId!==steerPtr)return;steerPtr=null;steerKnob.classList.add('rel');setSteerKnob(0);};
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])steerPad.addEventListener(ev,steerEnd);
 const holdBtn=(el,key)=>{el.addEventListener('pointerdown',e=>{e.preventDefault();touchDirs[key]=true;try{el.setPointerCapture(e.pointerId);}catch(_){}});for(const ev of ['pointerup','pointerleave','pointercancel','lostpointercapture'])el.addEventListener(ev,()=>{touchDirs[key]=false;});};
 holdBtn(vehicleBrakeButton,'brake');
 carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
 let carUiOn=false;
-function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;}}}
+function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;steerPtr=null;setSteerKnob(0);}}}
 function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
@@ -4777,7 +4785,7 @@ function animate() {
   }
 
   const forward = (keys.w || keys.arrowup || touchDirs.up ? 1 : 0) - (keys.s || keys.arrowdown || touchDirs.down ? 1 : 0);
-  const side = (keys.d || keys.arrowright || touchDirs.right ? 1 : 0) - (keys.a || keys.arrowleft || touchDirs.left ? 1 : 0);
+  const side = Math.max(-1, Math.min(1, (keys.d || keys.arrowright || touchDirs.right ? 1 : 0) - (keys.a || keys.arrowleft || touchDirs.left ? 1 : 0) + (touchDirs.steer || 0)));   // touchDirs.steer = analog steering slider (-1 left .. +1 right)
   const moving = !!(forward || side), running = moving && !!(keys.shift || touchDirs.run);
   netAnim = moving ? (running ? 2 : 1) : 0;
   mp?.update(frameDt);   // other players and their cars: interpolate, animate, update their collision circles

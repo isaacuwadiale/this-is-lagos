@@ -132,7 +132,13 @@ body.in-car #tilCarPad{display:flex}
 #tilCarPad button{border:1px solid rgba(255,255,255,.35);background:rgba(12,42,27,.68);color:#f4fff6;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font:800 12px system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;padding:0;line-height:1.15}
 #tilCarPad button small{display:block;font-size:9px;font-weight:600;opacity:.75}
 /* driving pad: accelerate / reverse + brake at the left, steering at the right; EXIT and LIGHTS join the right-hand icon column */
-#tilCarPad .cp-steer{display:flex;gap:6px}
+#tilCarPad .cp-steer{display:flex}
+#tilCarPad .cp-slider{position:relative;pointer-events:auto;display:flex;align-items:center;justify-content:center;width:clamp(140px,40vw,190px);height:clamp(48px,13vw,58px);border-radius:16px;border:1px solid rgba(255,255,255,.35);background:rgba(12,42,27,.68);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);touch-action:none;-webkit-user-select:none;user-select:none}
+#tilCarPad .cp-slider::before,#tilCarPad .cp-slider::after{position:absolute;top:50%;transform:translateY(-50%);color:rgba(255,255,255,.4);font:800 14px system-ui,sans-serif;pointer-events:none}
+#tilCarPad .cp-slider::before{content:'‹';left:11px}#tilCarPad .cp-slider::after{content:'›';right:11px}
+#tilCarPad .cp-tick{position:absolute;left:50%;top:9px;bottom:9px;width:1px;margin-left:-.5px;background:rgba(255,255,255,.22);pointer-events:none}
+#tilCarPad .cp-knob{display:block;width:clamp(36px,10vw,44px);height:clamp(36px,10vw,44px);border-radius:50%;background:radial-gradient(circle at 35% 30%,#7ee8a6,#16934f 70%);border:2px solid rgba(255,255,255,.85);box-shadow:0 3px 10px rgba(0,0,0,.4);pointer-events:none;will-change:transform}
+#tilCarPad .cp-knob.rel{transition:transform .16s ease-out}
 #tilCarPad .cp-right{align-items:flex-end}
 #tilCarPad .cp-drive{display:flex;flex-direction:column;gap:6px;align-items:stretch}
 #tilCarPad .cp-drive>button{width:clamp(96px,29vw,128px)!important;height:clamp(44px,12vw,54px)!important;font-size:20px!important}
