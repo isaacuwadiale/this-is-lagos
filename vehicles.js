@@ -57,19 +57,20 @@ export function makeLampRig(root, cfg) {
   };
   const lampBox = (w, h, d, hex, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: hex, toneMapped: false })); m.position.set(x, y, z); root.add(m); return m; };
   const heads = [], tails = [], revs = [], sigs = { l: [], r: [] };
-  const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, blending: AD, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, blending: AD, transparent: true, opacity: 0.104, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   const beams = [], pools = [];
   for (const sg of [-1, 1]) {
     // headlight glow + a visible cone of light (fades out along its length)
-    heads.push(halo(0xfff2cf, 0.95, sg * cfg.headX, cfg.headY, cfg.headZ + 0.12));
-    const geo = new THREE.CylinderGeometry(1.55, 0.14, 15, 24, 1, true), pos = geo.attributes.position, col = [];
+    heads.push(halo(0xfff2cf, 0.8, sg * cfg.headX, cfg.headY, cfg.headZ + 0.12));
+    const geo = new THREE.CylinderGeometry(1.55, 0.04, 15, 24, 1, true), pos = geo.attributes.position, col = [];
     for (let i = 0; i < pos.count; i++) { const k = pos.getY(i) > 0 ? 0 : 1; col.push(1.0 * k, 0.94 * k, 0.74 * k); }   // near end bright, far end black = invisible when additive
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const cone = new THREE.Mesh(geo, beamMat); cone.rotation.x = Math.PI / 2 + 0.05; cone.rotation.z = sg * 0.02;
-    cone.position.set(sg * cfg.headX, cfg.headY - 0.35, cfg.headZ + 7.5); cone.visible = false; cone.renderOrder = 19; root.add(cone); beams.push(cone);
+    geo.translate(0, 7.5, 0);                                  // the narrow end is now the pivot point: the beam grows out of the bulb itself
+    const cone = new THREE.Mesh(geo, beamMat); cone.rotation.x = Math.PI / 2 + 0.04;
+    cone.position.set(sg * cfg.headX, cfg.headY, cfg.headZ + 0.04); cone.visible = false; cone.renderOrder = 19; root.add(cone); beams.push(cone);
   }
   // light pool on the road ahead
-  const poolMat = new THREE.MeshBasicMaterial({ map: glow, color: 0xfff0c8, blending: AD, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
+  const poolMat = new THREE.MeshBasicMaterial({ map: glow, color: 0xfff0c8, blending: AD, transparent: true, opacity: 0.17, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16), poolMat); pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.04, cfg.headZ + 9); pool.visible = false; pool.renderOrder = 18; root.add(pool);
   // rear: tail lamps (red), brake glow, reverse lamps (white)
   for (const sg of [-1, 1]) {
@@ -88,7 +89,7 @@ export function makeLampRig(root, cfg) {
   return {
     tailMeshes: tails.filter(t => t.mesh).map(t => t.mesh),
     update({ head = false, brake = false, reverse = false, sigL = false, sigR = false } = {}) {
-      for (const h of heads) { h.visible = head; h.material.opacity = 0.6; }
+      for (const h of heads) { h.visible = head; h.material.opacity = 0.24; }
       for (const b of beams) b.visible = head;
       pool.visible = head;
       for (const t of tails) {
@@ -209,10 +210,20 @@ export function makeGLECoupe(color = 0x234f83) {
 // Adds root.userData.setOccupant(on, driverView) and root.userData.setSteer(angle). `fit` = { scale, x, y, z } to fit smaller cabins.
 export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, y: 0, z: 0 }) {
   // Left-hand drive: the driver sits at local x = +0.4 (see game.js camera). Steering wheel turns with the front wheels.
-  const cabinDark = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85, side: THREE.DoubleSide });
-  const leather = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 0.7 });
-  const liner = new THREE.MeshStandardMaterial({ color: 0x8d8f92, roughness: 0.9, side: THREE.DoubleSide });
-  const wheelLeather = new THREE.MeshStandardMaterial({ color: 0x0e0f11, roughness: 0.6 });
+  const cabinDark = new THREE.MeshStandardMaterial({ color: 0x131417, roughness: 0.85, side: THREE.DoubleSide });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x15100d, roughness: 0.48, metalness: 0.06 });   // very dark leather
+  const liner = new THREE.MeshStandardMaterial({ color: 0x1d1e21, roughness: 0.9, side: THREE.DoubleSide });
+  const wheelLeather = new THREE.MeshStandardMaterial({ color: 0x0b0a0a, roughness: 0.5, metalness: 0.05 });   // dark leather
+  const stitchMat = new THREE.MeshStandardMaterial({ color: 0xd9c9a4, emissive: 0x3a2f1c, roughness: 0.9 });   // contrast thread
+  const stitchGeo = new THREE.BoxGeometry(0.017, 0.0045, 0.004);
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  // stitches: collect little thread dashes along lines (in the space of matrix M), then build ONE instanced mesh
+  const stitchLine = (list, M, a, b) => {
+    const d = b.clone().sub(a), len = d.length(); d.normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(V3(1, 0, 0), d), n = Math.max(2, Math.floor(len / 0.03));
+    for (let i = 0; i < n; i++) list.push(M.clone().multiply(new THREE.Matrix4().compose(a.clone().addScaledVector(d, len * (i + 0.5) / n), q, V3(1, 1, 1))));
+  };
+  const stitchMesh = (list) => { const m = new THREE.InstancedMesh(stitchGeo, stitchMat, list.length); list.forEach((M, i) => m.setMatrixAt(i, M)); m.instanceMatrix.needsUpdate = true; m.frustumCulled = false; return m; };
   const screenMat = new THREE.MeshBasicMaterial({ color: 0x0f3b57 });
   const markerMat = new THREE.MeshBasicMaterial({ color: 0xd0342c });
   const skin = new THREE.MeshStandardMaterial({ color: 0x8d5a3b, roughness: 0.8 });
@@ -225,38 +236,43 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     return m;
   };
   // ---- instrument cluster: tachometer + speedometer face (drawn once on a canvas), live needles and a digital readout ----
-  const makeClusterFace = (dialMax = 250) => {
-    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 384;   // drawn at 2x so the figures stay crisp on phones
-    const c = cv.getContext('2d'); c.scale(2, 2);
+  const makeClusterFace = (dialMax = 120) => {
+    const cv = document.createElement('canvas'); cv.width = 2048; cv.height = 768;   // drawn at 4x so the figures stay sharp on phones
+    const c = cv.getContext('2d'); c.scale(4, 4);
     c.fillStyle = '#02050a'; c.fillRect(0, 0, 512, 192);
     const dial = (cx, cy, r, max, step, minor, fmt, redFrom, title) => {
       const bg = c.createRadialGradient(cx, cy, r * 0.1, cx, cy, r + 8); bg.addColorStop(0, 'rgba(24,78,112,0.70)'); bg.addColorStop(0.75, 'rgba(10,30,46,0.85)'); bg.addColorStop(1, 'rgba(4,10,16,0.95)');
       c.fillStyle = bg; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.fill();
       c.shadowColor = '#46d4ff'; c.shadowBlur = 6; c.strokeStyle = '#8eeaff'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.stroke();
       c.textAlign = 'center'; c.textBaseline = 'middle';
-      const n = Math.round(max / minor);
-      for (let i = 0; i <= n; i++) {
-        const v = i * minor, major = Math.abs(v / step - Math.round(v / step)) < 0.001, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom;
+      const ticks = []; for (let t = 0; t <= max + 1e-6; t += minor) ticks.push(t);
+      if (Math.abs(ticks[ticks.length - 1] - max) > 1e-6) ticks.push(max);   // the scale always ends exactly at the top value
+      let lastMajor = -1e9;
+      for (const v of ticks) {
+        const isEnd = Math.abs(v - max) < 1e-6, major = isEnd || Math.abs(v / step - Math.round(v / step)) < 0.001, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom;
         const r0 = r - (major ? 10 : 5);
-        c.shadowColor = red ? '#ff3a2a' : '#46d4ff'; c.shadowBlur = major ? 5 : 3;
-        c.strokeStyle = red ? '#ff6a58' : '#eafcff'; c.lineWidth = major ? 2.2 : 1.2;
+        c.shadowColor = red ? '#ff3a2a' : '#46d4ff'; c.shadowBlur = major ? 3 : 2;
+        c.strokeStyle = red ? '#ff6a58' : '#eafcff'; c.lineWidth = major ? 2 : 1.1;
         c.beginPath(); c.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); c.lineTo(cx + Math.sin(a) * (r - 2), cy - Math.cos(a) * (r - 2)); c.stroke();
-        if (major) {
+        if (major && (isEnd || v - lastMajor > 0) && !(isEnd && v - lastMajor < step * 0.45 && lastMajor > -1e8 && Math.abs(v / step - Math.round(v / step)) > 0.001)) {
+          lastMajor = v;
           const tx = cx + Math.sin(a) * (r - 22), ty = cy - Math.cos(a) * (r - 22);
           c.font = 'bold 12px "Segoe UI", Arial, sans-serif'; c.fillStyle = red ? '#ffb0a4' : '#f4fdff';
-          c.shadowBlur = 7; c.fillText(fmt(v), tx, ty); c.shadowBlur = 3; c.fillText(fmt(v), tx, ty);
+          c.shadowBlur = 4; c.fillText(fmt(v), tx, ty);
         }
       }
       c.shadowColor = '#46d4ff'; c.shadowBlur = 5; c.fillStyle = '#9eeeff'; c.font = 'bold 9px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + r * 0.45);
       c.shadowBlur = 0;
     };
-    const spStep = dialMax <= 60 ? 10 : dialMax <= 140 ? 20 : 50, spMinor = dialMax <= 60 ? 5 : 10;
+    let spStep = 0; for (const s of [10, 20, 25, 30, 40, 50, 60, 100]) { if (dialMax % s === 0 && dialMax / s >= 4 && dialMax / s <= 8) { spStep = s; break; } }
+    if (!spStep) spStep = dialMax <= 60 ? 10 : dialMax <= 140 ? 20 : 50;
+    const spMinor = spStep <= 10 || spStep === 25 ? 5 : 10;
     dial(130, 96, 80, 8, 1, 0.5, v => String(v), 6.5, 'x1000 rpm');
     dial(382, 96, 80, dialMax, spStep, spMinor, v => String(Math.round(v)), 99999, 'km/h');
-    const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+    const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t;
   };
   const ndl = () => { const geo = new THREE.BoxGeometry(0.005, 0.058, 0.003); geo.translate(0, 0.029, 0); return geo; };
-  let dashL = null, dashR = null, dashHead = null, dashState = {}, dialMax = 250, faceMat = null;
+  let dashL = null, dashR = null, dashHead = null, dashState = {}, dialMax = 120, faceMat = null;
   const DASH_OFF = 0x0d2a14, DASH_ON = 0x3cff70;
   const applyDash = () => { if (dashL) dashL.material.color.setHex(dashState.sigL ? DASH_ON : DASH_OFF); if (dashR) dashR.material.color.setHex(dashState.sigR ? DASH_ON : DASH_OFF); if (dashHead) dashHead.material.color.setHex(dashState.head ? DASH_ON : DASH_OFF); };
   root.userData.setDash = (o = {}) => { dashState = o; applyDash(); };
@@ -288,8 +304,8 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
   const buildInterior = () => {
     const g = new THREE.Group();
     const ventMat = new THREE.MeshStandardMaterial({ color: 0x353a40, roughness: 0.6 });
-    const carpet = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 1, side: THREE.DoubleSide });
-    const trim = new THREE.MeshStandardMaterial({ color: 0x3b4047, roughness: 0.45, metalness: 0.2 });
+    const carpet = new THREE.MeshStandardMaterial({ color: 0x131416, roughness: 1, side: THREE.DoubleSide });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x1f2227, roughness: 0.45, metalness: 0.2 });
     const pedalMetal = new THREE.MeshStandardMaterial({ color: 0xa4abb2, roughness: 0.35, metalness: 0.85 });
     // ---- floor, carpet mat, head-liner (flat front part + two sloping parts under the fastback roof), sun visors, interior mirror ----
     g.add(box(1.48, 0.03, 3.0, carpet, 0, 0.44, -0.05));                         // floor
@@ -374,16 +390,25 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     posePedals();
     // ---- seats: driver (+x), passenger (-x), rear bench ----
     const driver = new THREE.Group();
+    const ST = [], I4 = new THREE.Matrix4();
     const seat = (x, z0, driverSeat) => {
       g.add(box(0.5, 0.12, 0.52, leather, x, 0.56, z0));
       for (const sg of [-1, 1]) g.add(box(0.07, 0.15, 0.5, leather, x + sg * 0.235, 0.63, z0));   // side bolsters
       const back = box(0.5, 0.66, 0.11, leather, x, 0.93, z0 - 0.32); back.rotation.x = -0.12; g.add(back);
+      for (const lx of [-0.12, 0.12]) stitchLine(ST, I4, V3(x + lx, 0.623, z0 - 0.22), V3(x + lx, 0.623, z0 + 0.22));              // cushion seams
+      back.updateMatrix(); for (const lx of [-0.12, 0.12]) stitchLine(ST, back.matrix, V3(lx, -0.28, 0.057), V3(lx, 0.28, 0.057));   // backrest seams
+      stitchLine(ST, back.matrix, V3(-0.2, 0.12, 0.057), V3(0.2, 0.12, 0.057));
       for (const sg of [-1, 1]) { const b = box(0.07, 0.6, 0.12, leather, x + sg * 0.235, 0.93, z0 - 0.30); b.rotation.x = -0.12; g.add(b); }
       (driverSeat ? driver : g).add(box(0.28, 0.16, 0.08, leather, x, 1.33, z0 - 0.36));      // head-rest (the driver's own one is hidden in the driver view so you can look back)
     };
     seat(0.4, 0.0, true); seat(-0.4, -0.1, false);
     g.add(box(1.4, 0.14, 0.5, leather, 0, 0.56, -1.1));
     const rb = box(1.4, 0.62, 0.12, leather, 0, 0.9, -1.38); rb.rotation.x = -0.12; g.add(rb);
+    for (const lx of [-0.45, 0.45]) stitchLine(ST, I4, V3(lx, 0.634, -1.3), V3(lx, 0.634, -0.9));
+    rb.updateMatrix(); for (const lx of [-0.45, -0.15, 0.15, 0.45]) stitchLine(ST, rb.matrix, V3(lx, -0.26, 0.061), V3(lx, 0.26, 0.061));
+    for (const sg of [-1, 1]) for (const [zc, len] of [[0.175, 1.5], [-1.1, 0.9]]) for (const dy of [-0.11, 0.11]) stitchLine(ST, I4, V3(sg * 0.7235, 0.70 + dy, zc - (len - 0.3) / 2), V3(sg * 0.7235, 0.70 + dy, zc + (len - 0.3) / 2));   // door insert seams
+    stitchLine(ST, I4, V3(-0.74, 0.90, 0.6075), V3(0.74, 0.90, 0.6075));                                                          // dash face seam
+    g.add(stitchMesh(ST));
     for (const x of [-0.4, 0, 0.4]) g.add(box(0.28, 0.14, 0.08, leather, x, 1.28, -1.42));    // rear head-rests
     // ---- steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard ----
     const col = new THREE.Group(); col.position.set(0.4, 1.13, 0.42); col.rotation.x = 0.38;
@@ -394,6 +419,11 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     spin.add(box(0.36, 0.035, 0.03, wheelLeather, 0, -0.01, 0));                // cross spoke
     spin.add(box(0.035, 0.17, 0.03, wheelLeather, 0, -0.09, 0));                // lower spoke
     spin.add(box(0.03, 0.05, 0.04, markerMat, 0, 0.185, 0));                    // 12 o'clock marker so the turn is visible
+    { const WS = [], I = new THREE.Matrix4();   // stitched dark leather: thread along the rim and the spokes, on the driver's side
+      for (let i = 0; i < 64; i++) { const t = i / 64 * Math.PI * 2; WS.push(I.clone().multiply(new THREE.Matrix4().compose(V3(Math.cos(t) * 0.185, Math.sin(t) * 0.185, -0.0245), new THREE.Quaternion().setFromAxisAngle(V3(0, 0, 1), t + Math.PI / 2), V3(1, 1, 1)))); }
+      stitchLine(WS, I, V3(-0.17, -0.01, -0.0165), V3(-0.06, -0.01, -0.0165)); stitchLine(WS, I, V3(0.06, -0.01, -0.0165), V3(0.17, -0.01, -0.0165));
+      stitchLine(WS, I, V3(0, -0.04, -0.0165), V3(0, -0.15, -0.0165));
+      const ws = stitchMesh(WS); spin.add(ws); }
     const star = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.006, 6, 18), chrome); star.position.z = -0.03; spin.add(star);
     spin.rotation.z = steerAngle; steerSpin = spin; g.add(col);
     // driver (hidden in the driver's own view)
@@ -444,7 +474,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
   root.userData.setSpeed = (kmh) => { speedKmh = kmh; showSpeed(); };
   // the speedometer scale always ends at the car's own top speed (km/h)
   root.userData.setTopSpeed = (kmh) => {
-    const m = Math.max(20, Math.ceil((Number(kmh) || 250) / 10) * 10);
+    const m = Math.max(20, Math.round(Number(kmh) || 120));
     if (m === dialMax) return;
     dialMax = m; if (faceMat) { if (faceMat.map) faceMat.map.dispose(); faceMat.map = makeClusterFace(dialMax); faceMat.needsUpdate = true; }
   };

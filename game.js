@@ -2846,7 +2846,11 @@ function setHeadlights(on) {
 // ============================================================================
 const vehicleSpecs = new Map();   // catalogue id -> specs row set by the admin
 const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
-function vehPerf(v) { return perfFromSpecs(v?.specs || v?.catalogue); }   // owned car: its model's specs; showroom demo car: the catalogue row
+function vehPerf(v) { const id = v?.catalogId || v?.catalogue?.id; return perfFromSpecs((id && vehicleSpecs.get(id)) || v?.specs || v?.catalogue); }   // the admin's live row for this model wins (top speed, acceleration, braking, power)
+async function refreshSpecs(v) {   // re-read the model's row from the catalogue so what the admin sets IS how the car drives (and what the speedometer shows)
+  const id = v?.catalogId || v?.catalogue?.id, sb = window.tilSupabase; if (!id || !sb) return;
+  try { const { data } = await sb.from('til_vehicle_catalog').select('*').eq('id', id).maybeSingle(); if (data) { vehicleSpecs.set(id, data); if (v.catalogue && v.catalogue.id === id) Object.assign(v.catalogue, data); v.specs = data; } } catch (_) {}
+}   // owned car: its model's specs; showroom demo car: the catalogue row
 async function loadOwnedSpecs() {
   const sb = window.tilSupabase;
   const ids = [...new Set((window.tilPlayerData?.ownedVehicles || []).map(r => r.catalog_vehicle_id).filter(Boolean))];
@@ -4828,6 +4832,7 @@ function animate() {
     const handbrake = !!(keys[' '] || keys.space || touchDirs.brake);
     const braking = handbrake || (vehicleSpeed > 1 && forward < 0) || (vehicleSpeed < -1 && forward > 0);
     vehBraking = handbrake || (braking && Math.abs(vehicleSpeed) > 0.3);   // brake lights stay on for as long as the brake is held, even when stopped
+    if (!activeVehicle._specAt || performance.now() - activeVehicle._specAt > 15000) { activeVehicle._specAt = performance.now(); refreshSpecs(activeVehicle); }   // pick up admin changes on entering and every 15 s
     const P = vehPerf(activeVehicle);   // top speed / acceleration / braking / engine power as set by the admin for this model
     vehicleSpeed = advanceSpeed(P, vehicleSpeed, throttle, braking, handbrake, frameDt);   // the same function the Admin Portal uses for its preview
     const prevYaw = player.rotation.y;
@@ -4899,8 +4904,8 @@ function animate() {
     {
       const fx = Math.sin(yawNow), fz = Math.cos(yawNow), rx = Math.cos(yawNow), rz = -Math.sin(yawNow);
       carBeams.forEach((L, i) => {
-        const sg = i ? 1 : -1, px0 = player.position.x + fx * 2.2 * VEHICLE_SCALE + rx * sg * 0.64 * VEHICLE_SCALE, pz0 = player.position.z + fz * 2.2 * VEHICLE_SCALE + rz * sg * 0.64 * VEHICLE_SCALE;
-        L.position.set(px0, 0.72 * VEHICLE_SCALE, pz0); L.target.position.set(px0 + fx * 60, 0.5, pz0 + fz * 60); L.target.updateMatrixWorld();
+        const sg = i ? 1 : -1, px0 = player.position.x + fx * 2.40 * VEHICLE_SCALE + rx * sg * 0.66 * VEHICLE_SCALE, pz0 = player.position.z + fz * 2.40 * VEHICLE_SCALE + rz * sg * 0.66 * VEHICLE_SCALE;
+        L.position.set(px0, 0.3 + 0.86 * VEHICLE_SCALE, pz0); L.target.position.set(px0 + fx * 60, 0.5, pz0 + fz * 60); L.target.updateMatrixWorld();
         L.intensity = headlightsOn ? 1400 : 0;
       });
     }
