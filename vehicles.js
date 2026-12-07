@@ -57,11 +57,11 @@ export function makeLampRig(root, cfg) {
   };
   const lampBox = (w, h, d, hex, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: hex, toneMapped: false })); m.position.set(x, y, z); root.add(m); return m; };
   const heads = [], tails = [], revs = [], sigs = { l: [], r: [] };
-  const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, blending: AD, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const beamMat = new THREE.MeshBasicMaterial({ vertexColors: true, blending: AD, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   const beams = [], pools = [];
   for (const sg of [-1, 1]) {
     // headlight glow + a visible cone of light (fades out along its length)
-    heads.push(halo(0xfff2cf, 1.5, sg * cfg.headX, cfg.headY, cfg.headZ + 0.12));
+    heads.push(halo(0xfff2cf, 0.95, sg * cfg.headX, cfg.headY, cfg.headZ + 0.12));
     const geo = new THREE.CylinderGeometry(1.55, 0.14, 15, 24, 1, true), pos = geo.attributes.position, col = [];
     for (let i = 0; i < pos.count; i++) { const k = pos.getY(i) > 0 ? 0 : 1; col.push(1.0 * k, 0.94 * k, 0.74 * k); }   // near end bright, far end black = invisible when additive
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -69,7 +69,7 @@ export function makeLampRig(root, cfg) {
     cone.position.set(sg * cfg.headX, cfg.headY - 0.35, cfg.headZ + 7.5); cone.visible = false; cone.renderOrder = 19; root.add(cone); beams.push(cone);
   }
   // light pool on the road ahead
-  const poolMat = new THREE.MeshBasicMaterial({ map: glow, color: 0xfff0c8, blending: AD, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
+  const poolMat = new THREE.MeshBasicMaterial({ map: glow, color: 0xfff0c8, blending: AD, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16), poolMat); pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.04, cfg.headZ + 9); pool.visible = false; pool.renderOrder = 18; root.add(pool);
   // rear: tail lamps (red), brake glow, reverse lamps (white)
   for (const sg of [-1, 1]) {
@@ -88,7 +88,7 @@ export function makeLampRig(root, cfg) {
   return {
     tailMeshes: tails.filter(t => t.mesh).map(t => t.mesh),
     update({ head = false, brake = false, reverse = false, sigL = false, sigR = false } = {}) {
-      for (const h of heads) { h.visible = head; h.material.opacity = 1; }
+      for (const h of heads) { h.visible = head; h.material.opacity = 0.6; }
       for (const b of beams) b.visible = head;
       pool.visible = head;
       for (const t of tails) {
@@ -225,53 +225,56 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     return m;
   };
   // ---- instrument cluster: tachometer + speedometer face (drawn once on a canvas), live needles and a digital readout ----
-  const makeClusterFace = () => {
+  const makeClusterFace = (dialMax = 250) => {
     const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 384;   // drawn at 2x so the figures stay crisp on phones
     const c = cv.getContext('2d'); c.scale(2, 2);
     c.fillStyle = '#02050a'; c.fillRect(0, 0, 512, 192);
-    const dial = (cx, cy, r, max, step, fmt, redFrom, title) => {
-      // lit dial backing
+    const dial = (cx, cy, r, max, step, minor, fmt, redFrom, title) => {
       const bg = c.createRadialGradient(cx, cy, r * 0.1, cx, cy, r + 8); bg.addColorStop(0, 'rgba(24,78,112,0.70)'); bg.addColorStop(0.75, 'rgba(10,30,46,0.85)'); bg.addColorStop(1, 'rgba(4,10,16,0.95)');
       c.fillStyle = bg; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.fill();
-      c.shadowColor = '#46d4ff'; c.shadowBlur = 10; c.strokeStyle = '#8eeaff'; c.lineWidth = 2.5; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.stroke();
+      c.shadowColor = '#46d4ff'; c.shadowBlur = 6; c.strokeStyle = '#8eeaff'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, r + 6, 0, Math.PI * 2); c.stroke();
       c.textAlign = 'center'; c.textBaseline = 'middle';
-      for (let v = 0; v <= max + 0.001; v += step / 2) {
-        const major = Math.abs(v % step) < 0.001, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom;
-        const r0 = r - (major ? 17 : 9);
-        c.shadowColor = red ? '#ff3a2a' : '#46d4ff'; c.shadowBlur = major ? 9 : 6;
-        c.strokeStyle = red ? '#ff6a58' : '#eafcff'; c.lineWidth = major ? 3.6 : 2;
+      const n = Math.round(max / minor);
+      for (let i = 0; i <= n; i++) {
+        const v = i * minor, major = Math.abs(v / step - Math.round(v / step)) < 0.001, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom;
+        const r0 = r - (major ? 10 : 5);
+        c.shadowColor = red ? '#ff3a2a' : '#46d4ff'; c.shadowBlur = major ? 5 : 3;
+        c.strokeStyle = red ? '#ff6a58' : '#eafcff'; c.lineWidth = major ? 2.2 : 1.2;
         c.beginPath(); c.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); c.lineTo(cx + Math.sin(a) * (r - 2), cy - Math.cos(a) * (r - 2)); c.stroke();
         if (major) {
-          const tx = cx + Math.sin(a) * (r - 32), ty = cy - Math.cos(a) * (r - 32);
-          c.font = 'bold 20px "Segoe UI", Arial, sans-serif'; c.fillStyle = red ? '#ffb0a4' : '#f4fdff';
-          c.shadowBlur = 12; c.fillText(fmt(v), tx, ty); c.shadowBlur = 5; c.fillText(fmt(v), tx, ty);   // drawn twice = brighter glow
+          const tx = cx + Math.sin(a) * (r - 22), ty = cy - Math.cos(a) * (r - 22);
+          c.font = 'bold 12px "Segoe UI", Arial, sans-serif'; c.fillStyle = red ? '#ffb0a4' : '#f4fdff';
+          c.shadowBlur = 7; c.fillText(fmt(v), tx, ty); c.shadowBlur = 3; c.fillText(fmt(v), tx, ty);
         }
       }
-      c.shadowColor = '#46d4ff'; c.shadowBlur = 8; c.fillStyle = '#9eeeff'; c.font = 'bold 13px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + r * 0.42);
+      c.shadowColor = '#46d4ff'; c.shadowBlur = 5; c.fillStyle = '#9eeeff'; c.font = 'bold 9px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + r * 0.45);
       c.shadowBlur = 0;
     };
-    dial(130, 96, 80, 8, 1, v => String(v), 6.5, 'x1000 rpm');
-    dial(382, 96, 80, 120, 20, v => String(v), 999, 'km/h');
+    const spStep = dialMax <= 60 ? 10 : dialMax <= 140 ? 20 : 50, spMinor = dialMax <= 60 ? 5 : 10;
+    dial(130, 96, 80, 8, 1, 0.5, v => String(v), 6.5, 'x1000 rpm');
+    dial(382, 96, 80, dialMax, spStep, spMinor, v => String(Math.round(v)), 99999, 'km/h');
     const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
   };
-  const ndl = () => { const geo = new THREE.BoxGeometry(0.0065, 0.060, 0.003); geo.translate(0, 0.030, 0); return geo; };
-  let dashL = null, dashR = null, dashState = {};
+  const ndl = () => { const geo = new THREE.BoxGeometry(0.005, 0.058, 0.003); geo.translate(0, 0.029, 0); return geo; };
+  let dashL = null, dashR = null, dashHead = null, dashState = {}, dialMax = 250, faceMat = null;
   const DASH_OFF = 0x0d2a14, DASH_ON = 0x3cff70;
-  const applyDash = () => { if (dashL) dashL.material.color.setHex(dashState.sigL ? DASH_ON : DASH_OFF); if (dashR) dashR.material.color.setHex(dashState.sigR ? DASH_ON : DASH_OFF); };
+  const applyDash = () => { if (dashL) dashL.material.color.setHex(dashState.sigL ? DASH_ON : DASH_OFF); if (dashR) dashR.material.color.setHex(dashState.sigR ? DASH_ON : DASH_OFF); if (dashHead) dashHead.material.color.setHex(dashState.head ? DASH_ON : DASH_OFF); };
   root.userData.setDash = (o = {}) => { dashState = o; applyDash(); };
   let interior = null, occupied = false, steerSpin = null, steerAngle = 0, speedNeedle = null, tachNeedle = null, digiCtx = null, digiTex = null, lastShown = -1, speedKmh = 0;
   const showSpeed = () => {
     if (!interior || !speedNeedle) return;
-    speedNeedle.rotation.z = (Math.min(1, speedKmh / 120) * 270 - 135) * Math.PI / 180;       // clockwise as seen by the driver
-    const gear = Math.min(5, Math.floor(speedKmh / 24)), rpm = 0.9 + ((speedKmh - gear * 24) / 24) * 3.0 + gear * 0.2;
-    tachNeedle.rotation.z = (Math.min(1, rpm / 8) * 270 - 135) * Math.PI / 180;
+    speedNeedle.rotation.z = (Math.min(1, speedKmh / dialMax) * 270 - 135) * Math.PI / 180;       // clockwise as seen by the driver; full scale = the car's top speed
+    // rev counter: six gears spread over the speed range, so it climbs to the red zone at top speed; pressing the accelerator also lifts it
+    const span = dialMax / 6, gear = Math.min(5, Math.floor(speedKmh / span)), f = Math.min(1, (speedKmh - gear * span) / span);
+    let rpm = (speedKmh < 1 ? 0.85 : 1.5 + f * 6.0) + throttleCur * (speedKmh < 1 ? 3.0 : 0.6);
+    tachNeedle.rotation.z = (Math.min(1, Math.min(8, rpm) / 8) * 270 - 135) * Math.PI / 180;
     const r = Math.round(speedKmh);
     if (r !== lastShown) {
       lastShown = r;
       digiCtx.fillStyle = '#02050a'; digiCtx.fillRect(0, 0, 128, 48);
       digiCtx.shadowColor = '#46d4ff'; digiCtx.shadowBlur = 8;
-      digiCtx.fillStyle = '#b4f2ff'; digiCtx.font = 'bold 30px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
-      digiCtx.fillStyle = '#8fe3ff'; digiCtx.font = 'bold 11px sans-serif'; digiCtx.fillText('km/h', 64, 40); digiCtx.shadowBlur = 0;
+      digiCtx.fillStyle = '#b4f2ff'; digiCtx.font = 'bold 18px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
+      digiCtx.fillStyle = '#8fe3ff'; digiCtx.font = 'bold 7px sans-serif'; digiCtx.fillText('km/h', 64, 38); digiCtx.shadowBlur = 0;
       digiTex.needsUpdate = true;
     }
   };
@@ -334,7 +337,8 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     // (no housing box: the speedometer stands alone so nothing frames or covers it)
     const cl = new THREE.Group(); cl.position.set(0.4, 1.065, 0.60); cl.rotation.x = 0.2; cl.scale.setScalar(0.66); g.add(cl);
     const bezel = box(0.44, 0.17, 0.01, wheelLeather, 0, 0, 0.007); cl.add(bezel);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), new THREE.MeshBasicMaterial({ map: makeClusterFace(), toneMapped: false }));
+    faceMat = new THREE.MeshBasicMaterial({ map: makeClusterFace(dialMax), toneMapped: false });
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.15), faceMat);
     face.rotation.y = Math.PI; cl.add(face);                                    // faces the driver (-z)
     const nMat = new THREE.MeshBasicMaterial({ color: 0xff5a36, toneMapped: false });
     tachNeedle = new THREE.Mesh(ndl(), nMat); tachNeedle.position.set((0.5 - 130 / 512) * 0.40, 0, -0.004); cl.add(tachNeedle);
@@ -346,8 +350,16 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     // turn-signal indicator arrows between the two dials (green, blink with the signal lamps outside)
     const arrowShape = new THREE.Shape(); [[0.021, 0], [0.002, 0.019], [0.002, 0.008], [-0.021, 0.008], [-0.021, -0.008], [0.002, -0.008], [0.002, -0.019]].forEach(([x, y], i) => i ? arrowShape.lineTo(x, y) : arrowShape.moveTo(x, y));
     const arrowGeo = new THREE.ShapeGeometry(arrowShape);
-    const mkArrow = (x, flip) => { const m = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: DASH_OFF, toneMapped: false, side: THREE.DoubleSide })); m.rotation.y = Math.PI; m.scale.x = flip ? -1 : 1; m.position.set(x, 0.047, -0.004); cl.add(m); return m; };
-    dashL = mkArrow(0.029, true); dashR = mkArrow(-0.029, false); applyDash();
+    const mkArrow = (x, flip) => { const m = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: DASH_OFF, toneMapped: false, side: THREE.DoubleSide })); m.rotation.y = Math.PI; m.scale.set(flip ? -0.6 : 0.6, 0.6, 1); m.position.set(x, 0.047, -0.004); cl.add(m); return m; };
+    dashL = mkArrow(0.026, true); dashR = mkArrow(-0.026, false);
+    // headlamp indicator (green lamp symbol) between the two arrows
+    const hc = document.createElement('canvas'); hc.width = hc.height = 64; const hx = hc.getContext('2d');
+    hx.fillStyle = '#fff'; hx.strokeStyle = '#fff'; hx.lineWidth = 5; hx.lineCap = 'round';
+    hx.beginPath(); hx.moveTo(34, 14); hx.bezierCurveTo(52, 14, 52, 50, 34, 50); hx.closePath(); hx.fill();
+    for (const y of [18, 32, 46]) { hx.beginPath(); hx.moveTo(26, y); hx.lineTo(8, y); hx.stroke(); }
+    const hTex = new THREE.CanvasTexture(hc); if (THREE.SRGBColorSpace) hTex.colorSpace = THREE.SRGBColorSpace;
+    dashHead = new THREE.Mesh(new THREE.PlaneGeometry(0.022, 0.022), new THREE.MeshBasicMaterial({ map: hTex, color: DASH_OFF, transparent: true, toneMapped: false }));
+    dashHead.rotation.y = Math.PI; dashHead.position.set(0, 0.047, -0.004); cl.add(dashHead); applyDash();
     // ---- pedals in the driver's footwell (left-hand drive: brake under the wheel, accelerator to its right = -x) ----
     const makePedal = (x, padW, padH) => {
       const pv = new THREE.Group(); pv.position.set(x, 0.80, 0.56); pv.rotation.x = PEDAL_REST;
@@ -430,6 +442,12 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
   };
   // speed in km/h: moves the speedometer and tachometer needles and the digital readout
   root.userData.setSpeed = (kmh) => { speedKmh = kmh; showSpeed(); };
+  // the speedometer scale always ends at the car's own top speed (km/h)
+  root.userData.setTopSpeed = (kmh) => {
+    const m = Math.max(20, Math.ceil((Number(kmh) || 250) / 10) * 10);
+    if (m === dialMax) return;
+    dialMax = m; if (faceMat) { if (faceMat.map) faceMat.map.dispose(); faceMat.map = makeClusterFace(dialMax); faceMat.needsUpdate = true; }
+  };
   // where the driver's eyes are (car-local metres, already adjusted for `fit`) so the driver camera sits right in any car
   root.userData.eye = [0.4 * fit.scale + fit.x, 1.40 * fit.scale + fit.y, 0.04 * fit.scale + fit.z];
 }

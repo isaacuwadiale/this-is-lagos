@@ -2800,6 +2800,7 @@ function makeVehicleVisual(color = 0x234f83, scale = 1, vehicleName = '') {
     root.userData.setSteer = gle.userData.setSteer;
     root.userData.setSpeed = gle.userData.setSpeed;
     root.userData.setPedals = gle.userData.setPedals;
+    root.userData.setTopSpeed = gle.userData.setTopSpeed;
     root.userData.eye = gle.userData.eye;
     root.userData.realisticModelLoaded = true;
   } else {
@@ -3134,6 +3135,7 @@ function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps 
   }
   u.setOccupant?.(!final, false);
   u.setSteer?.((e.s || 0) * (WHEEL_LOCK / TYRE_LOCK));
+  u.setTopSpeed?.(vehPerf(car).topKmh);
   u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
   u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3, ...sigLit(e.g || 0) });
 }
@@ -4887,6 +4889,7 @@ function animate() {
     }
     activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
     activeVehicle.root.userData.setPedals?.(!braking && throttle > 0 && vehicleSpeed > -1 || (throttle < 0 && vehicleSpeed < 1 && !braking) ? 1 : 0, braking ? 1 : 0);   // accelerator / brake pedals move with the keys
+    activeVehicle.root.userData.setTopSpeed?.(P.topKmh);   // speedometer scale = this car's top speed
     activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
     activeVehicle.root.userData.setSteer?.(vehSteer * (WHEEL_LOCK / TYRE_LOCK));   // steering wheel: 360 degrees each way when the tyres are at 30 degrees
     // lamps: headlights (H), brake lights (braking), reverse lamps
