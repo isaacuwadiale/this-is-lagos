@@ -6,7 +6,8 @@ import { makeGLECoupe, attachCabin, makeLampRig, GLE_DIMENSIONS } from './vehicl
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { circleVsAabb, circleVsCircle, circleVsObb, obbVsAabb, obbVsObb, obbVsCircle } from './collision.js';   // shape-based collision (see collision.js)
 import { createMultiplayer } from './multiplayer.js';   // shared online world (see multiplayer.js)
-import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';   // admin-set top speed / acceleration / braking / engine power
+import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';
+import { createBusSystem } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
@@ -1741,6 +1742,16 @@ const tlLampMeshes = new Set();                                   // lamp + arro
 let tlStage = -1;
 // phase tables: [state of group 0, arrow of group 0, state of group 1, arrow of group 1, stage id]; state 0 red, 1 amber, 2 green
 // crossroads: group 0 = roads along z, group 1 = roads along x.  T-junctions: group 0 = through road, group 1 = the stem.
+// ---- shared world clock (seconds): the traffic lights AND the BRT buses run on it, so every player sees the same lights and the same buses.
+// It is the device clock corrected by the web server's clock (one tiny request at start), so a wrong phone clock does not matter.
+let tilClockOffset = 0;
+const tilClock = () => (Date.now() + tilClockOffset) / 1000;
+(async () => {
+  try {
+    const t0 = Date.now(), r = await fetch(location.href.split('#')[0], { method: 'HEAD', cache: 'no-store' }), t1 = Date.now(), d = Date.parse(r.headers.get('date') || '');
+    if (d) tilClockOffset = (d + 500 + (t1 - t0) / 2) - t1;   // the Date header is whole seconds: +0.5 s is the average, half the round trip is the delay
+  } catch (_) { /* offline / local file: the device clock is used */ }
+})();
 function tlCross(t) {
   if (t < 4) return [0, 1, 0, 0, 0];
   if (t < 12) return [2, 0, 0, 0, 1];
@@ -1754,10 +1765,10 @@ function tlTee(t) {
   if (t < 10) return [0, 0, 2, 0, 1];
   if (t < 13) return [0, 0, 1, 0, 2];
   if (t < 17) return [0, 1, 0, 0, 3];
-  if (t < 25) return [2, 0, 0, 0, 4];
+  if (t < 27) return [2, 0, 0, 0, 4];   // was 25: the T-junction cycle is now 30 s like the crossroads, so buses can keep an exact 4-minute rhythm
   return [1, 0, 0, 0, 5];
 }
-function tlStates(now = performance.now() / 1000) { return [tlCross(now % 30), tlTee(now % 28)]; }   // index = junction type (0 crossroads, 1 T)
+function tlStates(now = tilClock()) { return [tlCross(now % 30), tlTee(now % 30)]; }   // index = junction type (0 crossroads, 1 T)
 function tlColour(mesh, snap) {
   const meta = mesh.userData.tlMeta, arrow = mesh.userData.tlArrow;
   for (let i = 0; i < meta.length; i++) {
@@ -4945,6 +4956,7 @@ function animate() {
 
   updateStreamedChunks();
   pumpChunks(IS_MOBILE ? 3 : 6, 1);
+  busSystem.update();
   updateTrafficLights();
   updateCamera();
   if (!contextLost) renderer.render(scene, camera);
@@ -4981,6 +4993,18 @@ updateStreamedChunks(true);
 pumpChunks(0, 30);       // first jobs immediately, the rest are spread across frames
 setDay();
 updateCamera();
+// ---- BRT buses: planned in the background (a few ms per frame), then drawn for every player from the shared clock
+const busSystem = createBusSystem({
+  scene, now: tilClock, player, IS_MOBILE, VEHICLE_SCALE,
+  isDark: () => Math.max(0, Math.sin(((worldMinutes / 60 - 6) / 12) * Math.PI)) < 0.3,   // dusk / night: headlights on
+  S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
+  blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
+  onRouteReady: r => toast(`${r.name} (${r.colorName}) is running: a bus every 4 min at each of its ${r.stops.length} stops`)
+});
+busSystem.start();
+// Console helpers for testing:  tilBuses.go(10, 3) -> jump to stop #3 of BUS 10;  tilBuses.describe() -> route facts
+window.tilBuses = busSystem;
+busSystem.go = (routeId = 10, k = 0) => { const p = busSystem.stopPosition(routeId, k); if (!p) return 'routes are still being planned, try again in a few seconds'; player.position.set(p.x, 0, p.z); return p.stop; };
 animate();
 
 window.addEventListener('resize', () => {
