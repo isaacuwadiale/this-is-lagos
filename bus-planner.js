@@ -309,6 +309,38 @@ export function* planRouteSteps(spec, env) {
 }
 export function planRoute(spec, env) { const g = planRouteSteps(spec, env); for (;;) { const r = g.next(); if (r.done) return r.value; } }
 
+// ---------------------------------------------------------------- planning helpers used by the offline network planner and by the game
+export { combCycle, buildLoop, prepare, simulate, MAX_V, MIN_V };
+function packRoute(spec, P, r, cyc, vc, h0) {
+  return { id: spec.id, name: spec.name, color: spec.color, fleet: spec.fleet, phase: spec.phase || 0, T: spec.fleet * HEADWAY, L: P.L, X: P.rs.X, Z: P.rs.Z, N: P.rs.N, ds: P.rs.ds, s0: P.s0,
+    stops: P.stops, holds: P.holds, passes: P.passes, ind: P.ind, S: r.S, V: r.V, F: r.F, D: r.D, vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
+}
+// Fit one loop into fleet x 4 minutes: slowest cruise speed that finishes in time, then tiny extra holds to use up the spare seconds.
+export function fitRoute(spec, env, cyc, P) {
+  const T = spec.fleet * HEADWAY, phase = spec.phase || 0;
+  P = P || prepare(env, cyc); if (!P) return null;
+  if (simulate(env, P, MAX_V, T, phase, false).L > T - 20) return null;
+  let lo = MIN_V, hi = MAX_V, vc;
+  if (simulate(env, P, lo, T, phase, false).L <= T) vc = lo;
+  else { for (let it = 0; it < 24; it++) { const mid = (lo + hi) / 2; if (simulate(env, P, mid, T, phase, false).L <= T) hi = mid; else lo = mid; } vc = hi; }
+  let hl = 0, hh = 12;
+  for (let it = 0; it < 12; it++) { const mid = (hl + hh) / 2; if (simulate(env, P, vc, T, phase, false, mid).L <= T) hl = mid; else hh = mid; }
+  const r = simulate(env, P, vc, T, phase, true, hl);
+  return r.S ? packRoute(spec, P, r, cyc, vc, hl) : null;
+}
+// Rebuild a route from saved data (loop + cruise speed + hold): one simulation, no search. Returns null if the roads no longer match.
+export function routeFromData(spec, env) {
+  const cyc = spec.cycle, T = spec.fleet * HEADWAY;
+  for (let k = 0; k < cyc.length; k++) { const a = cyc[k], b = cyc[(k + 1) % cyc.length], d = dirOf(a, b); if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) !== 1) return null; const [ax, g, c] = blk(a[0], a[1], d); if (!env.blockOpen(ax, g, c)) return null; }
+  const P = prepare(env, cyc); if (!P) return null;
+  // the saved numbers are rounded: if the lap comes out a hair too long, shorten the extra hold, then speed up a touch
+  for (const [vc, hold] of [[spec.vc, spec.hold || 0], [spec.vc, (spec.hold || 0) / 2], [spec.vc, 0], [spec.vc * 1.004, 0], [spec.vc * 1.012, 0]]) {
+    const r = simulate(env, P, vc, T, spec.phase || 0, true, hold);
+    if (r.S) return packRoute(spec, P, r, cyc, vc, hold);
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- reading the timetable
 export function stateAt(route, m, now) {   // bus number m of the route at absolute time `now` (seconds)
   const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, f = tau / DT, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;

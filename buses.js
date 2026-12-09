@@ -6,14 +6,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { planRouteSteps, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.js';
+import { routeFromData, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.js';
+import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 
 export const BUS_DIMENSIONS = { length: 12.84, width: 2.55, height: 3.4 };   // metres: length = 2.6 x the GLE coupe (4.94 m)
 
-// ---------------------------------------------------------------- routes (step 1: one test route)
-export const BUS_ROUTES = [
-  { id: 10, name: 'BUS 10', colorName: 'Blue', color: 0x1f5fd6, fleet: 12, anchor: { i: -8, j: -8 }, hint: { W: 7, H: 16, dx: 1, dy: -1 } }   // hint = the loop found by the planner; tried first (falls back to a full search if the roads ever change)
+// ---------------------------------------------------------------- colours: BUS 10-29 are one solid colour, BUS 30-49 are two-tone (body + roof band)
+// [name, body colour, roof/band colour]. Players tell lines apart by number AND colour.
+export const BUS_COLOURS = [
+  ['Blue', 0x1f5fd6], ['Yellow', 0xf2c500], ['Red', 0xd63031], ['Green', 0x2e9e4f], ['Orange', 0xf08a24], ['Purple', 0x7b4fc9], ['Teal', 0x14a5a5], ['Pink', 0xec6fa8], ['Brown', 0x8a5a3c], ['Lime', 0x9acd32],
+  ['Navy', 0x1b2a6b], ['Magenta', 0xc2278f], ['Cyan', 0x21b6e6], ['Grey', 0x7b8794], ['Maroon', 0x8e1f2f], ['Olive', 0x7a8b2d], ['Gold', 0xc9a227], ['Indigo', 0x4338ca], ['Coral', 0xff6f61], ['Mint', 0x5fd3a5],
+  ['Blue-White', 0x1f5fd6, 0xf4f6f8], ['Red-White', 0xd63031, 0xf4f6f8], ['Green-White', 0x2e9e4f, 0xf4f6f8], ['Orange-White', 0xf08a24, 0xf4f6f8], ['Purple-White', 0x7b4fc9, 0xf4f6f8], ['Teal-White', 0x14a5a5, 0xf4f6f8], ['Pink-White', 0xec6fa8, 0xf4f6f8], ['Brown-White', 0x8a5a3c, 0xf4f6f8], ['Navy-White', 0x1b2a6b, 0xf4f6f8], ['Maroon-White', 0x8e1f2f, 0xf4f6f8],
+  ['Blue-Yellow', 0x1f5fd6, 0xf2c500], ['Red-Yellow', 0xd63031, 0xf2c500], ['Green-Yellow', 0x2e9e4f, 0xf2c500], ['Purple-Yellow', 0x7b4fc9, 0xf2c500], ['Teal-Yellow', 0x14a5a5, 0xf2c500], ['Navy-Orange', 0x1b2a6b, 0xf08a24], ['Black-Yellow', 0x20242a, 0xf2c500], ['Black-White', 0x20242a, 0xf4f6f8], ['Grey-Orange', 0x7b8794, 0xf08a24], ['Green-Orange', 0x2e9e4f, 0xf08a24]
 ];
+// BUS 10 is Blue (12 buses), BUS 11 is Yellow (16 buses), and so on: the route number picks the colour.
+export const BUS_ROUTES = BUS_ROUTE_DATA.map(d => { const c = BUS_COLOURS[(d.id - 10) % BUS_COLOURS.length]; return { ...d, name: 'BUS ' + d.id, colorName: c[0], color: c[1], color2: c[2] || c[1], cycle: d.loop.reduce((a, v, i) => { if (i % 2 === 0) a.push([v]); else a[a.length - 1].push(v); return a; }, []) }; });
 
 // ---------------------------------------------------------------- the bus model (built once, shared by every bus)
 let SHARED = null;
@@ -21,13 +28,13 @@ function sharedParts() {
   if (SHARED) return SHARED;
   const L = BUS_DIMENSIONS.length / 2, HW = BUS_DIMENSIONS.width / 2;
   const make = () => ({ g: [] });
-  const body = make(), white = make(), dark = make(), glass = make(), floor = make(), seat = make(), chrome = make();
+  const bodyLow = make(), body = make(), white = make(), dark = make(), glass = make(), floor = make(), seat = make(), chrome = make();
   const B = (set, w, h, d, x, y, z, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); set.g.push(g); };
   const DOORS = [2.5, -2.5], DW = 1.5;                                         // door centres (z) and opening width; doors are on the RIGHT side (x < 0)
   // lower skirts
-  B(body, 0.12, 0.75, 12.5, HW - 0.06, 0.8, 0);
+  B(bodyLow, 0.12, 0.75, 12.5, HW - 0.06, 0.8, 0);
   const segs = [[-6.2, -3.25], [-1.75, 1.75], [3.25, 6.2]];
-  for (const [a, b] of segs) B(body, 0.12, 0.75, b - a, -HW + 0.06, 0.8, (a + b) / 2);
+  for (const [a, b] of segs) B(bodyLow, 0.12, 0.75, b - a, -HW + 0.06, 0.8, (a + b) / 2);
   // upper band above the windows + roof
   B(body, 0.12, 0.36, 12.5, HW - 0.06, 3.08, 0); B(body, 0.12, 0.36, 12.5, -HW + 0.06, 3.08, 0);
   B(body, 2.5, 0.12, 12.6, 0, 3.2, 0);
@@ -36,8 +43,8 @@ function sharedParts() {
   for (const z of [-5.5, -4.4, -0.8, 0.6, 4.2, 5.3]) B(body, 0.14, 1.7, 0.1, -HW + 0.07, 2.05, z);
   for (const z of DOORS) { B(body, 0.14, 0.14, DW + 0.1, -HW + 0.07, 2.95, z); }      // header above each door
   // nose and tail
-  B(body, 2.55, 1.0, 0.3, 0, 0.9, L - 0.15); B(body, 2.5, 0.42, 0.3, 0, 3.05, L - 0.4);
-  B(body, 2.55, 1.0, 0.3, 0, 0.9, -L + 0.15); B(body, 2.5, 0.42, 0.3, 0, 3.05, -L + 0.4);
+  B(bodyLow, 2.55, 1.0, 0.3, 0, 0.9, L - 0.15); B(body, 2.5, 0.42, 0.3, 0, 3.05, L - 0.4);
+  B(bodyLow, 2.55, 1.0, 0.3, 0, 0.9, -L + 0.15); B(body, 2.5, 0.42, 0.3, 0, 3.05, -L + 0.4);
   // white trim line and roof air-conditioning pods
   B(white, 0.13, 0.08, 12.4, HW - 0.06, 1.2, 0); B(white, 0.13, 0.08, 12.4, -HW + 0.06, 1.2, 0);
   B(white, 1.6, 0.16, 2.6, 0, 3.34, 2.2); B(white, 1.6, 0.16, 2.6, 0, 3.34, -2.4);
@@ -58,7 +65,7 @@ function sharedParts() {
   const merged = set => { const g = mergeGeometries(set.g); set.g.forEach(x => x.dispose()); return g; };
   const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.1, ...o });
   SHARED = {
-    geo: { body: merged(body), white: merged(white), dark: merged(dark), glass: merged(glass), floor: merged(floor), seat: merged(seat), chrome: merged(chrome) },
+    geo: { bodyLow: merged(bodyLow), body: merged(body), white: merged(white), dark: merged(dark), glass: merged(glass), floor: merged(floor), seat: merged(seat), chrome: merged(chrome) },
     mat: {
       white: mat(0xeceff1), dark: mat(0x16191d, { roughness: 0.8 }), floor: mat(0x4b5059, { roughness: 0.9 }), seat: mat(0x2b3a5c, { roughness: 0.9 }), chrome: mat(0xc3c9d0, { roughness: 0.25, metalness: 0.85 }),
       glass: new THREE.MeshStandardMaterial({ color: 0x86aebf, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.34, depthWrite: false }),
@@ -68,27 +75,30 @@ function sharedParts() {
     wheelGeo: (() => { const g = new THREE.CylinderGeometry(0.5, 0.5, 0.34, 18); g.rotateZ(Math.PI / 2); return g; })(),
     hubGeo: (() => { const g = new THREE.CylinderGeometry(0.28, 0.28, 0.36, 10); g.rotateZ(Math.PI / 2); return g; })(),
     doorGeo: new THREE.BoxGeometry(0.05, 2.3, 0.74),
-    signFront: new THREE.PlaneGeometry(1.7, 0.32), signSide: new THREE.PlaneGeometry(1.7, 0.3),
+    signFront: new THREE.PlaneGeometry(2.2, 0.41), signSide: new THREE.PlaneGeometry(2.0, 0.37),
     lampGeo: new THREE.BoxGeometry(0.42, 0.18, 0.06)
   };
   return SHARED;
 }
 
-function textureForRoute(r) {   // the destination board: route number on the route's colour
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-  const c = cv.getContext('2d'), col = new THREE.Color(r.color), lum = 0.299 * col.r + 0.587 * col.g + 0.114 * col.b, fg = lum > 0.62 ? '#10151c' : '#ffffff';
-  c.fillStyle = '#0b0f14'; c.fillRect(0, 0, 256, 64);
-  c.fillStyle = '#' + col.getHexString(); c.fillRect(4, 4, 248, 56);
-  c.fillStyle = fg; c.font = 'bold 44px system-ui, Arial, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(String(r.id), 18, 34);
-  c.font = 'bold 20px system-ui, Arial, sans-serif'; c.fillText('BRT', 100, 22); c.font = '16px system-ui, Arial, sans-serif'; c.fillText(r.colorName ? r.colorName.toUpperCase() + ' LINE' : 'LINE', 100, 44);
-  c.fillStyle = fg; c.globalAlpha = 0.9; c.fillRect(214, 14, 28, 4); c.fillRect(214, 26, 28, 4); c.fillRect(214, 38, 28, 4); c.globalAlpha = 1;
+function boardTexture(number, street) {   // electronic board: black, white glowing letters. Number stays, the street name changes.
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#05070a'; c.fillRect(0, 0, 512, 96);
+  c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 2; c.strokeRect(3, 3, 506, 90);
+  c.shadowColor = '#ffffff'; c.shadowBlur = 8; c.fillStyle = '#ffffff'; c.textBaseline = 'middle';
+  c.font = 'bold 66px system-ui, Arial, sans-serif'; c.textAlign = 'center'; c.fillText(String(number), 62, 52);
+  c.shadowBlur = 0; c.fillRect(118, 14, 3, 68); c.shadowBlur = 8;
+  let size = 44; c.textAlign = 'left';
+  do { c.font = `bold ${size}px system-ui, Arial, sans-serif`; size -= 2; } while (c.measureText(street).width > 372 && size > 18);
+  c.fillText(street, 132, 50);
   const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
 function makeBusObject(scale) {
   const P = sharedParts(), root = new THREE.Group(), model = new THREE.Group(); model.scale.setScalar(scale); root.add(model);
   const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); model.add(m); return m; };
-  const bodyMesh = mk(P.geo.body, P.mat.white);
+  const bodyMesh = mk(P.geo.bodyLow, P.mat.white), bodyHigh = mk(P.geo.body, P.mat.white);
   mk(P.geo.white, P.mat.white); mk(P.geo.dark, P.mat.dark); mk(P.geo.floor, P.mat.floor); mk(P.geo.seat, P.mat.seat); mk(P.geo.chrome, P.mat.chrome);
   const glassMesh = mk(P.geo.glass, P.mat.glass); glassMesh.renderOrder = 5;
   // wheels: front pair steers, rear pair is twinned
@@ -103,17 +113,17 @@ function makeBusObject(scale) {
   for (const zc of [2.5, -2.5]) for (const sg of [-1, 1]) { const m = mk(P.doorGeo, P.mat.door); m.position.set(-1.25, 1.77, zc + sg * 0.37); m.renderOrder = 5; doors.push({ m, zc, sg }); }
   // destination boards (front, rear, both sides) - material is set per route
   const signs = [];
-  const sFront = new THREE.Mesh(P.signFront, null); sFront.position.set(0, 3.0, 6.27); sFront.rotation.x = -0.12; signs.push(sFront);
+  const sFront = new THREE.Mesh(P.signFront, null); sFront.position.set(0, 3.02, 6.2); sFront.rotation.x = -0.1; signs.push(sFront);
   const sRear = new THREE.Mesh(P.signFront, null); sRear.position.set(0, 2.98, -6.2); sRear.rotation.y = Math.PI; signs.push(sRear);
-  const sL = new THREE.Mesh(P.signSide, null); sL.position.set(1.283, 3.08, 3.6); sL.rotation.y = Math.PI / 2; signs.push(sL);
-  const sR = new THREE.Mesh(P.signSide, null); sR.position.set(-1.283, 3.08, 3.6); sR.rotation.y = -Math.PI / 2; signs.push(sR);
+  const sL = new THREE.Mesh(P.signSide, null); sL.position.set(1.283, 3.08, 3.3); sL.rotation.y = Math.PI / 2; signs.push(sL);
+  const sR = new THREE.Mesh(P.signSide, null); sR.position.set(-1.283, 3.08, 3.3); sR.rotation.y = -Math.PI / 2; signs.push(sR);
   signs.forEach(s => model.add(s));
   // headlamp lenses + the Mercedes lamp rig (glow, light cones, road pool, tail lamps, brake glow, indicators)
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xcfd6dd, toneMapped: false });
   for (const sg of [-1, 1]) { const l = new THREE.Mesh(P.lampGeo, lampMat); l.position.set(sg * 0.88, 0.85, 6.44); model.add(l); }
   const rig = makeLampRig(model, { headX: 0.88, headY: 0.85, headZ: 6.45, tailX: 0.95, tailY: 0.95, tailZ: -6.45, sigX: 1.14, sigFY: 1.05, sigFZ: 6.42, sigRY: 1.2, sigRZ: -6.42, tailBoxes: true, revX: 0.75, revY: 0.7 });
   root.visible = false;
-  return { root, model, bodyMesh, wheels, doors, signs, rig, lampMat, route: null, key: null, spin: 0, doorOpen: -1 };
+  return { root, model, bodyMesh, bodyHigh, wheels, doors, signs, rig, lampMat, route: null, key: null, spin: 0, doorOpen: -1 };
 }
 
 // ---------------------------------------------------------------- the system
@@ -126,36 +136,28 @@ export function createBusSystem(ctx) {
   const group = new THREE.Group(); group.name = 'brt-buses'; scene.add(group);
   let started = false, planning = null;
 
-  // ---- planning, spread over many frames so the game never stutters
+  // ---- building the routes from the saved network data (one small simulation per route, spread over many frames so the game never stutters)
   function startPlanning() {
     if (started) return; started = true;
     for (const spec of BUS_ROUTES) pending.push(spec);
     const tick = () => {
-      if (!planning) { const spec = pending.shift(); if (!spec) return; planning = { spec, gen: planRouteSteps(spec, env) }; }
-      const t0 = performance.now(), budget = IS_MOBILE ? 5 : 9;
+      const spec = pending.shift(); if (!spec) { console.info(`[BRT] ${routes.size} routes running, ${[...routes.values()].reduce((n, r) => n + r.fleet, 0)} buses`); ctx.onRouteReady && ctx.onRouteReady(); return; }
       try {
-        while (performance.now() - t0 < budget) {
-          const r = planning.gen.next();
-          if (r.done) {
-            const route = r.value, spec = planning.spec; planning = null;
-            if (route && !route.error) { finishRoute(route, spec); }
-            else console.warn('[BRT] could not plan', spec.name, route && route.tried && route.tried.length);
-            break;
-          }
-        }
-      } catch (e) { console.error('[BRT] planner error', e); planning = null; }
-      setTimeout(tick, IS_MOBILE ? 60 : 25);
+        const route = routeFromData({ ...spec, hold: spec.hold }, env);
+        if (route) finishRoute(route, spec); else console.warn('[BRT] ' + spec.name + ' does not match the current roads - skipped');
+      } catch (e) { console.error('[BRT] could not build', spec.name, e); }
+      setTimeout(tick, IS_MOBILE ? 40 : 12);
     };
-    setTimeout(tick, 1500);
+    setTimeout(tick, 1200);
   }
   function finishRoute(route, spec) {
-    route.colorName = spec.colorName;
-    route.paint = new THREE.MeshStandardMaterial({ color: route.color, roughness: 0.4, metalness: 0.2 });
-    const tex = textureForRoute({ id: route.id, color: route.color, colorName: spec.colorName });
-    route.signMat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+    route.colorName = spec.colorName; route.color2 = spec.color2;
+    route.paint = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.4, metalness: 0.2 });
+    route.paint2 = spec.color2 === spec.color ? route.paint : new THREE.MeshStandardMaterial({ color: spec.color2, roughness: 0.4, metalness: 0.2 });
+    route.ends = ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End'];            // street of the first stop / street of the last stop before the loop closes
+    route.boards = route.ends.map(street => boardTexture(route.id, street));
+    route.signMat = new THREE.MeshBasicMaterial({ map: route.boards[0], toneMapped: false }); route.boardShown = 0;
     routes.set(route.id, route);
-    console.info(`[BRT] ${route.name} (${spec.colorName}) ready: ${route.fleet} buses, ${route.stops.length} stops, ${route.edges} road stretches, ${(route.L * 0.3125 / 1000).toFixed(1)} km loop, lap ${(route.T / 60).toFixed(0)} min, a bus every ${HEADWAY / 60} min at every stop`);
-    ctx.onRouteReady && ctx.onRouteReady(route);
   }
 
   // ---- pose of bus m of a route right now
@@ -194,11 +196,13 @@ export function createBusSystem(ctx) {
     const want = new Map(); for (let k = 0; k < Math.min(maxActive, cand.length); k++) want.set(cand[k].route.id + ':' + cand[k].m, cand[k]);
     for (const [key, b] of active) if (!want.has(key)) { active.delete(key); release(b); }
     const dark = isDark(), blink = (Math.floor(performance.now() / 350) & 1) === 0;
+    const boardIdx = Math.floor(t / 6) & 1;                              // every 6 seconds: start street <-> end street
+    for (const r of routes.values()) if (r.boardShown !== boardIdx) { r.boardShown = boardIdx; r.signMat.map = r.boards[boardIdx]; }
     for (const [key, c] of want) {
       let b = active.get(key);
       if (!b) {
         b = acquire(); b.key = key; b.route = c.route; active.set(key, b);
-        b.bodyMesh.material = c.route.paint; b.signs.forEach(s => { s.material = c.route.signMat; }); b.root.visible = true; b.doorOpen = -1;
+        b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.signs.forEach(s => { s.material = c.route.signMat; }); b.root.visible = true; b.doorOpen = -1;
       }
       const o = pose(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
@@ -223,8 +227,14 @@ export function createBusSystem(ctx) {
 
   return {
     start: startPlanning, update, getBus, stopPosition, routes,
-    debugPlanSync(spec = BUS_ROUTES[0]) { const t0 = performance.now(), r = planRouteSteps(spec, env); let n = 0, v; for (;;) { v = r.next(); n++; if (v.done) break; } const x = v.value; return { ms: Math.round(performance.now() - t0), yields: n, error: x.error || null, edges: x.edges, stops: x.stops && x.stops.length, touches: x.touches, layover: x.layover, tried: (x.tried || []).length, winner: x.winner }; },
     get ready() { return routes.size > 0; },
-    describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: HEADWAY / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), standingSeconds: +r.layover.toFixed(1) })); }
+    get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
+    describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: HEADWAY / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },
+    // which stop locations have a bus (needs ctx.stopLocations: ['x,-3,6', ...] = axis, road index, block)
+    coverage() {
+      const all = ctx.stopLocations ? ctx.stopLocations() : [], have = new Set(); for (const r of routes.values()) for (const st of r.stops) have.add(st.axis + ',' + st.gi + ',' + st.c);
+      const missing = all.filter(k => !have.has(k));
+      return { stopLocations: all.length, served: all.length - missing.length, percent: all.length ? +(100 * (all.length - missing.length) / all.length).toFixed(1) : 0, missing };
+    }
   };
 }

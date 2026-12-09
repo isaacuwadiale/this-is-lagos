@@ -4386,6 +4386,7 @@ function drawCityMap() {
     }
   }
 
+  drawBrtLines(ctx, X, Y, S);   // BRT bus lines (colour per route)
   drawNavRoute(ctx, X, Y, S);   // navigation: blue route line, bus stops, destination pin
 
   // 8. live player: trail, direction beam, pulsing blue dot
@@ -4999,7 +5000,9 @@ const busSystem = createBusSystem({
   isDark: () => Math.max(0, Math.sin(((worldMinutes / 60 - 6) / 12) * Math.PI)) < 0.3,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
-  onRouteReady: () => brtNoticeSoon()
+  routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
+  stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -25; c <= 24; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
+  onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); }
 });
 // ---- "buses are running" notice: waits until the player is inside the city (welcome / login screen gone), stays 20 s, can be closed
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -5016,7 +5019,10 @@ function brtRouteEnds(r) {   // street of the first stop and of the last stop be
 }
 function showBrtNotice(seconds = 20) {
   if (!busSystem.routes.size) { brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses</b>The buses are still being planned. Try again in a few seconds.<button aria-label="Close">×</button>'; }
-  else {
+  else if (busSystem.routes.size > 3) {
+    const rs = [...busSystem.routes.values()], buses = rs.reduce((n, r) => n + r.fleet, 0);
+    brtNoticeEl.innerHTML = `<b class="t">🚌 BRT buses are running</b><div class="r"><b>${rs.length} routes (BUS ${rs[0].id} to BUS ${rs[rs.length - 1].id}) · ${buses} buses</b><small>A bus of each route reaches each of its stops every 4 minutes and waits 5 seconds with its doors open. The front board shows the route number and switches between the start and end street every 6 seconds.</small></div><small>🗺 Map view → 🚌 Bus lines shows every route in its colour. Console: tilBuses.toBus(10, 0)</small><button aria-label="Close">×</button>`;
+  } else {
     brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses are running</b>' + [...busSystem.routes.values()].map(r => {
       const [a, b] = brtRouteEnds(r), hex = '#' + r.color.toString(16).padStart(6, '0');
       return `<div class="r"><span class="c" style="background:${hex}"></span><b>${r.name}</b> · ${r.colorName} · ${r.fleet} buses · ${r.stops.length} stops<small>A bus every 4 min at each stop, doors open 5 s · ${a} ⇄ ${b}</small></div>`;
@@ -5035,32 +5041,72 @@ function brtNoticeSoon() {   // show it as soon as the welcome / login screen is
   }, 1000);
 }
 busSystem.info = () => showBrtNotice(30);
+// ---- BRT lines on the map: every route in its own colour; pick a route in "Bus lines" to see it alone with its stops
+const brtMap = { on: true, sel: 0 };
+const brtHex = c => '#' + c.toString(16).padStart(6, '0');
+function brtPoly(r) { if (r.poly) return r.poly; const step = Math.max(1, Math.round(10 / r.ds)), a = []; for (let k = 0; k < r.N; k += step) a.push(r.X[k], r.Z[k]); a.push(r.X[0], r.Z[0]); return (r.poly = a); }
+function drawBrtLines(ctx, X, Y, S) {          // called from drawCityMap
+  const bs = window.tilBuses; if (!brtMap.on || !bs || !bs.routes.size) return;
+  const sel = brtMap.sel; if (nav.mini && !sel) return;
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.setLineDash([]);
+  for (const r of bs.routes.values()) {
+    if (nav.mini && r.id !== sel) continue;
+    const pts = brtPoly(r), hi = !sel || r.id === sel, w = hi ? Math.max(2.2, Math.min(7, 7 * S + 1.4)) : 1.6;
+    ctx.globalAlpha = hi ? 1 : 0.2; ctx.beginPath();
+    for (let i = 0; i < pts.length; i += 2) { if (i) ctx.lineTo(X(pts[i]), Y(pts[i + 1])); else ctx.moveTo(X(pts[i]), Y(pts[i + 1])); }
+    if (hi) { ctx.strokeStyle = '#fff'; ctx.lineWidth = w + 3; ctx.stroke(); }
+    ctx.strokeStyle = brtHex(r.color); ctx.lineWidth = w; ctx.stroke();
+    if (hi && r.color2 !== r.color) { ctx.strokeStyle = brtHex(r.color2); ctx.lineWidth = w * 0.4; ctx.stroke(); }
+  }
+  if (sel && bs.routes.get(sel)) {              // the chosen route: its stops and number
+    const r = bs.routes.get(sel); ctx.globalAlpha = 1;
+    for (let k = 0; k < r.stops.length; k++) { const p = bs.stopPosition(sel, k); if (!p) continue; ctx.beginPath(); ctx.arc(X(p.x), Y(p.z), Math.max(3, Math.min(6, 5 * S + 2)), 0, 6.283); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = brtHex(r.color); ctx.stroke(); }
+    const p0 = bs.stopPosition(sel, 0); if (p0) { ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; const t = 'BUS ' + sel + ' start'; const w = ctx.measureText(t).width + 12; ctx.fillStyle = brtHex(r.color); ctx.fillRect(X(p0.x) - w / 2, Y(p0.z) - 28, w, 18); ctx.fillStyle = '#fff'; ctx.fillText(t, X(p0.x), Y(p0.z) - 19); }
+  }
+  ctx.restore();
+}
+document.head.insertAdjacentHTML('beforeend', `<style>
+#brtBtn{position:absolute;right:12px;top:62px;z-index:4;border:0;border-radius:18px;padding:8px 13px;background:#138344;color:#fff;font:700 13px "DM Sans",system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+#brtLegend{position:absolute;left:12px;top:70px;bottom:96px;width:min(320px,calc(100% - 90px));overflow:auto;z-index:4;display:none;background:rgba(255,255,255,.97);border-radius:14px;padding:8px;box-shadow:0 6px 22px rgba(0,0,0,.35);font:13px "DM Sans",system-ui,sans-serif;color:#111}
+#brtLegend .h{display:flex;gap:6px;margin-bottom:6px}#brtLegend .h button{flex:1;border:1px solid #138344;background:#fff;color:#138344;border-radius:8px;padding:6px;font-weight:700;cursor:pointer}
+#brtLegend .row{display:flex;gap:8px;align-items:center;padding:6px;border-radius:8px;cursor:pointer}#brtLegend .row:hover{background:#eef6f0}#brtLegend .row.sel{background:#dff3e6;outline:2px solid #138344}
+#brtLegend .chip{flex:none;width:34px;height:22px;border-radius:5px;border:1px solid #0003;overflow:hidden;display:flex;flex-direction:column}#brtLegend .chip i{flex:1}
+#brtLegend b{font-size:13px}#brtLegend small{display:block;color:#555;line-height:1.25}
+</style>`);
+cityMapPanel.insertAdjacentHTML('beforeend', '<button id="brtBtn" type="button" aria-label="Bus lines">🚌 Bus lines</button><div id="brtLegend"></div>');
+const brtLegendEl = cityMapPanel.querySelector('#brtLegend');
+cityMapPanel.querySelector('#brtBtn').addEventListener('click', () => { brtLegendEl.style.display = brtLegendEl.style.display === 'block' ? 'none' : 'block'; });
+function brtBuildLegend() {
+  const rs = [...busSystem.routes.values()].sort((a, b) => a.id - b.id);
+  brtLegendEl.innerHTML = '<div class="h"><button data-a="all">Show all lines</button><button data-a="hide">Hide lines</button></div>' + rs.map(r => {
+    const two = r.color2 !== r.color;
+    return `<div class="row" data-id="${r.id}"><span class="chip"><i style="background:${brtHex(two ? r.color2 : r.color)}"></i><i style="background:${brtHex(r.color)}"></i></span><span><b>BUS ${r.id}</b> · ${r.colorName}<small>${r.ends[0]} ⇄ ${r.ends[1]}</small><small>${r.fleet} buses · ${r.stops.length} stops · bus every 4 min</small></span></div>`;
+  }).join('');
+}
+brtLegendEl.addEventListener('click', e => {
+  const btn = e.target.closest('button'), row = e.target.closest('.row');
+  if (btn) { brtMap.on = btn.dataset.a !== 'hide'; brtMap.sel = 0; brtLegendEl.querySelectorAll('.row').forEach(x => x.classList.remove('sel')); mapDirty = true; return; }
+  if (!row) return;
+  const id = +row.dataset.id; brtMap.on = true; brtMap.sel = brtMap.sel === id ? 0 : id;
+  brtLegendEl.querySelectorAll('.row').forEach(x => x.classList.toggle('sel', +x.dataset.id === brtMap.sel));
+  const rt = brtMap.sel && busSystem.routes.get(id);
+  if (rt) {                                            // zoom so the whole route fits
+    const pts = brtPoly(rt); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); z0 = Math.min(z0, pts[i + 1]); z1 = Math.max(z1, pts[i + 1]); }
+    mapView.follow = false; mapView.cx = (x0 + x1) / 2; mapView.cz = (z0 + z1) / 2;
+    mapView.scale = mapClampScale(Math.min(mapView.scale, 0.85 * Math.min(mapW / Math.max(1, x1 - x0), mapH / Math.max(1, z1 - z0))));
+  }
+  mapDirty = true;
+});
 busSystem.start();
 // Console helpers for testing:  tilBuses.go(10, 3) -> jump to stop #3 of BUS 10;  tilBuses.describe() -> route facts
 window.tilBuses = busSystem;
-busSystem.toBus = (routeId = 10, m = 0) => { const b = busSystem.getBus(routeId, m); if (!b) return 'routes are still being planned, try again in a few seconds'; player.position.set(b.x + Math.sin(b.yaw) * -70 + Math.cos(b.yaw) * 30, 0, b.z + Math.cos(b.yaw) * -70 - Math.sin(b.yaw) * 30); lookAngle = b.yaw + (globalThis.__busLook || 0); player.rotation.y = lookAngle; return { bus: m, x: Math.round(b.x), z: Math.round(b.z), speed: +b.speed.toFixed(1), atStop: b.atStop }; };   // stand about 75 units behind bus m
-// tilBuses.addressesAlong(10): street names and house numbers (from the game's real address registry) along a route, and next to each of its stops
-busSystem.addressesAlong = (routeId = 10) => {
-  const r = busSystem.routes.get(routeId); if (!r) return null;
-  const S = ROAD_SPACING, cyc = r.cycle, n = cyc.length;
-  const along = (axis, gi, c) => {   // the numbered buildings whose entrance faces this block of this road
-    const cells = axis === 'x' ? [[gi - 1, c], [gi, c]] : [[c, gi - 1], [c, gi]], part = c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0, list = [];
-    for (const [i, j] of cells) { const b = infillAt(i, j); if (b) list.push(b); }
-    for (const b of cityMapSpecs) if (cells.some(([i, j]) => Math.floor(b.x / S) === i && Math.floor(b.z / S) === j)) list.push(b);
-    return list.map(b => ({ b, st: streetOfBuilding(b) })).filter(e => e.st.axis === axis && e.st.idx === gi && e.st.part === part).map(e => ({ ...e, a: buildingAddress(e.b) }));
-  };
-  const runs = [];
-  for (let k = 0; k < n; k++) {
-    const a = cyc[k], b = cyc[(k + 1) % n], axis = a[0] === b[0] ? 'x' : 'z', gi = axis === 'x' ? a[0] : a[1], c = axis === 'x' ? Math.min(a[1], b[1]) : Math.min(a[0], b[0]);
-    const part = c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0, name = streetName(axis, gi, part), nums = along(axis, gi, c).map(e => e.a.number);
-    const last = runs[runs.length - 1];
-    if (last && last.street === name) { last.blocks++; last.nums.push(...nums); } else runs.push({ street: name, blocks: 1, nums });
-  }
-  const stops = r.stops.map((st, i) => {
-    const e = along(st.axis, st.gi, st.c).sort((p, q) => Math.abs(p.st.along - st.q) - Math.abs(q.st.along - st.q))[0], part = st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0;
-    return { stop: i, street: streetName(st.axis, st.gi, part), near: e ? e.a.number : null, district: e ? e.a.district : null };
-  });
-  return { runs: runs.map(x => ({ street: x.street, blocks: x.blocks, houses: x.nums.length ? [Math.min(...x.nums), Math.max(...x.nums)] : null, count: x.nums.length })), stops };
+busSystem.toBus = (routeId = 10, m = 0, front = false, dist = 70) => {   // stand about 70 units behind bus m (or in front of it with front = true) and face it
+  const b = busSystem.getBus(routeId, m); if (!b) return 'routes are still being planned, try again in a few seconds';
+  const f = front ? dist : -dist, lat = Math.min(30, dist * 0.45), sx = Math.sin(b.yaw), cz = Math.cos(b.yaw);
+  player.position.set(b.x + sx * f + cz * lat, 0, b.z + cz * f - sx * lat);
+  lookAngle = front ? b.yaw : b.yaw + Math.PI; player.rotation.y = lookAngle;
+  return { bus: m, x: Math.round(b.x), z: Math.round(b.z), speed: +b.speed.toFixed(1), atStop: b.atStop };
 };
 busSystem.go = (routeId = 10, k = 0) => { const p = busSystem.stopPosition(routeId, k); if (!p) return 'routes are still being planned, try again in a few seconds'; player.position.set(p.x, 0, p.z); return p.stop; };
 animate();
