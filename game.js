@@ -5001,7 +5001,7 @@ const busSystem = createBusSystem({
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
-  stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -25; c <= 24; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
+  stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
   onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); }
 });
 // ---- "buses are running" notice: waits until the player is inside the city (welcome / login screen gone), stays 20 s, can be closed
@@ -5013,9 +5013,9 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 </style>`);
 const brtNoticeEl = document.createElement('div'); brtNoticeEl.id = 'brtNotice'; document.body.appendChild(brtNoticeEl);
 let brtNoticeTimer = 0, brtNoticePoll = 0;
-function brtRouteEnds(r) {   // street of the first stop and of the last stop before the loop closes
+function brtRouteEnds(r) {   // street of the first stop <-> street of the stop at the far end of the line (loops: the last stop before the loop closes)
   const nm = st => streetName(st.axis, st.gi, st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0);
-  return [nm(r.stops[0]), nm(r.stops[r.stops.length - 1])];
+  return [nm(r.stops[0]), nm(r.stops[r.farStop >= 0 ? r.farStop : r.stops.length - 1])];
 }
 function showBrtNotice(seconds = 20) {
   if (!busSystem.routes.size) { brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses</b>The buses are still being planned. Try again in a few seconds.<button aria-label="Close">×</button>'; }

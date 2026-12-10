@@ -105,16 +105,21 @@ function buildGeometry(env, cyc) {
     const a = cyc[(k + n - 1) % n], b = cyc[k], c = cyc[(k + 1) % n], dIn = dirOf(a, b), dOut = dirOf(b, c);
     const C = [b[0] * S, b[1] * S], E = lanePoint(env, C, dIn, dOut, 'in'), X = lanePoint(env, C, dIn, dOut, 'out');
     const cr = DIRS[dIn][0] * DIRS[dOut][1] - DIRS[dIn][1] * DIRS[dOut][0];       // <0 left turn, >0 right turn, 0 straight
+    const isU = DIRS[dIn][0] * DIRS[dOut][0] + DIRS[dIn][1] * DIRS[dOut][1] === -1;   // turning round (only at the two ends of a line)
     const sE0 = cum[cum.length - 1] + (pts.length ? Math.hypot(E[0] - pts[pts.length - 1][0], E[1] - pts[pts.length - 1][1]) : 0);
     add(E[0], E[1]);
     const sE = cum[cum.length - 1];
-    if (cr === 0) add(X[0], X[1]);
+    if (isU) {                                           // end of a line: turn round inside the junction (wide semicircle, left-turn style)
+      const d = DIRS[dIn], K = 50;
+      for (let m = 1; m <= 24; m++) { const t = m / 24, u = 1 - t, p1x = E[0] + d[0] * K, p1z = E[1] + d[1] * K, p2x = X[0] + d[0] * K, p2z = X[1] + d[1] * K;
+        add(u * u * u * E[0] + 3 * u * u * t * p1x + 3 * u * t * t * p2x + t * t * t * X[0], u * u * u * E[1] + 3 * u * u * t * p1z + 3 * u * t * t * p2z + t * t * t * X[1]); }
+    } else if (cr === 0) add(X[0], X[1]);
     else {
       const rIn = [-DIRS[dIn][1], DIRS[dIn][0]], rOut = [-DIRS[dOut][1], DIRS[dOut][0]];
       const P = [C[0] + (rIn[0] + rOut[0]) * LANE, C[1] + (rIn[1] + rOut[1]) * LANE];   // where the two lane lines cross
       for (let m = 1; m <= 18; m++) { const t = m / 18, u = 1 - t; add(u * u * E[0] + 2 * u * t * P[0] + t * t * X[0], u * u * E[1] + 2 * u * t * P[1] + t * t * X[1]); }
     }
-    nodes.push({ i: b[0], j: b[1], dIn, dOut, turn: cr < 0 ? 'L' : cr > 0 ? 'R' : 'S', sE, sX: cum[cum.length - 1], C, E, X });
+    nodes.push({ i: b[0], j: b[1], dIn, dOut, turn: isU ? 'U' : cr < 0 ? 'L' : cr > 0 ? 'R' : 'S', sE, sX: cum[cum.length - 1], C, E, X });
   }
   // close the loop: from the last exit back to the first entry
   add(nodes[0].E[0], nodes[0].E[1]);
@@ -143,15 +148,24 @@ function lightInfo(env, node) {   // traffic light at this junction? which group
   const hdx = DIRS[dIn][0], hdz = DIRS[dIn][1], isStem = (tH && hdx === 0) || (tV && hdz === 0);
   return { jType, grp: jType === 0 ? (hdx ? 1 : 0) : (isStem ? 1 : 0), turn: node.turn };
 }
-function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?
-  const st = env.tl(t)[h.jType], g = st[h.grp * 2], arrow = st[h.grp * 2 + 1];
-  return h.turn === 'S' ? g === 2 : h.turn === 'R' ? (g === 2 || arrow === 1) : arrow === 1;   // straight: green. right: green or arrow. left: arrow only
+// The lights are a pure 30-second cycle, so everything the planner needs is precomputed once per quarter-second of that cycle.
+let LT = null;
+function ltab(env) {
+  if (LT && LT.env === env) return LT;
+  const go = [[[], []], [[], []]], other = [[[], []], [[], []]];   // go[jType][grp] = [{S,R,L} per bin],  other[jType][grp][bin] = does the crossing group have green or an arrow?
+  for (let jt = 0; jt < 2; jt++) for (let g = 0; g < 2; g++) for (let k = 0; k < 120; k++) {
+    const st = env.tl(k * 0.25 + 0.01)[jt], green = st[g * 2] === 2, arrow = st[g * 2 + 1] === 1, o = 1 - g;
+    go[jt][g][k] = { S: green, R: green || arrow, L: arrow, U: arrow }; other[jt][g][k] = st[o * 2] === 2 || st[o * 2 + 1] === 1;
+  }
+  return (LT = { env, go, other });
 }
-
+function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?  straight: green. right: green or arrow. left / U-turn: arrow only
+  const tm = ((t % 30) + 30) % 30; return ltab(env).go[h.jType][h.grp][Math.floor(tm * 4)][h.turn];
+}
 // Permission is not enough: the bus must also be out of the junction before the crossing road gets a green or an arrow.
-function deadline(env, h, t) {
-  const o = 1 - h.grp;
-  for (let u = t; u < t + 31; u += 0.25) { const st = env.tl(u)[h.jType]; if (st[o * 2] === 2 || st[o * 2 + 1] === 1) return u; }
+function deadline(env, h, t) {   // the moment the crossing road gets a green or an arrow
+  const T = ltab(env).other[h.jType][h.grp], tm = ((t % 30) + 30) % 30, k0 = Math.floor(tm * 4);
+  for (let k = 0; k < 124; k++) if (T[(k0 + k) % 120]) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
   return t + 31;
 }
 function canGo(env, h, t, tc) { return goAt(env, h, t) && deadline(env, h, t) - t >= tc; }
@@ -175,33 +189,37 @@ function prepare(env, cyc) {
     if (li) holds.push({ s: nd.sE - HOLD_BACK, ...li, k, clear: (nd.sX - nd.sE) + HOLD_BACK + BUS_LEN_HALF + 2 });
   }
   if (!stops.length) return null;
+  for (const nd of nodes) if (nd.turn === 'U') {                       // the last shelter before a turn-round is where the bus lays over
+    let bi = -1, bd = 1e12; stops.forEach((st, i) => { const d = ((nd.sE - st.s) % L + L) % L; if (d < bd) { bd = d; bi = i; } });
+    if (bi >= 0) stops[bi].term = true;
+  }
   const s0 = stops[0].s;
   const rel = s => ((s - s0) % L + L) % L;
   for (const s of stops) s.rel = rel(s.s);
   for (const h of holds) { h.rel = rel(h.s); }
   stops.sort((a, b) => a.rel - b.rel); holds.sort((a, b) => a.rel - b.rel);
-  const turns = nodes.map(nd => ({ rE: rel(nd.sE), rX: rel(nd.sX), turn: nd.turn })).filter(t => t.turn !== 'S');
+  const turns = nodes.map(nd => ({ rE: rel(nd.sE), rX: rel(nd.sX), turn: nd.turn, v: nd.turn === 'U' ? 11 : TURN_V })).filter(t => t.turn !== 'S');
   // indicator code per route sample: 0 none, 1 left, 2 right (on from 90 units before the corner until it is made)
   const ind = new Uint8Array(rs.N);
   for (const t of turns) {
     const len = ((t.rX - t.rE + L) % L) + 90, sp0 = (t.rE - 90 + s0 + L * 4) % L;
-    for (let u = 0, m = Math.ceil(len / rs.ds); u <= m; u++) ind[(Math.floor(sp0 / rs.ds) + u) % rs.N] = t.turn === 'L' ? 1 : 2;
+    for (let u = 0, m = Math.ceil(len / rs.ds); u <= m; u++) ind[(Math.floor(sp0 / rs.ds) + u) % rs.N] = t.turn === 'R' ? 2 : 1;
   }
   const passes = nodes.map(nd => { const li = lightInfo(env, nd); return { rE: rel(nd.sE), rX: rel(nd.sX), i: nd.i, j: nd.j, turn: nd.turn, jType: li ? li.jType : -1, grp: li ? li.grp : -1 }; });
   return { geo, rs, nodes, stops, holds, turns, ind, s0, L, passes };
 }
 
-function simulate(env, P, vc, T, phase, store, hold = 0) {
+function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = null) {
   const { L, stops, holds } = P, dt = DT;
   // speed cap along the route (1-unit steps): corners are slow, and the bus starts slowing down before them
   const NC = Math.ceil(L) + 2, cap = new Float32Array(NC).fill(vc);
-  for (const t of P.turns) { const a = Math.floor(t.rE - 6), b = Math.ceil(((t.rX - t.rE + L) % L) + t.rE + 6); for (let s = a; s <= b; s++) { const k = ((s % NC) + NC) % NC; cap[k] = Math.min(cap[k], TURN_V); } }
+  for (const t of P.turns) { const a = Math.floor(t.rE - 6), b = Math.ceil(((t.rX - t.rE + L) % L) + t.rE + 6); for (let s = a; s <= b; s++) { const k = ((s % NC) + NC) % NC; cap[k] = Math.min(cap[k], t.v); } }
   for (let pass = 0; pass < 2; pass++) for (let k = NC - 1; k >= 0; k--) { const nx = cap[(k + 1) % NC]; cap[k] = Math.min(cap[k], Math.sqrt(nx * nx + 2 * BRAKE_LOOK * 1)); }
   const maxSamples = Math.ceil(T / dt) + 2;
   let S, V, F, D; if (store) { S = new Float32Array(maxSamples); V = new Float32Array(maxSamples); F = new Uint8Array(maxSamples); D = new Float32Array(maxSamples); }
-  let n = 0;
+  let n = 0; const arr = [0];                                              // arr[i] = second of the lap at which the bus reaches stop i
   const rec = (s, v, f, d) => { if (store && n < maxSamples) { S[n] = s; V[n] = v; F[n] = f; D[n] = d; } n++; };
-  let t = 0, s = 0, v = 0, ns = 1, nh = 0, commit = 0, ds0 = Math.round((DWELL + hold) / dt), dwellSteps = ds0, waitHold = null;
+  let t = 0, s = 0, v = 0, ns = 1, nh = 0, commit = 0, dsFor = i => Math.round((DWELL + hold + (stops[i].term ? term : 0) + (holdArr ? holdArr[i] : 0)) / dt), ds0 = dsFor(0), dwellSteps = ds0, waitHold = null;
   while (nh < holds.length && holds[nh].rel < 0.5) { waitHold = holds[nh]; nh++; }     // a stop line right at the first stop: wait for it after the doors close
   const absT = tt => phase + tt;
   for (let guard = 0; guard < maxSamples * 3; guard++) {
@@ -223,9 +241,9 @@ function simulate(env, P, vc, T, phase, store, hold = 0) {
     if (commit === 2 && lh && sn > lh.rel) sn = lh.rel;
     s = sn;
     if (sStop - s <= 0.25) {                                              // arrived at a stop
-      s = sStop; rec(s, 0, 1, 0); t += dt;
-      if (ns >= stops.length) return finish(store, S, V, F, D, n, t, T, L, vc);
-      ns++; dwellSteps = ds0 - 1;
+      s = sStop; rec(s, 0, 1, 0); if (ns < stops.length) arr.push(t); t += dt;
+      if (ns >= stops.length) return finish(store, S, V, F, D, n, t, T, L, vc, arr);
+      ds0 = dsFor(ns); ns++; dwellSteps = ds0 - 1;
       while (nh < holds.length && holds[nh].rel <= s + 0.3 && holds[nh].rel >= s - 0.3) { waitHold = holds[nh]; nh++; commit = 0; }
       continue;
     }
@@ -234,11 +252,11 @@ function simulate(env, P, vc, T, phase, store, hold = 0) {
   }
   return { L: Infinity };
 }
-function finish(store, S, V, F, D, n, t, T, L, vc) {
-  if (!store) return { L: t };
+function finish(store, S, V, F, D, n, t, T, L, vc, arr) {
+  if (!store) return { L: t, arr };
   const total = Math.round(T / DT);                                       // the rest of the lap: the bus stands at the first stop (doors closed)
   for (let k = n; k < total; k++) { S[k] = L; V[k] = 0; F[k] = 3; D[k] = 0; }
-  return { L: t, S: S.subarray(0, total), V: V.subarray(0, total), F: F.subarray(0, total), D: D.subarray(0, total), vc, layover: T - t };
+  return { L: t, S: S.subarray(0, total), V: V.subarray(0, total), F: F.subarray(0, total), D: D.subarray(0, total), vc, layover: T - t, arr };
 }
 
 // Do any two buses of this route ever touch?  (oriented boxes 12.8 m x 2.6 m, checked every 0.5 s of one headway)
@@ -309,45 +327,132 @@ export function* planRouteSteps(spec, env) {
 }
 export function planRoute(spec, env) { const g = planRouteSteps(spec, env); for (;;) { const r = g.next(); if (r.done) return r.value; } }
 
+// ---------------------------------------------------------------- lines with a return trip
+// A line is a path of junctions n0..nk. The bus drives it out on the right-hand lane, turns round inside the end junction nk, comes back on the
+// opposite lane of the same roads, and turns round inside n0. As a closed cycle that is  n0..nk, n(k-1)..n1  (the wrap n1 -> n0 closes it).
+export function pathToCycle(path) { return path.concat(path.slice(1, path.length - 1).reverse()); }
+
+// ---- the "two opposite shelters" rule: at one stop location the buses of ALL lines (both shelters, both directions) must arrive at least
+// SHELTER_MARGIN seconds apart. The picture of arrivals repeats every HEADWAY seconds, so arrival times are compared modulo HEADWAY.
+export const SHELTER_MARGIN = 6;       // opposite shelters: lines planned first keep 10 s, the last lines at least 6 s (doors are open for 5 s)
+export const SHELTER_SAME = 6;
+const need = (d1, d2) => d1 === d2 ? SHELTER_SAME : SHELTER_MARGIN;
+const circ = (a, b) => { const d = Math.abs(a - b) % HEADWAY; return Math.min(d, HEADWAY - d); };
+export function shelterList(route, phase = route.phase) {
+  return route.stops.map((st, i) => ({ loc: st.axis + ',' + st.gi + ',' + st.c, dir: st.dir, res: (((route.arr[i] + phase) % HEADWAY) + HEADWAY) % HEADWAY }));
+}
+export function ownShelterClashes(list) {
+  const by = new Map(); let n = 0;
+  for (const e of list) { let a = by.get(e.loc); if (!a) by.set(e.loc, a = []); for (const o of a) if (circ(e.res, o[0]) < need(e.dir, o[1])) n++; a.push([e.res, e.dir]); }
+  return n;
+}
+export function shelterClashes(list, registry) {
+  let n = 0; for (const e of list) { const r = registry.get(e.loc); if (r) for (const o of r) if (circ(e.res, o[0]) < need(e.dir, o[1])) n++; } return n;
+}
+export function addShelters(registry, list) { for (const e of list) { let a = registry.get(e.loc); if (!a) registry.set(e.loc, a = []); a.push([e.res, e.dir]); } }
+
 // ---------------------------------------------------------------- planning helpers used by the offline network planner and by the game
 export { combCycle, buildLoop, prepare, simulate, MAX_V, MIN_V };
-function packRoute(spec, P, r, cyc, vc, h0) {
-  return { id: spec.id, name: spec.name, color: spec.color, fleet: spec.fleet, phase: spec.phase || 0, T: spec.fleet * HEADWAY, L: P.L, X: P.rs.X, Z: P.rs.Z, N: P.rs.N, ds: P.rs.ds, s0: P.s0,
-    stops: P.stops, holds: P.holds, passes: P.passes, ind: P.ind, S: r.S, V: r.V, F: r.F, D: r.D, vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
+function halve(a, Type) { const o = new Type(Math.ceil(a.length / 2)); for (let k = 0; k < o.length; k++) o[k] = a[k * 2]; return o; }
+function packRoute(spec, P, r, cyc, vc, h0, tm = 0) {
+  const us = P.turns.filter(t => t.turn === 'U').map(t => t.rE).sort((a, b) => a - b);
+  const farStop = us.length ? P.stops.reduce((bi, st, i) => st.rel < us[0] && (bi < 0 || st.rel > P.stops[bi].rel) ? i : bi, -1) : -1;
+  return { dt: DT * 2, arr: r.arr, termHold: tm, turnRel: us.length ? us[0] : null, farStop, id: spec.id, name: spec.name, color: spec.color, fleet: spec.fleet, phase: spec.phase || 0, T: spec.fleet * HEADWAY, L: P.L, X: P.rs.X, Z: P.rs.Z, N: P.rs.N, ds: P.rs.ds, s0: P.s0,
+    stops: P.stops, holds: P.holds, passes: P.passes, ind: P.ind, S: halve(r.S, Float32Array), V: halve(r.V, Float32Array), F: halve(r.F, Uint8Array), D: halve(r.D, Float32Array), vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
 }
 // Fit one loop into fleet x 4 minutes: slowest cruise speed that finishes in time, then tiny extra holds to use up the spare seconds.
 export function fitRoute(spec, env, cyc, P) {
   const T = spec.fleet * HEADWAY, phase = spec.phase || 0;
   P = P || prepare(env, cyc); if (!P) return null;
-  if (simulate(env, P, MAX_V, T, phase, false).L > T - 20) return null;
-  let lo = MIN_V, hi = MAX_V, vc;
-  if (simulate(env, P, lo, T, phase, false).L <= T) vc = lo;
-  else { for (let it = 0; it < 24; it++) { const mid = (lo + hi) / 2; if (simulate(env, P, mid, T, phase, false).L <= T) hi = mid; else lo = mid; } vc = hi; }
-  let hl = 0, hh = 12;
-  for (let it = 0; it < 12; it++) { const mid = (hl + hh) / 2; if (simulate(env, P, vc, T, phase, false, mid).L <= T) hl = mid; else hh = mid; }
-  const r = simulate(env, P, vc, T, phase, true, hl);
-  return r.S ? packRoute(spec, P, r, cyc, vc, hl) : null;
+  const Lap = (vc, h, tm) => simulate(env, P, vc, T, phase, false, h, tm).L;
+  if (Lap(MAX_V, 0, 0) > T - 20) return null;
+  const VP = 40, hasTerm = P.stops.some(x => x.term);
+  let vc = VP, h = 0, tm = 0;
+  if (Lap(VP, 0, 0) > T) { let lo = VP, hi = MAX_V; for (let it = 0; it < 14; it++) { const mid = (lo + hi) / 2; if (Lap(mid, 0, 0) <= T) hi = mid; else lo = mid; } vc = hi; }
+  else {
+    // the lap is shorter than fleet x 4 min: hand the spare seconds out - a little at every stop (doors already closed), the rest as layover at the two ends
+    let lo = 0, hi = hasTerm ? 3 : 12; for (let it = 0; it < 9; it++) { const mid = (lo + hi) / 2; if (Lap(vc, mid, 0) <= T) lo = mid; else hi = mid; } h = lo;
+    if (hasTerm) { lo = 0; hi = 150; for (let it = 0; it < 10; it++) { const mid = (lo + hi) / 2; if (Lap(vc, h, mid) <= T) lo = mid; else hi = mid; } tm = lo; }
+  }
+  const r = simulate(env, P, vc, T, phase, true, h, tm);
+  return r.S ? packRoute(spec, P, r, cyc, vc, h, tm) : null;
 }
+// ---- fit with the "opposite shelters" rule: where a bus would reach a shelter within SHELTER_MARGIN s of another bus (any line, either side of the stop),
+// it waits a few seconds longer at the PREVIOUS stop (doors already closed). Works along the lap, one clash at a time.
+function firstShelterClash(stops, arr, phase, registry) {
+  const own = new Map();
+  for (let i = 0; i < arr.length; i++) {
+    const st = stops[i], loc = st.axis + ',' + st.gi + ',' + st.c, res = (((arr[i] + phase) % HEADWAY) + HEADWAY) % HEADWAY, reg = registry.get(loc), mine = own.get(loc);
+    if ((reg && reg.some(o => circ(o[0], res) < need(st.dir, o[1]))) || (mine && mine.some(o => circ(o[0], res) < need(st.dir, o[1])))) return { i, res, dir: st.dir, loc, own };
+    if (mine) mine.push([res, st.dir]); else own.set(loc, [[res, st.dir]]);
+  }
+  return null;
+}
+export const FIT_STATS = { maxv: 0, clash0: 0, nofix: 0, overT: 0, iter: 0, ok: 0 };
+// step 1 (once per loop and fleet): cruise speed and the small uniform wait that make the lap fit, leaving `reserve` seconds for clash fixes
+export function baseFit(spec, env, cyc, P, reserve = 100) {
+  const T = spec.fleet * HEADWAY; P = P || prepare(env, cyc); if (!P) return null;
+  const Lap = (vc, h) => simulate(env, P, vc, T, 0, false, h, 0, null).L;
+  if (Lap(MAX_V, 0) > T - 20) { FIT_STATS.maxv++; return null; }
+  const VP = 40; let vc = VP, h = 0;
+  if (Lap(VP, 0) > T - reserve) { if (Lap(MAX_V, 0) <= T - reserve) { let lo = VP, hi = MAX_V; for (let it = 0; it < 12; it++) { const mid = (lo + hi) / 2; if (Lap(mid, 0) <= T - reserve) hi = mid; else lo = mid; } vc = hi; } else vc = MAX_V; }
+  else { let lo = 0, hi = Math.min(10, Math.max(3, 260 / P.stops.length) * (reserve > 200 ? 3 : 1)); for (let it = 0; it < 8; it++) { const mid = (lo + hi) / 2; if (Lap(VP, mid) <= T - reserve) lo = mid; else hi = mid; } h = lo; }
+  const r = simulate(env, P, vc, T, 0, false, h, 0, null); if (!isFinite(r.L)) return null;
+  return { spec, cyc, P, T, vc, h, arr: r.arr };
+}
+// how many clashes would this line have at timing shift `phase`? (used to pick the most promising shifts)
+export function countClashes(stops, arr, phase, registry) {
+  const own = new Map(); let n = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const st = stops[i], loc = st.axis + ',' + st.gi + ',' + st.c, res = (((arr[i] + phase) % HEADWAY) + HEADWAY) % HEADWAY, reg = registry.get(loc), mine = own.get(loc);
+    if ((reg && reg.some(o => circ(o[0], res) < need(st.dir, o[1]))) || (mine && mine.some(o => circ(o[0], res) < need(st.dir, o[1])))) n++;
+    if (mine) mine.push([res, st.dir]); else own.set(loc, [[res, st.dir]]);
+  }
+  return n;
+}
+// step 2 (once per timing shift): walk along the lap and add a short wait at the previous stop wherever a clash occurs
+export function resolveFit(base, registry, phase) {
+  const { spec, cyc, P, T, vc, h } = base, holds = new Float32Array(P.stops.length);
+  for (let it = 0; it < 120; it++) {
+    const r = simulate(base.env, P, vc, T, 0, false, h, 0, holds); if (!isFinite(r.L) || r.L > T) { FIT_STATS.overT++; return null; }
+    const c = firstShelterClash(P.stops, r.arr, phase, registry); if (!c) break;
+    if (c.i === 0) { FIT_STATS.clash0++; return null; } if (it === 119) { FIT_STATS.iter++; return null; }
+    const reg = registry.get(c.loc) || [], mine = c.own.get(c.loc) || [];
+    let d = 1; for (; d <= 40; d++) { const res = (c.res + d) % HEADWAY; if (!reg.some(o => circ(o[0], res) < need(c.dir, o[1])) && !mine.some(o => circ(o[0], res) < need(c.dir, o[1]))) break; }
+    if (d > 40) { FIT_STATS.nofix++; return null; }
+    holds[c.i - 1] += d;
+  }
+  const r = simulate(base.env, P, vc, T, 0, true, h, 0, holds); if (!r.S) return null;
+  const route = packRoute({ ...spec, phase }, P, r, cyc, vc, h, 0);
+  route.stopHolds = []; holds.forEach((d, i) => { if (d > 0) route.stopHolds.push([i, d]); });
+  return route;
+}
+export function fitRouteShelter(spec, env, cyc, P, registry, phase, reserve = 100) {
+  const base = baseFit(spec, env, cyc, P, reserve); if (!base) return null; base.env = env; return resolveFit(base, registry, phase);
+}
+
 // Rebuild a route from saved data (loop + cruise speed + hold): one simulation, no search. Returns null if the roads no longer match.
 export function routeFromData(spec, env) {
-  const cyc = spec.cycle, T = spec.fleet * HEADWAY;
+  const cyc = spec.path ? pathToCycle(spec.path) : spec.cycle, T = spec.fleet * HEADWAY;
   for (let k = 0; k < cyc.length; k++) { const a = cyc[k], b = cyc[(k + 1) % cyc.length], d = dirOf(a, b); if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) !== 1) return null; const [ax, g, c] = blk(a[0], a[1], d); if (!env.blockOpen(ax, g, c)) return null; }
   const P = prepare(env, cyc); if (!P) return null;
   // the saved numbers are rounded: if the lap comes out a hair too long, shorten the extra hold, then speed up a touch
-  for (const [vc, hold] of [[spec.vc, spec.hold || 0], [spec.vc, (spec.hold || 0) / 2], [spec.vc, 0], [spec.vc * 1.004, 0], [spec.vc * 1.012, 0]]) {
-    const r = simulate(env, P, vc, T, spec.phase || 0, true, hold);
-    if (r.S) return packRoute(spec, P, r, cyc, vc, hold);
+  const tm0 = spec.term || 0, sh = spec.stopHolds || [], holdArr = sh.length ? new Float32Array(P.stops.length) : null;
+  for (const [i, d] of sh) if (holdArr && i < holdArr.length) holdArr[i] = d;
+  for (const [vc, hold, tm, ha] of [[spec.vc, spec.hold || 0, tm0, holdArr], [spec.vc, (spec.hold || 0) / 2, tm0 / 2, holdArr], [spec.vc, 0, 0, holdArr], [spec.vc * 1.004, 0, 0, null], [spec.vc * 1.012, 0, 0, null]]) {
+    const r = simulate(env, P, vc, T, 0, true, hold, tm, ha);
+    if (r.S && r.layover >= 0) return packRoute(spec, P, r, cyc, vc, hold, tm);
   }
   return null;
 }
 
 // ---------------------------------------------------------------- reading the timetable
 export function stateAt(route, m, now) {   // bus number m of the route at absolute time `now` (seconds)
-  const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, f = tau / DT, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
+  const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
   let a = route.S[i], b = route.S[i2]; if (b < a - route.L / 2) b += route.L;           // wrapped past the end of the loop
   const s = (a + (b - a) * u) % route.L;
   const v0 = route.V[i], v1 = route.V[i2];
-  return { s, v: v0 + (v1 - v0) * u, accel: (v1 - v0) / DT, flag: route.F[i], dwell: route.D[i] + u * DT, tau };
+  return { s, v: v0 + (v1 - v0) * u, accel: (v1 - v0) / dt, flag: route.F[i], dwell: route.D[i] + u * dt, tau };
 }
 export function pointAt(route, sRel, out) {   // position on the loop; sRel counts from the first stop
   const N = route.N, sp = (((sRel + route.s0) % route.L) + route.L) % route.L, f = sp / route.ds, i = Math.floor(f) % N, u = f - Math.floor(f), j = (i + 1) % N;

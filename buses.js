@@ -19,8 +19,15 @@ export const BUS_COLOURS = [
   ['Blue-White', 0x1f5fd6, 0xf4f6f8], ['Red-White', 0xd63031, 0xf4f6f8], ['Green-White', 0x2e9e4f, 0xf4f6f8], ['Orange-White', 0xf08a24, 0xf4f6f8], ['Purple-White', 0x7b4fc9, 0xf4f6f8], ['Teal-White', 0x14a5a5, 0xf4f6f8], ['Pink-White', 0xec6fa8, 0xf4f6f8], ['Brown-White', 0x8a5a3c, 0xf4f6f8], ['Navy-White', 0x1b2a6b, 0xf4f6f8], ['Maroon-White', 0x8e1f2f, 0xf4f6f8],
   ['Blue-Yellow', 0x1f5fd6, 0xf2c500], ['Red-Yellow', 0xd63031, 0xf2c500], ['Green-Yellow', 0x2e9e4f, 0xf2c500], ['Purple-Yellow', 0x7b4fc9, 0xf2c500], ['Teal-Yellow', 0x14a5a5, 0xf2c500], ['Navy-Orange', 0x1b2a6b, 0xf08a24], ['Black-Yellow', 0x20242a, 0xf2c500], ['Black-White', 0x20242a, 0xf4f6f8], ['Grey-Orange', 0x7b8794, 0xf08a24], ['Green-Orange', 0x2e9e4f, 0xf08a24]
 ];
+// Beyond the 40 named colours, lines get a generated colour (the route number always tells them apart).
+export function busColour(idx) {
+  if (idx < BUS_COLOURS.length) return BUS_COLOURS[idx];
+  const c = new THREE.Color().setHSL(((idx * 137.508) % 360) / 360, 0.62, 0.38 + (idx % 3) * 0.07);
+  return ['Colour ' + (idx + 1), c.getHex()];
+}
+const pairs = a => { if (!a) return undefined; const o = []; for (let i = 0; i < a.length; i += 2) o.push([a[i], a[i + 1]]); return o; };
 // BUS 10 is Blue (12 buses), BUS 11 is Yellow (16 buses), and so on: the route number picks the colour.
-export const BUS_ROUTES = BUS_ROUTE_DATA.map(d => { const c = BUS_COLOURS[(d.id - 10) % BUS_COLOURS.length]; return { ...d, name: 'BUS ' + d.id, colorName: c[0], color: c[1], color2: c[2] || c[1], cycle: d.loop.reduce((a, v, i) => { if (i % 2 === 0) a.push([v]); else a[a.length - 1].push(v); return a; }, []) }; });
+export const BUS_ROUTES = BUS_ROUTE_DATA.map(d => { const c = busColour(d.id - 10); return { ...d, name: 'BUS ' + d.id, colorName: c[0], color: c[1], color2: c[2] || c[1], path: pairs(d.path), cycle: pairs(d.loop), stopHolds: pairs(d.sh) || [] }; });
 
 // ---------------------------------------------------------------- the bus model (built once, shared by every bus)
 let SHARED = null;
@@ -119,11 +126,12 @@ function makeBusObject(scale) {
   const sR = new THREE.Mesh(P.signSide, null); sR.position.set(-1.283, 3.08, 3.3); sR.rotation.y = -Math.PI / 2; signs.push(sR);
   signs.forEach(s => model.add(s));
   // headlamp lenses + the Mercedes lamp rig (glow, light cones, road pool, tail lamps, brake glow, indicators)
+  const signMat = new THREE.MeshBasicMaterial({ toneMapped: false }); signs.forEach(m => { m.material = signMat; });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xcfd6dd, toneMapped: false });
   for (const sg of [-1, 1]) { const l = new THREE.Mesh(P.lampGeo, lampMat); l.position.set(sg * 0.88, 0.85, 6.44); model.add(l); }
   const rig = makeLampRig(model, { headX: 0.88, headY: 0.85, headZ: 6.45, tailX: 0.95, tailY: 0.95, tailZ: -6.45, sigX: 1.14, sigFY: 1.05, sigFZ: 6.42, sigRY: 1.2, sigRZ: -6.42, tailBoxes: true, revX: 0.75, revY: 0.7 });
   root.visible = false;
-  return { root, model, bodyMesh, bodyHigh, wheels, doors, signs, rig, lampMat, route: null, key: null, spin: 0, doorOpen: -1 };
+  return { root, model, bodyMesh, bodyHigh, wheels, doors, signs, signMat, rig, lampMat, route: null, key: null, spin: 0, doorOpen: -1 };
 }
 
 // ---------------------------------------------------------------- the system
@@ -156,7 +164,6 @@ export function createBusSystem(ctx) {
     route.paint2 = spec.color2 === spec.color ? route.paint : new THREE.MeshStandardMaterial({ color: spec.color2, roughness: 0.4, metalness: 0.2 });
     route.ends = ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End'];            // street of the first stop / street of the last stop before the loop closes
     route.boards = route.ends.map(street => boardTexture(route.id, street));
-    route.signMat = new THREE.MeshBasicMaterial({ map: route.boards[0], toneMapped: false }); route.boardShown = 0;
     routes.set(route.id, route);
   }
 
@@ -196,18 +203,19 @@ export function createBusSystem(ctx) {
     const want = new Map(); for (let k = 0; k < Math.min(maxActive, cand.length); k++) want.set(cand[k].route.id + ':' + cand[k].m, cand[k]);
     for (const [key, b] of active) if (!want.has(key)) { active.delete(key); release(b); }
     const dark = isDark(), blink = (Math.floor(performance.now() / 350) & 1) === 0;
-    const boardIdx = Math.floor(t / 6) & 1;                              // every 6 seconds: start street <-> end street
-    for (const r of routes.values()) if (r.boardShown !== boardIdx) { r.boardShown = boardIdx; r.signMat.map = r.boards[boardIdx]; }
+    const boardIdx = Math.floor(t / 6) & 1;                              // every 6 seconds the board switches between the two streets
     for (const [key, c] of want) {
       let b = active.get(key);
       if (!b) {
         b = acquire(); b.key = key; b.route = c.route; active.set(key, b);
-        b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.signs.forEach(s => { s.material = c.route.signMat; }); b.root.visible = true; b.doorOpen = -1;
+        b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1;
       }
       const o = pose(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
       for (const w of b.wheels) { w.spin.rotation.x = b.spin; w.pivot.rotation.y = w.steer ? o.steer : 0; }
+      const outbound = c.route.turnRel === null || c.route.turnRel === undefined || o.s < c.route.turnRel, tex = c.route.boards[outbound ? boardIdx : 1 - boardIdx];
+      if (b.signMat.map !== tex) { b.signMat.map = tex; b.signMat.needsUpdate = true; }
       const f = doorFraction(st);
       if (Math.abs(f - b.doorOpen) > 0.002) { b.doorOpen = f; for (const d of b.doors) d.m.position.z = d.zc + d.sg * (0.37 + f * 0.62); }
       const hazards = st.flag === 1 && st.dwell < DWELL, ind = pointAt(c.route, o.s, tmpP).ind;
@@ -221,7 +229,7 @@ export function createBusSystem(ctx) {
   function getBus(routeId, m) {
     const route = routes.get(routeId); if (!route) return null;
     const o = pose(route, m, now(), {}), st = o.st;
-    return { route, m, x: o.x, z: o.z, yaw: o.yaw, speed: st.v, atStop: st.flag === 1 && st.v < 0.5 && st.dwell < DWELL, dwell: st.dwell, doorOpen: doorFraction(st) };
+    return { route, m, x: o.x, z: o.z, yaw: o.yaw, outbound: route.turnRel == null || o.s < route.turnRel, speed: st.v, atStop: st.flag === 1 && st.v < 0.5 && st.dwell < DWELL, dwell: st.dwell, doorOpen: doorFraction(st) };
   }
   function stopPosition(routeId, k) { const r = routes.get(routeId); if (!r) return null; const s = r.stops[((k % r.stops.length) + r.stops.length) % r.stops.length]; pointAt(r, s.rel, tmpP); return { x: tmpP.x, z: tmpP.z, stop: s }; }
 
