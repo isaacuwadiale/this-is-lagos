@@ -52,21 +52,33 @@ function sharedParts() {
   const B = (set, w, h, d, x, y, z, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); set.g.push(g); };
   const DOORS = [2.5, -2.5], DW = 1.5;                                         // door centres (z) and opening width; doors are on the RIGHT side (x < 0)
   // lower skirts
-  // the skirt has a WHEEL ARCH cut out around each axle, so the whole tyre and wheel can be seen from the side (only a thin strip stays above the tyre)
-  const ARCHES = [4.3, -3.3], ARCH_HALF = 0.78;
+  // The side skirt has a CURVED wheel arch over each tyre (a round opening, not a square notch) and body panel stays above it; a dark wheel-well liner sits behind
+  // each tyre so nothing is see-through. The arch is an ellipse in model space because the model is squeezed along y and z but the wheels stay round.
+  const ARCH_Z = [4.3, -3.3], ARCH_R = 0.6, ARCH_RZ = ARCH_R / BUS_LEN, ARCH_RY = ARCH_R / BUS_H, ARCH_CY = 0.5 / BUS_H, SK_LO = 0.425, SK_HI = 1.175;
+  const archHalf = Math.sqrt(Math.max(0, 1 - ((SK_LO - ARCH_CY) / ARCH_RY) ** 2)) * ARCH_RZ;     // half width of the opening where it meets the skirt's lower edge
+  const archTop = (zc, z) => { const dz = Math.abs(z - zc); return dz >= archHalf ? SK_LO : Math.max(SK_LO, ARCH_CY + ARCH_RY * Math.sqrt(Math.max(0, 1 - (dz / ARCH_RZ) ** 2))); };
+  const flat = (shape, x, thick, set) => {                     // shape in (z, y) -> thin slab across x, centred on x
+    const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 1 }); g.rotateY(-Math.PI / 2); g.translate(x + thick / 2, 0, 0); set.g.push(g);
+  };
   const skirt = (x, a, b) => {
-    let from = a;
-    for (const zc of [...ARCHES].sort((p, q) => p - q)) {
-      const lo = zc - ARCH_HALF, hi = zc + ARCH_HALF; if (hi <= a || lo >= b) continue;
-      if (lo > from) B(bodyLow, 0.12, 0.75, lo - from, x, 0.8, (from + lo) / 2);
-      const o0 = Math.max(lo, a), o1 = Math.min(hi, b); B(bodyLow, 0.12, 0.2, o1 - o0, x, 1.075, (o0 + o1) / 2);
-      from = Math.max(from, hi);
+    const sh = new THREE.Shape(), low = z => Math.max(...ARCH_Z.map(zc => archTop(zc, z)));
+    sh.moveTo(a, low(a));
+    for (let z = a + 0.05; z < b; z += 0.05) sh.lineTo(z, low(z));
+    sh.lineTo(b, low(b)); sh.lineTo(b, SK_HI); sh.lineTo(a, SK_HI); sh.closePath();
+    flat(sh, x, 0.12, bodyLow);
+  };
+  const wheelWell = sg => {                                      // dark liner filling each arch, just inside the tyre
+    for (const zc of ARCH_Z) {
+      const sh = new THREE.Shape(); sh.moveTo(zc - archHalf, SK_LO);
+      for (let z = zc - archHalf + 0.05; z < zc + archHalf; z += 0.05) sh.lineTo(z, archTop(zc, z));
+      sh.lineTo(zc + archHalf, SK_LO); sh.closePath();
+      flat(sh, sg * 0.9, 0.05, dark);
     }
-    if (b > from) B(bodyLow, 0.12, 0.75, b - from, x, 0.8, (from + b) / 2);
   };
   skirt(HW - 0.06, -6.25, 6.25);
   const segs = [[-6.2, -3.25], [-1.75, 1.75], [3.25, 6.2]];
   for (const [a, b] of segs) skirt(-HW + 0.06, a, b);
+  wheelWell(1); wheelWell(-1);
   // upper band above the windows + roof
   B(body, 0.12, 0.36, 12.5, HW - 0.06, 3.08, 0); B(body, 0.12, 0.36, 12.5, -HW + 0.06, 3.08, 0);
   B(body, 2.5, 0.12, 12.6, 0, 3.2, 0);
@@ -94,7 +106,7 @@ function sharedParts() {
   seatAt(0.5, L - 1.7);
   for (const [x, z] of [[-0.6, 3.3], [-0.6, -3.3], [0.1, 0.0], [0.6, 3.3], [0.6, -3.3]]) B(chrome, 0.05, 2.45, 0.05, x, 1.8, z);
   B(chrome, 0.05, 0.05, 11.2, 0.0, 2.8, 0);
-  const merged = set => { const g = mergeGeometries(set.g); set.g.forEach(x => x.dispose()); return g; };
+  const merged = set => { const parts = set.g.map(x => x.index ? x.toNonIndexed() : x); parts.forEach(x => { for (const k of Object.keys(x.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') x.deleteAttribute(k); }); const g = mergeGeometries(parts); set.g.forEach(x => x.dispose()); return g; };
   const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.1, ...o });
   SHARED = {
     geo: { bodyLow: merged(bodyLow), body: merged(body), white: merged(white), dark: merged(dark), glass: merged(glass), floor: merged(floor), seat: merged(seat), chrome: merged(chrome) },
