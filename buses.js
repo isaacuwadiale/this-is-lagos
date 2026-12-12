@@ -2,7 +2,10 @@
 // A BRT bus is 2.6 x the length of the Mercedes-Benz GLE coupe (12.84 m) and about 3.4 m tall, with the same lamp rig as the Mercedes:
 // headlights (on at night), tail lights, brake lights, left / right indicators and hazards. Its doors open only while it stands at a stop.
 // Every bus runs on the timetable made by bus-planner.js, which only needs the shared clock - so every player sees the same buses at the
-// same place without any network traffic. (Player take-over is prepared: each bus is an object with a pose and a state, see getBus().)
+// same place without any network traffic. (Player take-over is prepared: each bus is an object with a pose and a state, see getBus() and setDriver().)
+// SAME WORLD FOR EVERYONE: a bus never changes its movement because of what one player's browser sees. It is a SOLID box (see solidBoxes()) - whatever
+// stands in its way (a walking player, a driven car) is the thing that is pushed clear, locally and instantly, by the game. Riders are placed from the
+// bus's own pose (getBusPose), so a passenger is always exactly inside the bus on every screen.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
@@ -10,6 +13,9 @@ import { routeFromData, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.j
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 
 export const BUS_DIMENSIONS = { length: 12.84, width: 2.55, height: 3.4 };   // metres: length = 2.6 x the GLE coupe (4.94 m)
+// Inside the bus, in model metres (x: left(+) / right(-) side, z: forward). Doors are on the right side (x < 0) at z = +2.5 and -2.5.
+export const BUS_DOOR_Z = [2.5, -2.5], BUS_FLOOR_Y = 0.62;
+export const BUS_INTERIOR = { xMin: -1.05, xMax: 1.05, zMin: -5.75, zMax: 5.0 };   // where a passenger's feet may go (the driver's desk starts at z = 5.2)
 
 // ---------------------------------------------------------------- colours: BUS 10-29 are one solid colour, BUS 30-49 are two-tone (body + roof band)
 // [name, body colour, roof/band colour]. Players tell lines apart by number AND colour.
@@ -139,6 +145,9 @@ export function createBusSystem(ctx) {
   const { scene, now, player, isDark, IS_MOBILE, VEHICLE_SCALE } = ctx;
   const routes = new Map(), pending = [], pool = [], active = new Map();
   const maxActive = IS_MOBILE ? 6 : 14, showDist = IS_MOBILE ? 420 : 800;
+  const HW_U = BUS_DIMENSIONS.width / 2 * VEHICLE_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * VEHICLE_SCALE;   // half width / half length in world units
+  let riderKey = null;                       // 'routeId:m' of the bus the local player is inside (always drawn, roof hidden)
+  const drivers = new Map();                 // 'routeId:m' -> provider () => pose | null   (future: a player drives this bus instead of the timetable)
   const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl };
   const tmpA = {}, tmpB = {}, tmpC = {}, tmpP = {};
   const group = new THREE.Group(); group.name = 'brt-buses'; scene.add(group);
@@ -178,6 +187,16 @@ export function createBusSystem(ctx) {
     steer = Math.atan2(Math.sin(steer), Math.cos(steer)); o.steer = Math.max(-0.55, Math.min(0.55, steer * 1.1));
     o.s = s; o.st = st; return o;
   }
+  // pose of a bus: the timetable, unless a player has taken the wheel (then the driver's own pose is used)
+  function poseOf(route, m, t, o) {
+    const prov = drivers.get(route.id + ':' + m), d = prov && prov();
+    if (d) {
+      const tt = pose(route, m, t, o); o.x = d.x; o.z = d.z; o.yaw = d.yaw; o.steer = d.steer || 0; o.driven = true;
+      o.st = { s: tt.s, v: d.speed || 0, accel: 0, flag: d.stopped ? 1 : 0, dwell: d.stopped ? (d.dwell || 0) : 0, tau: 0, driven: true };
+      return o;
+    }
+    o.driven = false; return pose(route, m, t, o);
+  }
   const smooth = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
   const doorFraction = st => (st.flag === 1 && st.v < 0.5 && st.dwell < DWELL) ? smooth((st.dwell - 0.3) / 0.6) * (1 - smooth((st.dwell - 4.2) / 0.6)) : 0;
   const poseTmp = {};
@@ -187,7 +206,7 @@ export function createBusSystem(ctx) {
     if (!b) { b = makeBusObject(VEHICLE_SCALE); group.add(b.root); }
     return b;
   }
-  function release(b) { b.root.visible = false; b.key = null; b.route = null; pool.push(b); }
+  function release(b) { b.root.visible = false; b.bodyHigh.visible = true; b.key = null; b.route = null; b.box = null; pool.push(b); }
 
   function update() {
     if (!routes.size) return;
@@ -201,6 +220,8 @@ export function createBusSystem(ctx) {
     }
     cand.sort((a, b) => a.d2 - b.d2);
     const want = new Map(); for (let k = 0; k < Math.min(maxActive, cand.length); k++) want.set(cand[k].route.id + ':' + cand[k].m, cand[k]);
+    const force = key => { if (!key || want.has(key)) return; const [rid, mm] = key.split(':').map(Number), route = routes.get(rid); if (route) want.set(key, { route, m: mm, d2: 0 }); };
+    force(riderKey); for (const key of drivers.keys()) force(key);
     for (const [key, b] of active) if (!want.has(key)) { active.delete(key); release(b); }
     const dark = isDark(), blink = (Math.floor(performance.now() / 350) & 1) === 0;
     const boardIdx = Math.floor(t / 6) & 1;                              // every 6 seconds the board switches between the two streets
@@ -210,8 +231,10 @@ export function createBusSystem(ctx) {
         b = acquire(); b.key = key; b.route = c.route; active.set(key, b);
         b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1;
       }
-      const o = pose(c.route, c.m, t, poseTmp), st = o.st;
+      const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
+      b.box = b.box || {}; Object.assign(b.box, { x: o.x, z: o.z, yaw: o.yaw, hw: HW_U, hl: HL_U, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
+      b.bodyHigh.visible = key !== riderKey;                           // the roof and pillars are hidden for the passenger (only on his own screen) so he can see the city
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
       for (const w of b.wheels) { w.spin.rotation.x = b.spin; w.pivot.rotation.y = w.steer ? o.steer : 0; }
       const outbound = c.route.turnRel === null || c.route.turnRel === undefined || o.s < c.route.turnRel, tex = c.route.boards[outbound ? boardIdx : 1 - boardIdx];
@@ -228,13 +251,74 @@ export function createBusSystem(ctx) {
   // ---- information for the rest of the game (boarding, map, take-over later)
   function getBus(routeId, m) {
     const route = routes.get(routeId); if (!route) return null;
-    const o = pose(route, m, now(), {}), st = o.st;
+    const o = poseOf(route, m, now(), {}), st = o.st;
     return { route, m, x: o.x, z: o.z, yaw: o.yaw, outbound: route.turnRel == null || o.s < route.turnRel, speed: st.v, atStop: st.flag === 1 && st.v < 0.5 && st.dwell < DWELL, dwell: st.dwell, doorOpen: doorFraction(st) };
   }
+  // ---- solid buses, boarding, passengers (used by game.js and multiplayer.js)
+  const TMP_POSE = {};
+  /** call fn(box) for every drawn bus within `rad` of (x, z): box = { x, z, yaw, hw, hl, routeId, m, key, v }. The boxes are reused every frame: do not keep them. */
+  function forEachBox(x, z, rad, fn) {
+    for (const b of active.values()) { const q = b.box; if (!q || Math.abs(q.x - x) > rad + HL_U || Math.abs(q.z - z) > rad + HL_U) continue; fn(q); }
+  }
+  /** pose of bus m of a route at the CURRENT frame time, into out: { x, z, yaw, atStop, doorOpen, dwell, v } - passengers are placed from this */
+  function getBusPose(routeId, m, out = {}) {
+    const route = routes.get(routeId); if (!route) return null;
+    const o = poseOf(route, m, now(), TMP_POSE), st = o.st;
+    out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
+    out.atStop = st.flag === 1 && st.v < 0.5 && st.dwell < DWELL; out.doorOpen = doorFraction(st);
+    out.secondsOfDoors = out.atStop ? Math.max(0, DWELL - st.dwell) : 0;
+    return out;
+  }
+  /** the bus a walking player standing at (x, z) could board right now (doors open, player at a door), or null */
+  function boardable(x, z, maxDist = 26) {
+    let best = null, bd = maxDist;
+    forEachBox(x, z, maxDist + 10, q => {
+      const st = getBusPose(q.routeId, q.m, {}); if (!st || !st.atStop || st.doorOpen < 0.25) return;
+      const sn = Math.sin(q.yaw), cs = Math.cos(q.yaw), dx = x - q.x, dz = z - q.z, l = dx * sn + dz * cs, w = dx * cs - dz * sn;   // l along the bus, w across (negative = door side)
+      if (w > 1.5) return;                                                    // the doors are on the right-hand side only
+      for (const dzDoor of BUS_DOOR_Z) { const d = Math.hypot(w + HW_U, l - dzDoor * VEHICLE_SCALE); if (d < bd) { bd = d; best = { routeId: q.routeId, m: q.m, route: routes.get(q.routeId), dist: d, secondsOfDoors: st.secondsOfDoors }; } }
+    });
+    return best;
+  }
+  // ---- for the journey planner (transit.js): every line with its stops (world position + lap-second of arrival)
+  let tlCache = null, tlSize = -1;
+  function transitLines() {
+    if (tlCache && tlSize === routes.size) return tlCache;
+    tlSize = routes.size; const q = {};
+    tlCache = [...routes.values()].map(r => ({
+      id: r.id, name: r.name, color: r.color, fleet: r.fleet, phase: r.phase || 0, T: r.T, ends: r.ends,
+      stops: r.stops.map((s, k) => { pointAt(r, s.rel, q); return { x: q.x, z: q.z, arr: r.arr[k], ref: s }; })
+    }));
+    return tlCache;
+  }
+  /** the road the bus drives from stop i to stop j (forward round the loop) as [[x, z], ...] - for drawing the bus part of a journey on the map */
+  function routePath(routeId, i, j, step = 16) {
+    const r = routes.get(routeId); if (!r) return [];
+    const n = r.stops.length, a = r.stops[i].rel; let b = r.stops[j].rel; if (b <= a) b += r.L;
+    const out = [], q = {};
+    for (let s = a; s < b; s += step) { pointAt(r, s, q); out.push([q.x, q.z]); }
+    pointAt(r, b, q); out.push([q.x, q.z]); return out;
+  }
+  /** where bus m of a route is in its lap: { at: stop it stands at (or null), next: the stop it heads for, inSec: seconds until it gets there } */
+  function nextStop(routeId, m) {
+    const r = routes.get(routeId); if (!r) return null;
+    const st = stateAt(r, m, now()), tau = st.tau, arr = r.arr, n = r.stops.length;
+    let k = 0; while (k < n && arr[k] <= tau + 0.05) k++;               // first stop the bus has not reached yet (k = n: heading back to stop 0)
+    const standing = st.flag === 1 && st.v < 0.5;
+    return { at: standing ? r.stops[(k - 1 + n) % n] : null, atIndex: standing ? (k - 1 + n) % n : -1, next: r.stops[k % n], nextIndex: k % n, inSec: (k < n ? arr[k] : r.T) - tau };
+  }
+  /** mark the bus the local player is inside (null = none): it stays drawn and its roof is hidden on this screen only */
+  function setRider(routeId, m) { riderKey = routeId == null ? null : routeId + ':' + m; }
+  /** FUTURE take-over: provider() returns { x, z, yaw, steer, speed, stopped, dwell } while a player drives this bus, or null to go back to the timetable */
+  function setDriver(routeId, m, provider) { const key = routeId + ':' + m; if (provider) drivers.set(key, provider); else drivers.delete(key); }
+  function isDriven(routeId, m) { return drivers.has(routeId + ':' + m); }
+  /** world position of a local point inside / beside a bus. lx: across (negative = right side), lz: along (forward), both in world units */
+  function localToWorld(pose, lx, lz, out = {}) { const sn = Math.sin(pose.yaw), cs = Math.cos(pose.yaw); out.x = pose.x + lx * cs + lz * sn; out.z = pose.z - lx * sn + lz * cs; return out; }
   function stopPosition(routeId, k) { const r = routes.get(routeId); if (!r) return null; const s = r.stops[((k % r.stops.length) + r.stops.length) % r.stops.length]; pointAt(r, s.rel, tmpP); return { x: tmpP.x, z: tmpP.z, stop: s }; }
 
   return {
     start: startPlanning, update, getBus, stopPosition, routes,
+    forEachBox, getBusPose, boardable, nextStop, transitLines, routePath, setRider, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * VEHICLE_SCALE,
     get ready() { return routes.size > 0; },
     get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
     describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: HEADWAY / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },

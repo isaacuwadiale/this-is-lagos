@@ -4,10 +4,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makeGLECoupe, attachCabin, makeLampRig, GLE_DIMENSIONS } from './vehicles.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { circleVsAabb, circleVsCircle, circleVsObb, obbVsAabb, obbVsObb, obbVsCircle } from './collision.js';   // shape-based collision (see collision.js)
+import { circleVsAabb, circleVsCircle, circleVsObb, obbVsAabb, obbVsObb, obbVsCircle, obbMtv, pushCircleSideways } from './collision.js';   // shape-based collision (see collision.js)
 import { createMultiplayer } from './multiplayer.js';   // shared online world (see multiplayer.js)
 import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';
-import { createBusSystem } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
+import * as TR from './transit.js';   // journey planner on the real bus timetable
+import * as LT from './lagos-time.js';   // real Lagos time: game time IS Lagos time (see lagos-time.js)
+import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
@@ -1743,15 +1745,9 @@ let tlStage = -1;
 // phase tables: [state of group 0, arrow of group 0, state of group 1, arrow of group 1, stage id]; state 0 red, 1 amber, 2 green
 // crossroads: group 0 = roads along z, group 1 = roads along x.  T-junctions: group 0 = through road, group 1 = the stem.
 // ---- shared world clock (seconds): the traffic lights AND the BRT buses run on it, so every player sees the same lights and the same buses.
-// It is the device clock corrected by the web server's clock (one tiny request at start), so a wrong phone clock does not matter.
-let tilClockOffset = 0;
-const tilClock = () => (Date.now() + tilClockOffset) / 1000;
-(async () => {
-  try {
-    const t0 = Date.now(), r = await fetch(location.href.split('#')[0], { method: 'HEAD', cache: 'no-store' }), t1 = Date.now(), d = Date.parse(r.headers.get('date') || '');
-    if (d) tilClockOffset = (d + 500 + (t1 - t0) / 2) - t1;   // the Date header is whole seconds: +0.5 s is the average, half the round trip is the delay
-  } catch (_) { /* offline / local file: the device clock is used */ }
-})();
+// It is the device clock corrected by an internet time server (lagos-time.js), so a wrong phone clock does not matter.
+let tilFrameT = LT.nowSec();
+const tilClock = () => LT.nowSec();   // true Lagos time in seconds (device clock corrected by a time server, see lagos-time.js)
 function tlCross(t) {
   if (t < 4) return [0, 1, 0, 0, 0];
   if (t < 12) return [2, 0, 0, 0, 1];
@@ -2371,7 +2367,7 @@ window.tilGetGameState = () => ({
   appearance: { ...avatarSettings },
   position: {
     x: Number(player.position.x.toFixed(3)),
-    y: Number(player.position.y.toFixed(3)),
+    y: ride ? 0 : Number(player.position.y.toFixed(3)),   // (never save the height of a bus floor)
     z: Number(player.position.z.toFixed(3)),
     rotationY: Number(player.rotation.y.toFixed(4))
   }
@@ -2757,7 +2753,7 @@ rainPoints.frustumCulled = false;
 rainGroup.add(rainPoints);
 rainGroup.visible = false;
 
-let cameraMode = 0, weather = 'Clear', worldMinutes = 12 * 60, daySpeed = 3, lookAngle = 0, lookPitch = 0.12, cameraDistance = 120;
+let cameraMode = 0, weather = 'Clear', worldMinutes = LT.lagosMinutesOfDay(), lookAngle = 0, lookPitch = 0.12, cameraDistance = 120;
 const CAMERA_DISTANCE_DEFAULT = 120, CAMERA_DISTANCE_MIN = 12, CAMERA_DISTANCE_MAX = CAMERA_DISTANCE_DEFAULT * 20;
 function syncZoomControl() {
   const slider = document.getElementById('zoomSlider');
@@ -3013,6 +3009,8 @@ function spawnPurchasedVehicle(vehicle, shop) {
 let mp = null;                 // the multiplayer world (created at the end of this file)
 let netAnim = 0;               // 0 idle, 1 walking, 2 running: sent to other players
 const WALKER_R = 0.5, SKIN = 0.06;
+let ride = null;          // { routeId, m, lx, lz, rel, prevYaw } while the player is inside a bus (lx across, lz along, world units, in the bus's own frame)
+let busSysRef = null;     // the BRT bus system (set once it exists); buses are solid boxes for walkers and cars
 const _rects = [];
 function staticRectsNear(x, z, rad) {   // every fixed box (buildings, walls, trees, poles, pitches, shelters) near a point
   _rects.length = 0;
@@ -3039,6 +3037,7 @@ function walkerPenetration(x, z) {
   let pen = -Infinity;
   for (const b of staticRectsNear(x, z, WALKER_R + 2)) { const p = circleVsAabb(x, z, WALKER_R, b, SKIN); if (p > pen) pen = p; }
   forEachSolidCar(x, z, VEHICLE_HALF_L + 3, activeVehicle, v => { const p = circleVsObb(x, z, WALKER_R, carObb(v), SKIN); if (p > pen) pen = p; });
+  if (busSysRef && !ride) busSysRef.forEachBox(x, z, WALKER_R + 4, q => { const p = circleVsObb(x, z, WALKER_R, q, SKIN); if (p > pen) pen = p; });   // a bus is solid
   if (mp) for (const w of mp.walkers()) { const p = circleVsCircle(x, z, WALKER_R, w.x, w.z, w.r, SKIN); if (p > pen) pen = p; }
   return pen;
 }
@@ -3048,6 +3047,8 @@ function carBlockedObb(cx, cz, yaw, skip) {
   for (const b of staticRectsNear(cx, cz, reach)) if (obbVsAabb(o, b, SKIN)) return true;
   let hit = false;
   forEachSolidCar(cx, cz, reach * 2, skip, v => { if (!hit && obbVsObb(o, carObb(v), SKIN)) hit = true; });
+  if (hit) return true;
+  if (busSysRef) busSysRef.forEachBox(cx, cz, reach, q => { if (!hit && obbVsObb(o, q, SKIN)) hit = true; });   // a bus is solid
   if (hit) return true;
   if (mp) for (const w of mp.walkers()) if (obbVsCircle(o, w.x, w.z, w.r, SKIN)) return true;
   return false;
@@ -3230,7 +3231,7 @@ carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
 let carUiOn=false;
 function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;signalMode=0;sigTurned=false;}}}
-function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);vehicleSigLButton.classList.toggle('on',signalMode===1||signalMode===3);vehicleSigRButton.classList.toggle('on',signalMode===2||signalMode===3);vehicleHazButton.classList.toggle('on',signalMode===3);if(activeVehicle){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
+function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);vehicleSigLButton.classList.toggle('on',signalMode===1||signalMode===3);vehicleSigRButton.classList.toggle('on',signalMode===2||signalMode===3);vehicleHazButton.classList.toggle('on',signalMode===3);if(activeVehicle||ride){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
 function showDealerCatalogue(shop) {
@@ -3553,16 +3554,15 @@ function updateStreetLighting(level) {
 }
 const worldTimeEl = document.querySelector('#worldTime');
 function setDay() {
-  const hour = worldMinutes / 60;
-  const daylight = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI)), night = 1 - daylight;
+  const ms = LT.nowMs(), daylight = LT.daylight(ms), night = 1 - daylight, elev = LT.sunElevation(ms);   // the real sun over Lagos: night only when it is night in Nigeria
   const level = Math.max(0, Math.min(1, (night - 0.45) / 0.35));
   SKY.lerpColors(SKY_NIGHT, SKY_DAY, daylight);
-  if (hour > 17 || hour < 6) SKY.lerp(SKY_DUSK, 0.3);
+  if (elev < 12 && daylight < 0.4) SKY.lerp(SKY_DUSK, 0.3);   // low sun (dawn / dusk / night)
   scene.fog.color.copy(SKY);
   sun.intensity = 0.25 + daylight * 2.3;
   sun.color.setHex(daylight > 0.3 ? 0xffe7c2 : 0x9bb8ed);
   renderer.toneMappingExposure = 0.55 + daylight * 0.55 + level * 0.2;
-  if (worldTimeEl) worldTimeEl.textContent = hour < 6 || hour >= 19 ? 'Night' : hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
+  if (worldTimeEl) worldTimeEl.textContent = LT.dayPart(ms);
   updateStreetLighting(level);
 }
 
@@ -3754,7 +3754,7 @@ const NAV_MODES = ['walk', 'bus', 'car'];
 const NAV_MODE_INFO = { walk: ['🚶', 'Walk'], bus: ['🚌', 'Bus'], car: ['🚗', 'Drive'] };
 const NAV_MINI_SCALE = { walk: 0.8, bus: 0.45, car: 0.32 };          // zoom of the corner mini-map per mode
 const NAV_ROAD_MAX = 24, NAV_ARRIVE_R = 22, NAV_OFF_ROUTE = 80, NAV_BUS_SPACING = ROAD_SPACING * BUS_STOP_EVERY;
-const nav = { active: false, plan: null, mode: 'car', lastMode: 'car', dest: null, route: null, line: null, remain: 0, arrived: false, arriveT: 0, offT: 0, uiT: 1, mini: false };
+const nav = { active: false, tr: null, plan: null, mode: 'car', lastMode: 'car', dest: null, route: null, line: null, remain: 0, arrived: false, arriveT: 0, offT: 0, uiT: 1, mini: false };
 let mapSelDest = null, mapMiniAcc = 0;
 // Mini-map orientation while navigating. navMapTurn: 0 = AUTO (the top of the map is whatever the game screen faces, and it
 // turns with the camera), 1..4 = fixed compass side on top (North, East, South, West). The turn button cycles through them.
@@ -3913,7 +3913,7 @@ function navMakePath(from, dest) {
 }
 const navFmtDist = m => m < 950 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m / 1000).toFixed(1) + ' km';
 const navFmtDur = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
-const navClock = s => new Date(Date.now() + s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });   // real clock: you travel in real time
+const navClock = s => LT.fmt12(LT.nowMs() + s * 1000);   // real Lagos clock: you travel in real time
 // </nav-pure>
 
 // ---- UI: styles, directions sheet, mini-map expand button, turn banner --------
@@ -3969,16 +3969,17 @@ function navRefreshSheet() {
   mapEl('mapDirTabs').querySelectorAll('button').forEach(b => {
     const m = b.dataset.mode;
     b.classList.toggle('on', m === p.mode);
-    b.innerHTML = `<span>${NAV_MODE_INFO[m][0]}</span><b>${navFmtDur(p.route.len / NAV_SPEEDS[m])}</b><small>${NAV_MODE_INFO[m][1]}</small>`;
+    const secs = m === 'bus' ? (p.transit ? p.transit.tEnd - p.transit.t0 : null) : p.route.len / NAV_SPEEDS[m];
+    b.innerHTML = `<span>${NAV_MODE_INFO[m][0]}</span><b>${secs == null ? '–' : navFmtDur(secs)}</b><small>${NAV_MODE_INFO[m][1]}</small>`;
   });
-  const sec = p.route.len / NAV_SPEEDS[p.mode], ns = p.route.stops.length;
-  mapEl('mapDirInfo').innerHTML = `<b>Arrive ${navClock(sec)}</b> · ${navFmtDist(p.route.len)}` + (p.route.via ? ` · via ${p.route.via}` : '') +
-    (p.mode === 'bus' ? `<br>🚌 ${ns} bus stop${ns === 1 ? '' : 's'} on the way` : '');
+  if (p.mode === 'bus') { mapEl('mapDirInfo').innerHTML = p.transit ? transitSheetHtml(p.transit) : `No bus trip reaches this place from here right now. <b>Walking: ${navFmtDur(p.route.len / NAV_SPEEDS.walk)}</b>`; return; }
+  const sec = p.route.len / NAV_SPEEDS[p.mode];
+  mapEl('mapDirInfo').innerHTML = `<b>Arrive ${navClock(sec)}</b> · ${navFmtDist(p.route.len)}` + (p.route.via ? ` · via ${p.route.via}` : '');
 }
 function navPlanTo(dest) {
   const route = navMakePath([player.position.x, player.position.z], dest);
   if (!route) { mapCardEl.style.display = 'none'; mapDirEl.style.display = 'none'; alert('No passable road route is available to this destination. Choose a destination beside an open road.'); return; }
-  nav.plan = { dest, route, mode: nav.lastMode };
+  nav.plan = { dest, route, mode: nav.lastMode, transit: navTransitPlan(player.position.x, player.position.z, dest) };
   mapCardEl.style.display = 'none';
   navRefreshSheet(); mapDirEl.style.display = 'block';
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;           // fit the whole route in view
@@ -4001,9 +4002,14 @@ function setMapMini(on) {
 }
 function navStart() {
   const p = nav.plan; if (!p) return;
-  nav.active = true; nav.mode = nav.lastMode = p.mode; nav.dest = p.dest;
-  nav.route = navMakePath([player.position.x, player.position.z], p.dest);
-  if (!nav.route) { alert('The route is no longer available. Please choose another destination.'); return; }
+  nav.active = true; nav.mode = nav.lastMode = p.mode; nav.dest = p.dest; nav.tr = null;
+  if (p.mode === 'bus' && p.transit) {                                           // bus trip: legs on the real timetable (see the TRANSIT block below)
+    nav.route = null; nav.tr = { plan: navTransitPlan(player.position.x, player.position.z, p.dest) || p.transit, cur: 0, cool: 0, riding: !!ride };
+  } else {
+    if (p.mode === 'bus') { nav.mode = 'walk'; toast('No bus trip found: walking directions instead.'); }
+    nav.route = navMakePath([player.position.x, player.position.z], p.dest);
+    if (!nav.route) { alert('The route is no longer available. Please choose another destination.'); nav.active = false; return; }
+  }
   nav.plan = null; nav.arrived = false; nav.offT = 0; nav.uiT = 1; nav.line = null;
   mapDirEl.style.display = 'none'; mapCardEl.style.display = 'none'; mapSelDest = null;
   mapTrail.length = 0; navMapTurn = 0; navMapTurnRefresh();
@@ -4013,7 +4019,7 @@ function navStart() {
 }
 function navEnd() {
   navMapTurn = 0; navMapTurnRefresh();
-  nav.active = false; nav.route = nav.line = nav.dest = null; nav.arrived = false;
+  nav.active = false; nav.route = nav.line = nav.dest = nav.tr = null; nav.arrived = false;
   navBannerEl.classList.remove('on'); cityMapPanel.classList.remove('navigating');
   if (nav.mini) { nav.mini = false; cityMapPanel.classList.remove('mini'); setCityMapOpen(false); }
   mapDirty = true;
@@ -4021,6 +4027,7 @@ function navEnd() {
 function updateNav(dt) {
   if (!nav.active) return;
   if (nav.arrived) { if ((nav.arriveT -= dt) <= 0) navEnd(); return; }
+  if (nav.tr) { updateTransitNav(dt); return; }
   const P = nav.route, dest = nav.dest, px = player.position.x, pz = player.position.z;
   let bd = Infinity, bi = 0, bt = 0, qx = px, qz = pz;                               // closest point of the route to the player
   for (let k = 0; k < P.pts.length - 1; k++) {
@@ -4053,6 +4060,7 @@ function updateNav(dt) {
 
 // ---- drawing: blue route line (dotted when walking), bus stops, destination pin ------------
 function drawNavRoute(ctx, X, Y, S) {
+  if (drawTransitRoute(ctx, X, Y, S)) return;
   const mode = nav.active ? nav.mode : nav.plan ? nav.plan.mode : null;
   const route = nav.active ? nav.route : nav.plan ? nav.plan.route : null;
   const line = nav.active ? nav.line : route ? route.pts : null;
@@ -4085,6 +4093,164 @@ function drawNavRoute(ctx, X, Y, S) {
       });
     }
   }
+}
+
+// =====================================================================================================================
+// TRANSIT: door-to-door bus trips on the REAL timetable (transit.js does the maths, buses.js knows where every bus is).
+//   walk -> stop -> BUS a -> stop (change) -> BUS b -> stop -> walk.  Every bus colour/number/time comes from the shared Lagos clock.
+//   Miss a bus, wander off, or board the wrong one and the plan is rebuilt from where you are, at the current time.
+// =====================================================================================================================
+let transitNet = null;
+const transitWalkCache = new Map();
+function transitWalk(ax, az, bx, bz) {                       // exact road walk (cached for this plan): { len, pts }
+  const key = [ax, az, bx, bz].map(v => Math.round(v)).join(',');
+  let r = transitWalkCache.get(key);
+  if (!r) {
+    const nr = navMakePath([ax, az], { x: bx, z: bz, name: 'the stop' });
+    r = nr ? { len: nr.len, pts: nr.pts } : { len: Math.abs(ax - bx) + Math.abs(az - bz), pts: [[ax, az], [bx, bz]] };
+    transitWalkCache.set(key, r);
+  }
+  return r;
+}
+function navTransitPlan(fx, fz, dest, onboard) {
+  if (!busSystem.ready) return null;
+  const lines = busSystem.transitLines();
+  if (!transitNet || transitNet.lines !== lines) transitNet = TR.makeNetwork(lines);
+  const t0 = LT.nowSec();
+  if (transitWalkCache.size > 400) transitWalkCache.clear();
+  const raw = TR.plan(transitNet, { from: { x: fx, z: fz }, to: { x: dest.x, z: dest.z }, t0, onboard });
+  if (!raw) return null;
+  const plan = TR.retime(transitNet, raw, l => transitWalk(l.ax, l.az, l.bx, l.bz).len);   // real road lengths; a bus that can no longer be caught moves to the next one
+  for (const l of plan.legs) {
+    if (l.kind === 'walk') l.pts = transitWalk(l.ax, l.az, l.bx, l.bz).pts;
+    else { const line = transitNet.lines[l.li]; l.pts = busSystem.routePath(line.id, l.i, l.j); }
+  }
+  plan.lines = lines;
+  return plan;
+}
+const trLine = (plan, l) => plan.lines[l.li];
+const trStopName = (plan, l, k) => brtStopName(plan.lines[l.li].stops[k].ref);
+const trChip = (line, t) => `<span style="display:inline-block;min-width:26px;text-align:center;padding:1px 6px;border-radius:7px;background:${busHex(line.color)};color:#fff;font-weight:800;border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25);text-shadow:0 1px 1px rgba(0,0,0,.5)">${line.id}</span>`;
+function transitSheetHtml(p) {
+  const rows = [];
+  for (const l of p.legs) {
+    if (l.kind === 'walk') { rows.push(`🚶 Walk ${navFmtDist(l.len)} · ${navFmtDur(l.len / TR.WALK_SPEED)}`); continue; }
+    const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * TR.HEADWAY) * 1000)).join(', ');
+    rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
+  }
+  const sum = TR.summary(p);
+  return `<b>Arrive ${LT.fmt12(p.tEnd * 1000)}</b> · ${navFmtDur(sum.duration)} · ${sum.transfers ? sum.transfers + ' change' + (sum.transfers > 1 ? 's' : '') : 'no change'}` +
+    (p.walkFaster ? `<br><small>Walking would be quicker (${navFmtDur(p.walkOnlySec)}).</small>` : '') + '<div style="margin-top:6px;line-height:1.7">' + rows.join('<br>') + '</div>';
+}
+// ---- following the trip
+function transitCurrentLeg(T) { return T.plan.legs[Math.min(T.cur, T.plan.legs.length - 1)]; }
+function navTransitReplan(why, onboard) {
+  const T = nav.tr; if (!T) return;
+  const np = navTransitPlan(player.position.x, player.position.z, nav.dest, onboard);
+  T.cool = 4;
+  if (!np) { toast('No bus connection found from here. Switching to walking directions.'); nav.mode = 'walk'; nav.tr = null; nav.route = navMakePath([player.position.x, player.position.z], nav.dest); if (!nav.route) navEnd(); return; }
+  T.plan = np; T.cur = 0; T.riding = !!onboard; nav.uiT = 1;
+  toast(why + ' · new plan: ' + TR.summary(np).buses + ' bus' + (TR.summary(np).buses === 1 ? '' : 'es') + ', arrive ' + LT.fmt12(np.tEnd * 1000));
+  mapDirty = true;
+}
+function navOnBoard(b) {            // called by boardBus()
+  const T = nav.active && nav.tr; if (!T) return;
+  const legs = T.plan.legs;
+  for (let k = T.cur; k < legs.length; k++) {
+    const l = legs[k];
+    if (l.kind === 'bus' && !l.onboard && trLine(T.plan, l).id === b.routeId && l.m === b.m) { T.cur = k; T.riding = true; nav.uiT = 1; return; }   // the planned bus
+  }
+  const ns = busSystem.nextStop(b.routeId, b.m), lines = busSystem.transitLines(), li = lines.findIndex(x => x.id === b.routeId);
+  navTransitReplan('That bus is not on your plan', ns && li >= 0 ? { li, i: Math.max(0, ns.atIndex), m: b.m } : undefined);
+}
+function navOnAlight(was) {         // called by alightBus()
+  const T = nav.active && nav.tr; if (!T) return;
+  T.riding = false;
+  const l = T.plan.legs[T.cur], ns = busSystem.nextStop(was.routeId, was.m);
+  if (l && l.kind === 'bus' && trLine(T.plan, l).id === was.routeId && ns && ns.atIndex === l.j) { T.cur++; nav.uiT = 1; return; }   // got off at the planned stop
+  navTransitReplan('You got off at a different stop');
+}
+function updateTransitNav(dt) {
+  const T = nav.tr, P = T.plan, legs = P.legs, now = LT.nowSec(), px = player.position.x, pz = player.position.z, dest = nav.dest;
+  T.cool = Math.max(0, T.cool - dt);
+  const doneArrive = () => { nav.arrived = true; nav.arriveT = 4; navQ('navIcon').textContent = '🏁'; navQ('navMain').textContent = 'You have arrived'; navQ('navSub').textContent = dest.name; nav.line = null; };
+  if (!ride && Math.hypot(px - dest.x, pz - dest.z) < NAV_ARRIVE_R) { doneArrive(); return; }
+  let leg = legs[Math.min(T.cur, legs.length - 1)];
+  // on foot: finish a walk leg when its end is reached
+  if (!ride && leg.kind === 'walk' && Math.hypot(px - leg.bx, pz - leg.bz) < NAV_ARRIVE_R) { if (T.cur < legs.length - 1) { T.cur++; leg = legs[T.cur]; } }
+  // the next bus we still need to catch, and whether it has gone
+  if (!ride) {
+    const nb = legs.findIndex((l, k) => k >= T.cur && l.kind === 'bus' && !l.onboard);
+    if (nb >= 0 && now > legs[nb].t0 + 5 && T.cool <= 0) { navTransitReplan('You missed BUS ' + trLine(P, legs[nb]).id); return; }
+    if (leg.kind === 'walk' && T.cool <= 0) {                                       // wandered away from the walking line
+      let bd = Infinity; const pts = leg.pts;
+      for (let k = 0; k < pts.length - 1; k++) { const ax = pts[k][0], az = pts[k][1], dx = pts[k + 1][0] - ax, dz = pts[k + 1][1] - az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)); bd = Math.min(bd, Math.hypot(px - ax - dx * t, pz - az - dz * t)); }
+      if (bd > NAV_OFF_ROUTE) { navTransitReplan('You left the route'); return; }
+    }
+  }
+  if ((nav.uiT += dt) < 0.2) return;
+  nav.uiT = 0;
+  const line = leg.kind === 'bus' ? trLine(P, leg) : null, nextBus = legs.slice(T.cur + (leg.kind === 'bus' ? 1 : 0)).find(l => l.kind === 'bus');
+  const rest = nextBus ? ` · then BUS ${trLine(P, nextBus).id} ${LT.fmt12(nextBus.t0 * 1000)}` : '';
+  let icon, main, sub;
+  const arrive = 'Arrive ' + LT.fmt12(P.tEnd * 1000);
+  if (leg.kind === 'walk') {
+    const toBus = legs.slice(T.cur).find(l => l.kind === 'bus'), d = Math.hypot(px - leg.bx, pz - leg.bz);
+    icon = '🚶'; main = toBus ? `Walk to ${trStopName(P, toBus, toBus.i)} for BUS ${trLine(P, toBus).id}` : 'Walk to ' + dest.name;
+    sub = (toBus ? `BUS ${trLine(P, toBus).id} arrives ${LT.fmt12(toBus.t0 * 1000, true)} (${LT.fmtIn(toBus.t0 - now)}) · ` : '') + `${navFmtDist(d)} · ${arrive}`;
+  } else if (!ride) {
+    const g = busSystem.boardable(px, pz), wait = leg.t0 - now;
+    icon = '🚏'; main = g && g.routeId === line.id ? `Board BUS ${line.id} now` : `Wait for BUS ${line.id} at ${trStopName(P, leg, leg.i)}`;
+    sub = `arrives ${LT.fmt12(leg.t0 * 1000, true)} (${LT.fmtIn(wait)}) · get off at ${trStopName(P, leg, leg.j)} ${LT.fmt12(leg.t1 * 1000)} · ${arrive}`;
+  } else {
+    const ns = busSystem.nextStop(ride.routeId, ride.m), here = ns && ns.atIndex === leg.j, left = Math.max(0, leg.t1 - now);
+    icon = '🚌'; main = here ? `Get off now at ${trStopName(P, leg, leg.j)}` : `Stay on BUS ${line.id} · get off at ${trStopName(P, leg, leg.j)}`;
+    sub = `${left > 3 ? LT.fmtIn(left) + ' (' + LT.fmt12(leg.t1 * 1000) + ')' : 'now'}${rest} · ${arrive}`;
+  }
+  navQ('navIcon').textContent = icon; navQ('navMain').textContent = main; navQ('navSub').textContent = sub;
+  nav.line = null; mapDirty = true;
+}
+// ---- drawing the trip: each bus in its own colour, walking dotted, number chips and times at the boarding stops
+function drawTransitRoute(ctx, X, Y, S) {
+  const T = nav.active ? nav.tr : null, planned = !nav.active && nav.plan && nav.plan.mode === 'bus' ? nav.plan.transit : null;
+  const P = T ? T.plan : planned; if (!P) return false;
+  const first = T ? Math.min(T.cur, P.legs.length - 1) : 0, w = Math.max(5, Math.min(10, 12 * S + 2));
+  const ex = mapRot ? (Math.hypot(mapW, mapH) - mapW) / 2 : 0, ey = mapRot ? (Math.hypot(mapW, mapH) - mapH) / 2 : 0;
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (let k = first; k < P.legs.length; k++) {
+    const l = P.legs[k]; let pts = l.pts; if (!pts || pts.length < 2) continue;
+    if (T && k === first && l.kind === 'walk') pts = [[player.position.x, player.position.z], ...pts.slice(1)];
+    ctx.beginPath(); pts.forEach((p, i) => { if (i) ctx.lineTo(X(p[0]), Y(p[1])); else ctx.moveTo(X(p[0]), Y(p[1])); });
+    if (l.kind === 'walk') { ctx.setLineDash([0.01, w * 1.7]); ctx.strokeStyle = '#fff'; ctx.lineWidth = w + 4; ctx.stroke(); ctx.strokeStyle = '#3c4043'; ctx.lineWidth = w; ctx.stroke(); ctx.setLineDash([]); }
+    else { ctx.strokeStyle = '#fff'; ctx.lineWidth = w + 5; ctx.stroke(); ctx.strokeStyle = busHex(trLine(P, l).color); ctx.lineWidth = w; ctx.stroke(); }
+  }
+  ctx.restore();
+  const vis = (x, y) => x > -40 - ex && x < mapW + 40 + ex && y > -40 - ey && y < mapH + 40 + ey;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 11px system-ui, sans-serif';
+  for (let k = first; k < P.legs.length; k++) {
+    const l = P.legs[k]; if (l.kind !== 'bus' || !l.pts || !l.pts.length) continue;
+    const line = trLine(P, l), col = busHex(line.color), a = l.pts[0], b = l.pts[l.pts.length - 1], mid = l.pts[l.pts.length >> 1];
+    const ax = X(a[0]), ay = Y(a[1]), bx = X(b[0]), by = Y(b[1]), mx = X(mid[0]), my = Y(mid[1]);
+    if (vis(bx, by)) mapUpright(ctx, bx, by, () => { ctx.fillStyle = '#fff'; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });   // get off here
+    if (vis(mx, my) && S >= 0.06) mapUpright(ctx, mx, my, () => { ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(-14, -9, 28, 18, 6); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fillText(String(line.id), 0, 1); });
+    if (vis(ax, ay) && !l.onboard) mapUpright(ctx, ax, ay, () => {   // board here: number + the real arrival time
+      const txt = LT.fmt12(l.t0 * 1000), tw = ctx.measureText(txt).width + 10;
+      ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(-16, -34, 32, 18, 6); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.fillText(String(line.id), 0, -24.5);
+      ctx.fillStyle = 'rgba(32,33,36,.92)'; ctx.beginPath(); ctx.roundRect(-tw / 2, -15, tw, 15, 5); ctx.fill(); ctx.fillStyle = '#fff'; ctx.font = '600 10px system-ui, sans-serif'; ctx.fillText(txt, 0, -7.5); ctx.font = '700 11px system-ui, sans-serif';
+    });
+  }
+  return drawTransitDest(ctx, X, Y, ex, ey);
+}
+function drawTransitDest(ctx, X, Y, ex, ey) {
+  const d = nav.active ? nav.dest : nav.plan ? nav.plan.dest : null; if (!d) return true;
+  const px = X(d.x), py = Y(d.z);
+  if (px > -30 - ex && px < mapW + 30 + ex && py > -40 - ey && py < mapH + 30 + ey) mapUpright(ctx, px, py, () => {
+    ctx.fillStyle = '#ea4335'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.bezierCurveTo(-4, -8, -12, -14, -12, -22); ctx.arc(0, -22, 12, Math.PI, 0); ctx.bezierCurveTo(12, -14, 4, -8, 0, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, -22, 4.5, 0, Math.PI * 2); ctx.fill();
+  });
+  return true;
 }
 
 mapCardDirBtn.addEventListener('click', () => { if (mapSelDest) navPlanTo(mapSelDest); });
@@ -4736,7 +4902,7 @@ renderer.domElement.addEventListener('wheel', e => {
 // ============================================================================
 // INPUT
 // ============================================================================
-window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(activeVehicle)exitVehicle();else tryEnterVehicle(nearestVehicle());} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (!e.repeat && activeVehicle) { if (k === 'q') setSignal(1); else if (k === 'r') setSignal(2); else if (k === 'x') setSignal(3); } if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
+window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){busInteract()||(activeVehicle?exitVehicle():tryEnterVehicle(nearestVehicle()));} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (!e.repeat && activeVehicle) { if (k === 'q') setSignal(1); else if (k === 'r') setSignal(2); else if (k === 'x') setSignal(3); } if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
 window.addEventListener('keyup', e => { keys[(e.key || '').toLowerCase()] = false; });
 let pointer = null;
 renderer.domElement.style.touchAction = 'none';
@@ -4778,6 +4944,7 @@ const applyResolution = () => renderer.setPixelRatio(MAX_DPR * renderScale);   /
 function animate() {
   requestAnimationFrame(animate);
   if (document.hidden) return;
+  tilFrameT = LT.nowSec();   // one shared instant per frame: buses, riders and the camera all use it
   const rawDt = clock.getDelta(), frameDt = Math.min(rawDt, 0.25), uiDt = Math.min(rawDt, 0.1);
 
   fpsSampleTime += rawDt; fpsFrames++;
@@ -4790,13 +4957,13 @@ function animate() {
     else if (fastSamples >= 5 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
   }
 
-  worldMinutes = (worldMinutes + uiDt * daySpeed) % 1440;
+  worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)
   uiUpdateElapsed += uiDt;
   if (nav.active) updateNav(uiDt);
   if (cityMapOpen) updateCityMap(uiDt);
   if (uiUpdateElapsed >= 0.3) {
     uiUpdateElapsed = 0;
-    if (clockEl) clockEl.textContent = String(Math.floor(worldMinutes / 60)).padStart(2, '0') + ':' + String(Math.floor(worldMinutes % 60)).padStart(2, '0');
+    if (clockEl) { clockEl.textContent = LT.fmt24(LT.nowMs(), true); clockEl.title = 'Lagos time (WAT)'; }
     if (districtEl) {
       const n = nearestDistrictFor(player.position.x, player.position.z);
       districtEl.textContent = n[0];
@@ -4804,6 +4971,7 @@ function animate() {
     updateEntranceWindow();
     updateDealerWindow();
     updateVehicleActionButton();
+    updateBusUi();
     setDay();
   }
 
@@ -4922,6 +5090,8 @@ function animate() {
       });
     }
     activeVehicle.root.position.set(player.position.x,0.3,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
+  } else if (ride) {
+    rideStep(frameDt, forward, side, moving, running);   // walking about inside a bus: the player lives in the bus's own frame
   } else if (moving) {
     // The camera sits on the +lookAngle side of the player and looks back at it, so "forward" is the opposite direction
     // (this was reversed before: W / the forward button walked toward the camera). Left / right are unchanged.
@@ -4929,7 +5099,7 @@ function animate() {
     let iz = -Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
     const len = Math.hypot(ix, iz) || 1;
     ix /= len; iz /= len;
-    const rideSpeed = nav.active && NAV_SPEEDS[nav.mode] > NAV_SPEEDS.walk ? NAV_SPEEDS[nav.mode] : 0;
+    const rideSpeed = nav.active && nav.mode !== 'bus' && NAV_SPEEDS[nav.mode] > NAV_SPEEDS.walk ? NAV_SPEEDS[nav.mode] : 0;   // (the Bus tab uses the real buses now)
     const distance = (rideSpeed || (running ? 5.0 : 2.3)) * frameDt, dx = ix * distance, dz = iz * distance;
     const steps = Math.max(1, Math.ceil(distance / 0.2));
     let pen = walkerPenetration(player.position.x, player.position.z);   // > 0 only if something already overlaps (e.g. just spawned inside it): then only moves that do not go deeper are allowed
@@ -4944,6 +5114,7 @@ function animate() {
     player.rotation.y = Math.atan2(dx, dz);
     if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
   }
+  pushFromBuses();   // a bus that drives into a walker / a driven car shoves it clear at once (never the other way round: every screen shows the same bus)
 
   if (weather === 'Rain') {
     rainGroup.position.set(player.position.x, 0, player.position.z);   // rain box follows the player
@@ -4970,6 +5141,7 @@ function netLocal() {
   const car = activeVehicle || null;   // showroom test drives are broadcast as well (as a temporary car)
   return {
     x: player.position.x, z: player.position.z, yaw: player.rotation.y, anim: car ? 0 : netAnim, appearance: { ...avatarSettings },
+    b: ride ? [ride.routeId, ride.m, Math.round(ride.lx * 10), Math.round(ride.lz * 10), Math.round(ride.rel * 100)] : null,   // passenger: bus + place inside it (so every screen puts him inside the same bus)
     car: car && car.display ? { id: 'td-' + (window.tilGetUserId?.() || ''), x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking, sg: signalMode,
                  name: car.name, color: car.color, cat: car.catalogue?.id, owner: null, td: 1, dsp: car.id } : car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking, sg: signalMode,
                  name: car.name, color: car.color, cat: car.catalogId, owner: car.ownerId } : null
@@ -4980,6 +5152,7 @@ mp = createMultiplayer({
   getLocal: netLocal,
   getUserId: () => window.tilGetUserId?.() || null,
   getActiveCar: () => activeVehicle,
+  ridePlace: (b, out) => ridePlaceRemote(b, out),
   getCar: id => parkedVehicles.find(c => c.id === id) || null,
   createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar, removeTempCar, setDisplayRemote,
   realAvatarLimit: IS_MOBILE ? { max: 4, dist: 110 } : { max: 10, dist: 220 }   // how many other players get the full character model at once
@@ -4996,14 +5169,136 @@ setDay();
 updateCamera();
 // ---- BRT buses: planned in the background (a few ms per frame), then drawn for every player from the shared clock
 const busSystem = createBusSystem({
-  scene, now: tilClock, player, IS_MOBILE, VEHICLE_SCALE,
-  isDark: () => Math.max(0, Math.sin(((worldMinutes / 60 - 6) / 12) * Math.PI)) < 0.3,   // dusk / night: headlights on
+  scene, now: () => tilFrameT, player, IS_MOBILE, VEHICLE_SCALE,
+  isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
   onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); }
 });
+busSysRef = busSystem;
+// ============================================================================
+// RIDING A BUS: board at a stop while the doors are open, walk about inside, get off at the next stop.
+//  * Everything about the bus (where it is, when its doors open) comes from the shared Lagos clock, so a passenger is inside the same bus on every screen.
+//  * A passenger is stored in the bus's own frame (ride.lx across, ride.lz along); his world position is rebuilt from the bus's pose every frame.
+//  * Other players receive [route, bus, lx, lz, facing] and do the same (multiplayer.js), so nobody sees a passenger lag behind the bus.
+// ============================================================================
+const RIDE_Y = busSystem.FLOOR_Y + 0.2;                  // feet on the bus floor (the world ground slab top is y = -0.2 below the player origin)
+const RIDE_BOX = { x0: BUS_INTERIOR.xMin * VEHICLE_SCALE + WALKER_R, x1: BUS_INTERIOR.xMax * VEHICLE_SCALE - WALKER_R, z0: BUS_INTERIOR.zMin * VEHICLE_SCALE + WALKER_R, z1: BUS_INTERIOR.zMax * VEHICLE_SCALE - WALKER_R };
+const rideTmp = {}, rideW = {};
+const wrapPi = a => ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+function brtStopName(st) { return streetName(st.axis, st.gi, st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0); }
+function boardBus(b) {
+  if (ride || activeVehicle || !b) return;
+  const bp = busSystem.getBusPose(b.routeId, b.m, {});
+  if (!bp || !bp.atStop || bp.doorOpen < 0.2) { toast('The bus doors are closed. Board while they are open at a stop.'); return; }
+  const dx = player.position.x - bp.x, dz = player.position.z - bp.z, l = dx * Math.sin(bp.yaw) + dz * Math.cos(bp.yaw);
+  const doorZ = (Math.abs(l / VEHICLE_SCALE - BUS_DOOR_Z[0]) <= Math.abs(l / VEHICLE_SCALE - BUS_DOOR_Z[1]) ? BUS_DOOR_Z[0] : BUS_DOOR_Z[1]) * VEHICLE_SCALE;
+  ride = { routeId: b.routeId, m: b.m, lx: RIDE_BOX.x0 + 0.3, lz: doorZ, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
+  busSystem.setRider(b.routeId, b.m);
+  player.position.y = RIDE_Y;
+  if (typeof navOnBoard === 'function') navOnBoard(b);
+  toast('You boarded BUS ' + b.routeId + '. Walk about freely · E or GET OFF at a stop.');
+  updateBusUi();
+}
+function rideStep(dt, forward, side, moving, running) {
+  const bp = busSystem.getBusPose(ride.routeId, ride.m, rideTmp);
+  if (!bp) { rideAbort(); return; }
+  if (moving) {                                                       // same camera-relative input as on foot, then into the bus's frame
+    let ix = -Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side, iz = -Math.cos(lookAngle) * forward - Math.sin(lookAngle) * side;
+    const len = Math.hypot(ix, iz) || 1; ix /= len; iz /= len;
+    const d = (running ? 5.0 : 2.3) * dt, sn = Math.sin(bp.yaw), cs = Math.cos(bp.yaw);
+    ride.lx = clampN(ride.lx + (ix * cs - iz * sn) * d, RIDE_BOX.x0, RIDE_BOX.x1);
+    ride.lz = clampN(ride.lz + (ix * sn + iz * cs) * d, RIDE_BOX.z0, RIDE_BOX.z1);
+    ride.rel = wrapPi(Math.atan2(ix, iz) - bp.yaw);
+    if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
+  }
+  busSystem.localToWorld(bp, ride.lx, ride.lz, rideW);
+  player.position.set(rideW.x, RIDE_Y, rideW.z);
+  player.rotation.y = bp.yaw + ride.rel;
+  lookAngle += wrapPi(bp.yaw - ride.prevYaw); ride.prevYaw = bp.yaw;   // the view turns with the bus, like sitting in it
+}
+function rideAbort() { ride = null; busSystem.setRider(null); player.position.y = 0; updateBusUi(); }
+function alightBus() {
+  if (!ride) return;
+  const bp = busSystem.getBusPose(ride.routeId, ride.m, {});
+  if (!bp) { rideAbort(); return; }
+  if (!bp.atStop || bp.doorOpen < 0.2) { toast('The doors are closed. You can get off only while the bus is stopped at a stop.'); return; }
+  const was = ride; ride = null; busSystem.setRider(null);             // out of the ride first: the bus is solid again for the walk test below
+  const near = Math.abs(was.lz / VEHICLE_SCALE - BUS_DOOR_Z[0]) <= Math.abs(was.lz / VEHICLE_SCALE - BUS_DOOR_Z[1]) ? [0, 1] : [1, 0], w = {};
+  let placed = false;
+  for (const di of near) for (const out of [3, 5, 8, 12]) {
+    busSystem.localToWorld(bp, -(busSystem.HW_U + out), BUS_DOOR_Z[di] * VEHICLE_SCALE, w);
+    if (walkerPenetration(w.x, w.z) <= 0) { player.position.set(w.x, 0, w.z); player.rotation.y = bp.yaw - Math.PI / 2; placed = true; break; }
+  }
+  if (!placed) { busSystem.localToWorld(bp, -(busSystem.HW_U + 3), BUS_DOOR_Z[near[0]] * VEHICLE_SCALE, w); player.position.set(w.x, 0, w.z); }
+  player.position.y = 0;
+  if (typeof navOnAlight === 'function') navOnAlight(was);
+  toast('You got off BUS ' + was.routeId + '.');
+  updateBusUi();
+}
+function busInteract() {   // the E key: get off, board, or (false) fall through to the car code
+  if (ride) { alightBus(); return true; }
+  if (activeVehicle) return false;
+  const b = busSystem.boardable(player.position.x, player.position.z);
+  if (b) { boardBus(b); return true; }
+  return false;
+}
+function pushFromBuses() {
+  if (ride || !busSysRef) return;
+  if (activeVehicle) {
+    const o = { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y };
+    let hit = false;
+    busSysRef.forEachBox(o.x, o.z, 40, q => { const mt = obbMtv(o, q, 0); if (mt) { o.x += mt.dx; o.z += mt.dz; hit = true; } });
+    if (hit) { player.position.x = o.x; player.position.z = o.z; vehicleSpeed *= 0.4; activeVehicle.root.position.set(o.x, 0.3, o.z); }
+  } else {
+    let x = player.position.x, z = player.position.z, hit = false;
+    busSysRef.forEachBox(x, z, 8, q => { const pp = pushCircleSideways(x, z, WALKER_R, q); if (pp) { x = pp.x; z = pp.z; hit = true; } });
+    if (hit) { player.position.x = x; player.position.z = z; }
+  }
+}
+function ridePlaceRemote(b, out) {   // another player's passenger packet -> where to draw him (inside the bus, on this screen's bus)
+  const bp = busSystem.getBusPose(b[0], b[1], rideTmp); if (!bp) return false;
+  busSystem.localToWorld(bp, b[2] / 10, b[3] / 10, rideW);
+  out.x = rideW.x; out.z = rideW.z; out.y = RIDE_Y; out.r = bp.yaw + b[4] / 100;
+  return true;
+}
+// ---- the boarding / get-off bar
+document.head.insertAdjacentHTML('beforeend', `<style>
+#tilBusUi{position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1501;display:none;align-items:center;gap:10px;max-width:calc(100vw - 20px);box-sizing:border-box;padding:8px 10px 8px 8px;border-radius:16px;background:rgba(10,20,34,.94);color:#fff;border:1px solid rgba(255,255,255,.28);font:600 12px "DM Sans",system-ui,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.45)}
+#tilBusUi.on{display:flex}
+#tilBusUi .chip{flex:none;min-width:46px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font:800 14px "DM Sans",system-ui,sans-serif;color:#fff;border:2px solid #fff;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#tilBusUi .txt{min-width:0}#tilBusUi .txt b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#tilBusUi .txt small{display:block;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tilBusUi button{flex:none;border:0;border-radius:12px;padding:11px 14px;background:#1a9e55;color:#fff;font:800 12px "DM Sans",system-ui,sans-serif;cursor:pointer}
+#tilBusUi button[disabled]{background:#4a5568;opacity:.8}
+</style>`);
+const busUiEl = document.createElement('div'); busUiEl.id = 'tilBusUi';
+busUiEl.innerHTML = '<div class="chip"></div><div class="txt"><b></b><small></small></div><button type="button"></button>';
+document.body.appendChild(busUiEl);
+const busUiQ = sel => busUiEl.querySelector(sel);
+busUiQ('button').addEventListener('click', () => { if (ride) alightBus(); else { const b = busSystem.boardable(player.position.x, player.position.z); if (b) boardBus(b); } });
+const busHex = c => '#' + c.toString(16).padStart(6, '0');
+function busToward(routeId, m) { const r = busSystem.routes.get(routeId), g = busSystem.getBus(routeId, m); return r && g && r.ends ? (g.outbound ? r.ends[1] : r.ends[0]) : ''; }
+function updateBusUi() {
+  let route = null, title = '', info = '', label = '', enabled = true;
+  if (ride) {
+    route = busSystem.routes.get(ride.routeId);
+    const bp = busSystem.getBusPose(ride.routeId, ride.m, {}), ns = busSystem.nextStop(ride.routeId, ride.m);
+    title = `BUS ${ride.routeId} → ${busToward(ride.routeId, ride.m)}`;
+    if (bp && bp.atStop) { info = `At ${ns && ns.at ? brtStopName(ns.at) : 'the stop'} · doors open ${Math.max(0, Math.ceil(bp.secondsOfDoors))} s`; enabled = bp.doorOpen >= 0.2; }
+    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})` : 'Riding'; enabled = false; }
+    label = 'GET OFF (E)';
+  } else if (!activeVehicle) {
+    const b = busSystem.boardable(player.position.x, player.position.z);
+    if (b) { route = b.route; title = `BUS ${b.routeId} → ${busToward(b.routeId, b.m)}`; info = `Doors open: ${Math.max(0, Math.ceil(b.secondsOfDoors))} s left · bus ${b.m + 1} of ${b.route.fleet}`; label = 'BOARD (E)'; }
+  }
+  busUiEl.classList.toggle('on', !!route);
+  if (!route) return;
+  const chip = busUiQ('.chip'); chip.textContent = route.id; chip.style.background = busHex(route.color);
+  busUiQ('.txt b').textContent = title; busUiQ('.txt small').textContent = info;
+  const btn = busUiQ('button'); btn.textContent = label; btn.disabled = !enabled;
+}
 // ---- "buses are running" notice: waits until the player is inside the city (welcome / login screen gone), stays 20 s, can be closed
 document.head.insertAdjacentHTML('beforeend', `<style>
 #brtNotice{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:400;width:min(540px,calc(100vw - 24px));box-sizing:border-box;padding:10px 38px 10px 14px;border-radius:14px;background:rgba(8,28,18,.93);color:#fff;border:1px solid rgba(120,255,180,.4);font:14px/1.4 "DM Sans",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.4);display:none}

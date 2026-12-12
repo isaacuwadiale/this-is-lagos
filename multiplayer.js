@@ -79,7 +79,7 @@ export function createMultiplayer(ctx) {
   const carRecs = new Map();      // car id  -> { track, car, driver, seen, endAt }
   const channels = new Map();     // cell key -> realtime channel
   const walkerList = [];          // collision circles of walking remote players (rebuilt every frame)
-  const tmp = { x: 0, z: 0, r: 0, e: null };
+  const tmp = { x: 0, z: 0, r: 0, e: null }, rideOut = { x: 0, y: 0, z: 0, r: 0 };
   let uid = null, running = false, ownCell = '', started = 0;
   let timers = [], lastSent = null, lastSentAt = 0, lastApAt = 0, lastApKey = '', sendAcc = 0, lastPoll = { x: 1e9, z: 1e9, t: 0 };
   let rpcMissing = false, setupWarned = false;
@@ -169,7 +169,7 @@ export function createMultiplayer(ctx) {
     if (!p) p = ensurePlayer(m.u, null);
     p.seen = now; p.driving = m.d || null; p.anim = m.a || 0;
     const t = p.clock.map(m.ts, now);
-    p.track.push(t, m.x, m.z, m.r, { a: m.a || 0, d: m.d || null });
+    p.track.push(t, m.x, m.z, m.r, { a: m.a || 0, d: m.d || null, b: Array.isArray(m.b) ? m.b : null });
     if (m.c) onCar(m.c, now, t);
   }
   function onCar(c, now, t) {
@@ -209,13 +209,15 @@ export function createMultiplayer(ctx) {
       p.far = Math.hypot(tmp.x - me.x, tmp.z - me.z);
       if (!Number.isFinite(p.sx) || Math.hypot(tmp.x - p.sx, tmp.z - p.sz) > SNAP_DIST) { p.sx = tmp.x; p.sz = tmp.z; p.sr = tmp.r; }
       else { p.sx = ease(p.sx, tmp.x, k); p.sz = ease(p.sz, tmp.z, k); p.sr += rad(p.sr, tmp.r) * k; }
-      p.group.position.set(p.sx, 0, p.sz);
+      p.riding = !!(tmp.e && tmp.e.b && ctx.ridePlace && ctx.ridePlace(tmp.e.b, rideOut));   // a passenger is placed from his bus's own pose, not from delayed coordinates
+      if (p.riding) { p.sx = rideOut.x; p.sz = rideOut.z; p.sr = rideOut.r; p.group.position.set(rideOut.x, rideOut.y, rideOut.z); }
+      else p.group.position.set(p.sx, 0, p.sz);
       p.group.rotation.y = p.sr;
       p.group.visible = !!p.avatar && !p.driving && p.far < 900;
       if (p.group.visible) {
         p.avatar.setAnim(tmp.e?.a || 0);
         if (p.far < 160) p.avatar.update(dt);
-        walkerList.push({ x: p.sx, z: p.sz, r: WALKER_R, id });
+        if (!p.riding) walkerList.push({ x: p.sx, z: p.sz, r: WALKER_R, id });   // passengers are inside a bus: nobody can collide with them
       }
     }
     // Only the nearest few players get the full character model; everybody else is the light figure. 20 people in one place stay playable on a phone.
@@ -257,6 +259,7 @@ export function createMultiplayer(ctx) {
     sendAcc = 0;
     const now = performance.now();
     const msg = { u: uid, ts: Math.round(performance.now()), x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: me.anim | 0 };
+    if (me.b) msg.b = me.b;   // passenger: [route, bus, across, along, facing] - drawn inside that bus from the shared clock
     if (me.car) { msg.d = me.car.id; msg.c = packCar(null, me); }
     const apKey = JSON.stringify(me.appearance || {});
     const changed = !lastSent || Math.abs(lastSent.x - msg.x) > 0.02 || Math.abs(lastSent.z - msg.z) > 0.02 || Math.abs(lastSent.r - msg.r) > 0.01 || lastSent.a !== msg.a ||

@@ -25,3 +25,22 @@ Console helpers
 
 To undo: restore your previous `game.js` and delete the new files.
 Not built yet: boarding / walking inside, bus-vs-player-car collision, journey planner.
+
+## Lagos real time, solid buses, riding, journey planner (added)
+
+**Game time = Lagos time (`lagos-time.js`).** The on-screen clock, traffic lights, bus timetable and every arrival time read the same instant
+(`nowSec()`: device clock corrected by an internet time server, re-checked every 10 min). Day and night follow the real sun over Lagos
+(computed from the date), so night only comes when it is night in Nigeria. There is no fast-forward any more.
+
+**Same world for everyone.** A bus is a pure function of the shared clock: nothing one player does moves it. So:
+- Buses are solid boxes (`collision.js`: `pushCircleSideways`, `obbMtv`). A bus that drives into a walker shoves him sideways clear of the lane; a driven car is separated and slowed.
+- Passengers are stored in the bus's own frame and drawn from the bus's pose on every screen (`multiplayer.js` field `b`).
+- Obstacle avoidance by the bus itself (brake / go round / push after 20 s) is NOT done: it would make each browser show a different bus. It needs a server-authoritative bus (see driver take-over below).
+
+**Boarding.** Doors are open about 5 s at each stop. Stand at the right-hand doors: BOARD (E). Walk about inside; GET OFF (E) only while stopped at a stop.
+
+**Journey planner (`transit.js`).** Earliest-arrival search over (stop, buses boarded) on the real timetable, walk legs from the road graph, changes between lines,
+`retime()` re-picks the bus you can still catch. Missed bus / left the route / wrong bus / wrong stop => new plan from where you are. Tested against brute force.
+
+**Driver take-over (prepared).** `busSystem.setDriver(routeId, m, () => ({x,z,yaw,speed,stopped}))` replaces the timetable pose of one bus; `getBusPose` / boxes / riders follow it.
+To finish: the driver's browser broadcasts that pose, everyone calls setDriver with a provider reading it, and on release the bus rejoins the timetable.
