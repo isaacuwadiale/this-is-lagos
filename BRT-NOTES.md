@@ -58,3 +58,8 @@ To finish: the driver's browser broadcasts that pose, everyone calls setDriver w
   longer brakes / releases / brakes again for cars, walkers or buses standing on the OTHER road of a junction (that was the stopping + shaking).
 * **Camera on a bus**: every view works (camera button: third person / first person / isometric). Boarding starts in the passenger's eyes (camera at the character's eye height,
   his body hidden so his head never fills the screen). Third person / isometric take the roof off the bus you ride (your screen only). Getting off restores your previous camera.
+
+## Update: 5 % taller, roof always on, close-up driving
+* Bus is 5 % taller (`BUS_H`); floor, boards and wheels adjusted. The roof now stays on in every camera view (third person / isometric see the roof; the eye view is from the character's eyes).
+* Obstacle look-ahead is short (8 + 0.4 x speed units, path-following, only slightly wider than the bus) and the solid padding is 0.5 / 0.6, so a bus drives right up to a bus, car or person and passes close beside others without braking for them.
+* Never block the road: swing out after 1.5 s, push after 8 s (was 3 / 20); a bus waits for another bus (e.g. one standing at the stop) for at most 6 s, then carries on. Pull-away acceleration doubled.

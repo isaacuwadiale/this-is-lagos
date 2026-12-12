@@ -15,12 +15,12 @@
 //   5. Doors open when the bus (on its own shifted timetable) arrives at the stop; boarding works because passengers are placed from the bus's pose.
 
 export const D = {
-  WAIT_AROUND: 3,      // s blocked before trying the next lane
-  PUSH_AFTER: 20,      // s blocked before pushing the obstacle aside
+  WAIT_AROUND: 1.5,      // s blocked before trying the next lane
+  PUSH_AFTER: 8,       // s blocked before pushing the obstacle aside
   LAT: 11,             // how far the next lane is (world units)
   LAT_SPEED: 5.5,      // sideways speed (units/s)
-  BRAKE: 3.5,          // rate lost per second when braking (1 -> 0 in 0.29 s: "quickly stop")
-  ACCEL: 0.5,          // rate gained per second when pulling away
+  BRAKE: 3.0,          // rate lost per second when braking (1 -> 0 in 0.29 s: "quickly stop")
+  ACCEL: 1.0,          // rate gained per second when pulling away
   CATCHUP: 1.25,       // fastest a late bus drives through its timetable
   FOLLOW_GAP: 120,     // a follower keeps at least (front bus delay - this) seconds of delay: lay-by so buses do not bunch
   CRAWL: 0.12,         // rate while swinging out sideways

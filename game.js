@@ -3541,7 +3541,6 @@ function updateCamera() {
   }
   if (ride) {   // on a bus: eye view = his own eyes (his body is not drawn, so the head never fills the screen); any other view = roof taken off so he can be seen
     player.visible = cameraMode !== 1;
-    busSysRef?.setRiderOutside?.(cameraMode !== 1);
   }
   applyCamAdjust();
 }
