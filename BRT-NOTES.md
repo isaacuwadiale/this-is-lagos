@@ -49,3 +49,12 @@ Not built yet: boarding / walking inside, bus-vs-player-car collision, journey p
 To finish: the driver's browser broadcasts that pose, everyone calls setDriver with a provider reading it, and on release the bus rejoins the timetable.
 
 **Size / camera.** Buses are 1.2x the car scale. Inside a bus the camera is the passenger's eyes (first person) and the roof stays on. Collision uses a padded box (1.4 / 1.6 units) around the body: the imaginary solid line.
+
+## Shorter bus, smoother corners, all camera views (latest change)
+* **Length -20 %**: the bus model is still drawn at its original 12.84 m and squeezed to `BUS_LEN = 0.8` along its length (10.27 m, 39.4 world units). Wheels are kept round and
+  moved closer together; side destination boards keep their letter proportions. `BUS_DOOR_Z`, `BUS_INTERIOR` and the solid box follow the new length automatically.
+  The timetable (`bus-planner.js`, `BUS_LEN_HALF`) is untouched on purpose, so every arrival time is exactly as before (junction hold clearances are just slightly generous).
+* **Corners**: the "something in the way" boxes now follow the curve of the road ahead (`pathBoxes` in `buses.js`) instead of one straight box out of the nose, so a bus no
+  longer brakes / releases / brakes again for cars, walkers or buses standing on the OTHER road of a junction (that was the stopping + shaking).
+* **Camera on a bus**: every view works (camera button: third person / first person / isometric). Boarding starts in the passenger's eyes (camera at the character's eye height,
+  his body hidden so his head never fills the screen). Third person / isometric take the roof off the bus you ride (your screen only). Getting off restores your previous camera.
