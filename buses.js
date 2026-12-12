@@ -16,11 +16,12 @@ import { newDyn, stepDyn, stepRemote, isRest, STATE } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
+export const BUS_WIDE = 1.06;               // all buses are 6 % wider (body, glass, doors, collision box)
 export const BUS_LEN = 0.8;                 // the bus is 20 % shorter than the original model: the whole body is squeezed to 80 % along its length
-export const BUS_DIMENSIONS = { length: MODEL_LENGTH * BUS_LEN, width: 2.55, height: 3.4 * BUS_H };   // metres (10.27 m long now; was 12.84 m)
+export const BUS_DIMENSIONS = { length: MODEL_LENGTH * BUS_LEN, width: 2.55 * BUS_WIDE, height: 3.4 * BUS_H };   // metres (10.27 m long now; was 12.84 m)
 // Inside the bus, in model metres (x: left(+) / right(-) side, z: forward). Doors are on the right side (x < 0) at z = +2.5 and -2.5.
 export const BUS_DOOR_Z = [2.5 * BUS_LEN, -2.5 * BUS_LEN], BUS_FLOOR_Y = 0.62 * BUS_H;   // metres, already shortened (model door position x BUS_LEN)
-export const BUS_INTERIOR = { xMin: -1.05, xMax: 1.05, zMin: -5.75 * BUS_LEN, zMax: 5.0 * BUS_LEN };   // where a passenger's feet may go (the driver's desk starts at z = 5.2)
+export const BUS_INTERIOR = { xMin: -1.05 * BUS_WIDE, xMax: 1.05 * BUS_WIDE, zMin: -5.75 * BUS_LEN, zMax: 5.0 * BUS_LEN };   // where a passenger's feet may go (the driver's desk starts at z = 5.2)
 
 // ---------------------------------------------------------------- colours: BUS 10-29 are one solid colour, BUS 30-49 are two-tone (body + roof band)
 // [name, body colour, roof/band colour]. Players tell lines apart by number AND colour.
@@ -114,7 +115,7 @@ function boardTexture(number, street) {   // electronic board: black, white glow
 }
 
 function makeBusObject(scale) {
-  const P = sharedParts(), root = new THREE.Group(), model = new THREE.Group(); model.scale.set(scale, scale * BUS_H, scale * BUS_LEN); root.add(model);   // 20 % shorter body
+  const P = sharedParts(), root = new THREE.Group(), model = new THREE.Group(); model.scale.set(scale * BUS_WIDE, scale * BUS_H, scale * BUS_LEN); root.add(model);   // 20 % shorter body
   const wheelRoot = new THREE.Group(); wheelRoot.scale.setScalar(scale); root.add(wheelRoot);                                              // wheels stay round: they are NOT squeezed, only moved closer together
   const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); model.add(m); return m; };
   const bodyMesh = mk(P.geo.bodyLow, P.mat.white), bodyHigh = mk(P.geo.body, P.mat.white);
@@ -123,7 +124,7 @@ function makeBusObject(scale) {
   // wheels: front pair steers, rear pair is twinned
   const wheels = [];
   for (const [x, z, steer] of [[1.12, 4.3, true], [-1.12, 4.3, true], [1.12, -3.3, false], [-1.12, -3.3, false]]) {
-    const pivot = new THREE.Group(); pivot.position.set(x, 0.5, z * BUS_LEN); wheelRoot.add(pivot);
+    const pivot = new THREE.Group(); pivot.position.set(x * BUS_WIDE, 0.5, z * BUS_LEN); wheelRoot.add(pivot);
     const spin = new THREE.Group(); pivot.add(spin); spin.add(new THREE.Mesh(P.wheelGeo, P.mat.tyre), new THREE.Mesh(P.hubGeo, P.mat.hub));
     wheels.push({ pivot, spin, steer });
   }
@@ -324,7 +325,7 @@ export function createBusSystem(ctx) {
     const id = dk(route, m); let d = dyns.get(id);
     if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt); return; } }   // owner went quiet: take over
     if (dt <= 0) return;
-    const vNow = (st.vt || st.v) * (d ? d.rate : 1), sFront = o.s + HL_U;
+    const vNow = st.vt || st.v, sFront = o.s + HL_U;
     const me = { info: passInfo(route, o.s) };
     const probe = (lane, ahead) => pathBoxes(route, sFront, sFront + ahead, lane, HW_U + 0.3);
     const ahead = 8 + Math.max(0, vNow) * 0.4;                          // look only a short way ahead: the bus comes up close to what is in front and never stops far away

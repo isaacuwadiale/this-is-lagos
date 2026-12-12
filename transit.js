@@ -17,7 +17,8 @@ export const BOARD_MARGIN = 6;          // be at the stop this many seconds befo
 export const BOARD_PENALTY = 75;        // each extra bus "costs" this many seconds when comparing plans, so fewer changes win unless much slower
 export const MAX_WALK = 1500;           // longest walk at either end (world units, about 11 min)
 export const MAXB = 4;                  // most buses in one trip
-export const TRANSFER_WALK = 520;       // longest walk between two stops to change bus (world units)
+export const MAX_TRANSFER_SEC = 30;      // a walk between two stops is never longer than this: the planner connects buses instead
+export const TRANSFER_WALK = Math.round(MAX_TRANSFER_SEC * WALK_SPEED);   // longest walk between two stops to change bus (world units, 69)
 
 const mod = (a, n) => ((a % n) + n) % n;
 const manhattan = (ax, az, bx, bz) => Math.abs(ax - bx) + Math.abs(az - bz);
@@ -98,6 +99,7 @@ export function plan(net, opts) {
     let nb = net.nearCache.get(id); if (!nb) { nb = net.near(nd.x, nd.z, TRANSFER_WALK).filter(o => nodes[o].li !== nd.li); net.nearCache.set(id, nb); }
     for (const o of nb) {
       const on = nodes[o], w = walkLen(nd.x, nd.z, on.x, on.z), t = tu + w / WALK_SPEED;
+      if (w / WALK_SPEED > MAX_TRANSFER_SEC) continue;                 // never walk more than 30 s between buses: take another bus instead
       relax(o * L + layer, c + w / WALK_SPEED, t, { type: 'walk', prev: st, len: w, t0: tu, t1: t });
     }
     if (layer >= MAXB || how[st].type === 'onboard') continue;      // (already on that bus, or the limit of buses for one trip)

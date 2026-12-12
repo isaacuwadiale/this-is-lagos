@@ -19,8 +19,9 @@ export const D = {
   PUSH_AFTER: 8,       // s blocked before pushing the obstacle aside
   LAT: 11,             // how far the next lane is (world units)
   LAT_SPEED: 5.5,      // sideways speed (units/s)
-  BRAKE: 3.0,          // rate lost per second when braking (1 -> 0 in 0.29 s: "quickly stop")
-  ACCEL: 1.0,          // rate gained per second when pulling away
+  BRAKE: 2.2,          // rate lost per second when braking (1 -> 0 in ~0.45 s: firm but no jolt)
+  ACCEL: 0.55,         // rate gained per second when pulling away (smooth start, no lurch)
+  CLEAR_HOLD: 0.45,    // an obstacle must be gone this long before the bus lets go of the brake (stops brake/go/brake shaking)
   CATCHUP: 1.25,       // fastest a late bus drives through its timetable
   FOLLOW_GAP: 120,     // a follower keeps at least (front bus delay - this) seconds of delay: lay-by so buses do not bunch
   CRAWL: 0.12,         // rate while swinging out sideways
@@ -48,7 +49,10 @@ export const isRest = d => d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal
 export function stepDyn(d, dt, env) {
   let rateT = 1;
   const lane = d.latGoal;
-  const blocked = env.blockedAhead(lane);
+  const rawBlocked = env.blockedAhead(lane);
+  // hysteresis: a blocked reading is trusted at once, a clear reading only after CLEAR_HOLD s - the bus never flickers between stop and go
+  if (rawBlocked) d.clearT = 0; else d.clearT = (d.clearT || 0) + dt;
+  const blocked = rawBlocked || (d.blockT > 0 && d.clearT < D.CLEAR_HOLD);
   if (blocked) {
     d.blockT += dt; rateT = 0; d.state = 'brake';
     if (d.latGoal === 0 && !env.dwelling && !env.busAhead && d.blockT >= D.WAIT_AROUND && !env.blockedAhead(D.LAT)) { d.latGoal = D.LAT; d.state = 'around'; }
@@ -64,7 +68,9 @@ export function stepDyn(d, dt, env) {
     else if (d.delay > 0.02) { d.state = 'catchup'; rateT = D.CATCHUP; }                                              // work the lost time back
     else d.state = 'run';
   }
-  d.rate += clamp(rateT - d.rate, -D.BRAKE * dt, D.ACCEL * dt);
+  const err = rateT - d.rate, lim = (err < 0 ? D.BRAKE : D.ACCEL) * dt, k = Math.min(1, dt * 6);
+  d.rate += clamp(err * k, -lim, lim);                                   // eased: slows its change as it nears the target, no jerk at start or end
+  if (Math.abs(rateT - d.rate) < 0.004) d.rate = rateT;
   d.delay = Math.max(0, d.delay + (1 - d.rate) * dt);
   d.lat += clamp(d.latGoal - d.lat, -D.LAT_SPEED * dt, D.LAT_SPEED * dt);
   return d;

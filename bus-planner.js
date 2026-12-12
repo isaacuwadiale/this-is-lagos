@@ -265,7 +265,7 @@ function boxAt(route, s, o) {
   const l = Math.hypot(a.x - b.x, a.z - b.z) || 1; o.cx = (a.x + b.x) / 2; o.cz = (a.z + b.z) / 2; o.ux = (a.x - b.x) / l; o.uz = (a.z - b.z) / l; return o;
 }
 function boxesTouch(A, B) {
-  const hl = 24.6, hw = 5.0, ax = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
+  const hl = 24.6, hw = 5.0 * 1.06, ax = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
   for (const [x, z] of ax) {
     const d = Math.abs((B.cx - A.cx) * x + (B.cz - A.cz) * z);
     if (d > hl * Math.abs(A.ux * x + A.uz * z) + hw * Math.abs(-A.uz * x + A.ux * z) + hl * Math.abs(B.ux * x + B.uz * z) + hw * Math.abs(-B.uz * x + B.ux * z)) return false;
