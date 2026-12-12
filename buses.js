@@ -45,15 +45,28 @@ export const BUS_ROUTES = BUS_ROUTE_DATA.map(d => { const c = busColour(d.id - 1
 let SHARED = null;
 function sharedParts() {
   if (SHARED) return SHARED;
-  const L = MODEL_LENGTH / 2, HW = BUS_DIMENSIONS.width / 2;   // the model is DRAWN at its full length; makeBusObject squeezes it to BUS_LEN
+  const L = MODEL_LENGTH / 2, HW = 2.55 / 2;   // model half width (the 6 % widening is applied once, by the model's x scale)
+  //   // the model is DRAWN at its full length; makeBusObject squeezes it to BUS_LEN
   const make = () => ({ g: [] });
   const bodyLow = make(), body = make(), white = make(), dark = make(), glass = make(), floor = make(), seat = make(), chrome = make();
   const B = (set, w, h, d, x, y, z, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); set.g.push(g); };
   const DOORS = [2.5, -2.5], DW = 1.5;                                         // door centres (z) and opening width; doors are on the RIGHT side (x < 0)
   // lower skirts
-  B(bodyLow, 0.12, 0.75, 12.5, HW - 0.06, 0.8, 0);
+  // the skirt has a WHEEL ARCH cut out around each axle, so the whole tyre and wheel can be seen from the side (only a thin strip stays above the tyre)
+  const ARCHES = [4.3, -3.3], ARCH_HALF = 0.78;
+  const skirt = (x, a, b) => {
+    let from = a;
+    for (const zc of [...ARCHES].sort((p, q) => p - q)) {
+      const lo = zc - ARCH_HALF, hi = zc + ARCH_HALF; if (hi <= a || lo >= b) continue;
+      if (lo > from) B(bodyLow, 0.12, 0.75, lo - from, x, 0.8, (from + lo) / 2);
+      const o0 = Math.max(lo, a), o1 = Math.min(hi, b); B(bodyLow, 0.12, 0.2, o1 - o0, x, 1.075, (o0 + o1) / 2);
+      from = Math.max(from, hi);
+    }
+    if (b > from) B(bodyLow, 0.12, 0.75, b - from, x, 0.8, (from + b) / 2);
+  };
+  skirt(HW - 0.06, -6.25, 6.25);
   const segs = [[-6.2, -3.25], [-1.75, 1.75], [3.25, 6.2]];
-  for (const [a, b] of segs) B(bodyLow, 0.12, 0.75, b - a, -HW + 0.06, 0.8, (a + b) / 2);
+  for (const [a, b] of segs) skirt(-HW + 0.06, a, b);
   // upper band above the windows + roof
   B(body, 0.12, 0.36, 12.5, HW - 0.06, 3.08, 0); B(body, 0.12, 0.36, 12.5, -HW + 0.06, 3.08, 0);
   B(body, 2.5, 0.12, 12.6, 0, 3.2, 0);
@@ -123,7 +136,8 @@ function makeBusObject(scale) {
   const glassMesh = mk(P.geo.glass, P.mat.glass); glassMesh.renderOrder = 5;
   // wheels: front pair steers, rear pair is twinned
   const wheels = [];
-  for (const [x, z, steer] of [[1.12, 4.3, true], [-1.12, 4.3, true], [1.12, -3.3, false], [-1.12, -3.3, false]]) {
+  const WX = 1.275 - 0.17 / BUS_WIDE;   // tyre centre so the OUTER face of the tyre is exactly in line with the side of the body (tyre is 0.34 wide)
+  for (const [x, z, steer] of [[WX, 4.3, true], [-WX, 4.3, true], [WX, -3.3, false], [-WX, -3.3, false]]) {
     const pivot = new THREE.Group(); pivot.position.set(x * BUS_WIDE, 0.5, z * BUS_LEN); wheelRoot.add(pivot);
     const spin = new THREE.Group(); pivot.add(spin); spin.add(new THREE.Mesh(P.wheelGeo, P.mat.tyre), new THREE.Mesh(P.hubGeo, P.mat.hub));
     wheels.push({ pivot, spin, steer });
