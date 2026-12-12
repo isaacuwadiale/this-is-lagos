@@ -2753,6 +2753,8 @@ rainPoints.frustumCulled = false;
 rainGroup.add(rainPoints);
 rainGroup.visible = false;
 
+let ride = null;          // { routeId, m, lx, lz, rel, prevYaw, prevCam } while the player is inside a bus (lx across, lz along, world units, in the bus's own frame)
+let busSysRef = null;     // the BRT bus system (set once it exists); buses are solid boxes for walkers and cars
 let cameraMode = 0, weather = 'Clear', worldMinutes = LT.lagosMinutesOfDay(), lookAngle = 0, lookPitch = 0.12, cameraDistance = 120;
 const CAMERA_DISTANCE_DEFAULT = 120, CAMERA_DISTANCE_MIN = 12, CAMERA_DISTANCE_MAX = CAMERA_DISTANCE_DEFAULT * 20;
 function syncZoomControl() {
@@ -2775,6 +2777,7 @@ const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC', 'IN-CAR VIEW'];
 // 1 = first person (on foot) / DRIVER VIEW (in a car, through the driver's eyes); 3 = IN-CAR VIEW (cabin camera watching the driver and wheel)
 function camLabel(m = cameraMode) { return m === 1 && activeVehicle ? 'DRIVER VIEW' : modes[m]; }
 function setCameraMode(m) {
+  if (ride && m !== 1) m = 1;   // inside a bus: the passenger's own eyes (the roof stays on, so an outside camera would be blocked)
   cameraMode = m;
   camera.near = (m === 1 || m === 3) ? 0.3 : 1.0; camera.updateProjectionMatrix();
   if ((m === 1 || m === 3) && activeVehicle) { lookAngle = player.rotation.y + Math.PI; lookPitch = 0.12; }   // start looking level, along the car
@@ -3009,8 +3012,6 @@ function spawnPurchasedVehicle(vehicle, shop) {
 let mp = null;                 // the multiplayer world (created at the end of this file)
 let netAnim = 0;               // 0 idle, 1 walking, 2 running: sent to other players
 const WALKER_R = 0.5, SKIN = 0.06;
-let ride = null;          // { routeId, m, lx, lz, rel, prevYaw } while the player is inside a bus (lx across, lz along, world units, in the bus's own frame)
-let busSysRef = null;     // the BRT bus system (set once it exists); buses are solid boxes for walkers and cars
 const _rects = [];
 function staticRectsNear(x, z, rad) {   // every fixed box (buildings, walls, trees, poles, pitches, shelters) near a point
   _rects.length = 0;
@@ -5153,6 +5154,8 @@ mp = createMultiplayer({
   getUserId: () => window.tilGetUserId?.() || null,
   getActiveCar: () => activeVehicle,
   ridePlace: (b, out) => ridePlaceRemote(b, out),
+  busDynOut: () => busSysRef ? busSysRef.dynOut() : null,
+  busDynIn: (l, u) => busSysRef && busSysRef.dynIn(l, u),
   getCar: id => parkedVehicles.find(c => c.id === id) || null,
   createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar, removeTempCar, setDisplayRemote,
   realAvatarLimit: IS_MOBILE ? { max: 4, dist: 110 } : { max: 10, dist: 220 }   // how many other players get the full character model at once
@@ -5168,8 +5171,20 @@ pumpChunks(0, 30);       // first jobs immediately, the rest are spread across f
 setDay();
 updateCamera();
 // ---- BRT buses: planned in the background (a few ms per frame), then drawn for every player from the shared clock
+function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars
+  if (!ride) {
+    if (activeVehicle) { if (obbVsObb(o, { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y }, 0)) return true; }
+    else if (circleVsObb(player.position.x, player.position.z, WALKER_R, o, 0) > 0) return true;
+  }
+  if (mp) for (const w of mp.walkers()) if (circleVsObb(w.x, w.z, w.r, o, 0) > 0) return true;
+  let hit = false;
+  forEachSolidCar(o.x, o.z, o.hl + 12, activeVehicle, v => { if (!hit && obbVsObb(o, carObb(v), 0)) hit = true; });
+  return hit;
+}
 const busSystem = createBusSystem({
   scene, now: () => tilFrameT, player, IS_MOBILE, VEHICLE_SCALE,
+  selfUid: () => String(mp?.uid?.() ?? window.tilGetUserId?.() ?? ''),
+  blockedBy: o => busBlockedBy(o),   // is a walker / car in this box? (the bus brakes, goes round, pushes)
   isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
@@ -5184,8 +5199,9 @@ busSysRef = busSystem;
 //  * A passenger is stored in the bus's own frame (ride.lx across, ride.lz along); his world position is rebuilt from the bus's pose every frame.
 //  * Other players receive [route, bus, lx, lz, facing] and do the same (multiplayer.js), so nobody sees a passenger lag behind the bus.
 // ============================================================================
+const BUS_SC = busSystem.SCALE;                         // buses are 1.2 x the car scale
 const RIDE_Y = busSystem.FLOOR_Y + 0.2;                  // feet on the bus floor (the world ground slab top is y = -0.2 below the player origin)
-const RIDE_BOX = { x0: BUS_INTERIOR.xMin * VEHICLE_SCALE + WALKER_R, x1: BUS_INTERIOR.xMax * VEHICLE_SCALE - WALKER_R, z0: BUS_INTERIOR.zMin * VEHICLE_SCALE + WALKER_R, z1: BUS_INTERIOR.zMax * VEHICLE_SCALE - WALKER_R };
+const RIDE_BOX = { x0: BUS_INTERIOR.xMin * BUS_SC + WALKER_R, x1: BUS_INTERIOR.xMax * BUS_SC - WALKER_R, z0: BUS_INTERIOR.zMin * BUS_SC + WALKER_R, z1: BUS_INTERIOR.zMax * BUS_SC - WALKER_R };
 const rideTmp = {}, rideW = {};
 const wrapPi = a => ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 function brtStopName(st) { return streetName(st.axis, st.gi, st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0); }
@@ -5194,11 +5210,12 @@ function boardBus(b) {
   const bp = busSystem.getBusPose(b.routeId, b.m, {});
   if (!bp || !bp.atStop || bp.doorOpen < 0.2) { toast('The bus doors are closed. Board while they are open at a stop.'); return; }
   const dx = player.position.x - bp.x, dz = player.position.z - bp.z, l = dx * Math.sin(bp.yaw) + dz * Math.cos(bp.yaw);
-  const doorZ = (Math.abs(l / VEHICLE_SCALE - BUS_DOOR_Z[0]) <= Math.abs(l / VEHICLE_SCALE - BUS_DOOR_Z[1]) ? BUS_DOOR_Z[0] : BUS_DOOR_Z[1]) * VEHICLE_SCALE;
+  const doorZ = (Math.abs(l / BUS_SC - BUS_DOOR_Z[0]) <= Math.abs(l / BUS_SC - BUS_DOOR_Z[1]) ? BUS_DOOR_Z[0] : BUS_DOOR_Z[1]) * BUS_SC;
   ride = { routeId: b.routeId, m: b.m, lx: RIDE_BOX.x0 + 0.3, lz: doorZ, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
   busSystem.setRider(b.routeId, b.m);
   player.position.y = RIDE_Y;
   if (typeof navOnBoard === 'function') navOnBoard(b);
+  ride.prevCam = cameraMode; setCameraMode(1);          // eye camera inside the bus
   toast('You boarded BUS ' + b.routeId + '. Walk about freely · E or GET OFF at a stop.');
   updateBusUi();
 }
@@ -5226,14 +5243,15 @@ function alightBus() {
   if (!bp) { rideAbort(); return; }
   if (!bp.atStop || bp.doorOpen < 0.2) { toast('The doors are closed. You can get off only while the bus is stopped at a stop.'); return; }
   const was = ride; ride = null; busSystem.setRider(null);             // out of the ride first: the bus is solid again for the walk test below
-  const near = Math.abs(was.lz / VEHICLE_SCALE - BUS_DOOR_Z[0]) <= Math.abs(was.lz / VEHICLE_SCALE - BUS_DOOR_Z[1]) ? [0, 1] : [1, 0], w = {};
+  const near = Math.abs(was.lz / BUS_SC - BUS_DOOR_Z[0]) <= Math.abs(was.lz / BUS_SC - BUS_DOOR_Z[1]) ? [0, 1] : [1, 0], w = {};
   let placed = false;
   for (const di of near) for (const out of [3, 5, 8, 12]) {
-    busSystem.localToWorld(bp, -(busSystem.HW_U + out), BUS_DOOR_Z[di] * VEHICLE_SCALE, w);
+    busSystem.localToWorld(bp, -(busSystem.HW_U + out), BUS_DOOR_Z[di] * BUS_SC, w);
     if (walkerPenetration(w.x, w.z) <= 0) { player.position.set(w.x, 0, w.z); player.rotation.y = bp.yaw - Math.PI / 2; placed = true; break; }
   }
-  if (!placed) { busSystem.localToWorld(bp, -(busSystem.HW_U + 3), BUS_DOOR_Z[near[0]] * VEHICLE_SCALE, w); player.position.set(w.x, 0, w.z); }
+  if (!placed) { busSystem.localToWorld(bp, -(busSystem.HW_U + 3), BUS_DOOR_Z[near[0]] * BUS_SC, w); player.position.set(w.x, 0, w.z); }
   player.position.y = 0;
+  if (was.prevCam != null && was.prevCam !== 1) setCameraMode(was.prevCam);
   if (typeof navOnAlight === 'function') navOnAlight(was);
   toast('You got off BUS ' + was.routeId + '.');
   updateBusUi();

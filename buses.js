@@ -11,6 +11,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
 import { routeFromData, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
+import { obbVsObb } from './collision.js';
+import { newDyn, stepDyn, stepRemote, isRest, STATE } from './bus-dynamics.js';
 
 export const BUS_DIMENSIONS = { length: 12.84, width: 2.55, height: 3.4 };   // metres: length = 2.6 x the GLE coupe (4.94 m)
 // Inside the bus, in model metres (x: left(+) / right(-) side, z: forward). Doors are on the right side (x < 0) at z = +2.5 and -2.5.
@@ -145,7 +147,13 @@ export function createBusSystem(ctx) {
   const { scene, now, player, isDark, IS_MOBILE, VEHICLE_SCALE } = ctx;
   const routes = new Map(), pending = [], pool = [], active = new Map();
   const maxActive = IS_MOBILE ? 6 : 14, showDist = IS_MOBILE ? 420 : 800;
-  const HW_U = BUS_DIMENSIONS.width / 2 * VEHICLE_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * VEHICLE_SCALE;   // half width / half length in world units
+  const BUS_SCALE = VEHICLE_SCALE * 1.2;                                  // buses are 20 % bigger than before so a character fits inside comfortably
+  const HW_U = BUS_DIMENSIONS.width / 2 * BUS_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * BUS_SCALE;   // half width / half length of the BODY in world units
+  const PAD_W = 1.4, PAD_L = 1.6;                                          // the imaginary solid boundary around a bus: nothing may cross this line
+  const selfUid = () => (ctx.selfUid && ctx.selfUid()) || '';
+  const dyns = new Map();                                                 // numeric key -> dynamic state (delay / lane / rate) of a bus that is not on plain timetable
+  const dk = (route, m) => route.id * 100 + m;
+  const pendingClear = []; let lastT = 0;
   let riderKey = null;                       // 'routeId:m' of the bus the local player is inside (always drawn, roof hidden)
   const drivers = new Map();                 // 'routeId:m' -> provider () => pose | null   (future: a player drives this bus instead of the timetable)
   const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl };
@@ -171,6 +179,7 @@ export function createBusSystem(ctx) {
     route.colorName = spec.colorName; route.color2 = spec.color2;
     route.paint = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.4, metalness: 0.2 });
     route.paint2 = spec.color2 === spec.color ? route.paint : new THREE.MeshStandardMaterial({ color: spec.color2, roughness: 0.4, metalness: 0.2 });
+    route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
     route.ends = ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End'];            // street of the first stop / street of the last stop before the loop closes
     route.boards = route.ends.map(street => boardTexture(route.id, street));
     routes.set(route.id, route);
@@ -195,7 +204,14 @@ export function createBusSystem(ctx) {
       o.st = { s: tt.s, v: d.speed || 0, accel: 0, flag: d.stopped ? 1 : 0, dwell: d.stopped ? (d.dwell || 0) : 0, tau: 0, driven: true };
       return o;
     }
-    o.driven = false; return pose(route, m, t, o);
+    o.driven = false;
+    const dy = dyns.get(dk(route, m));
+    if (!dy) { pose(route, m, t, o); o.st.vt = o.st.v; return o; }
+    pose(route, m, t - dy.delay, o);                                      // a delayed bus is where the timetable was `delay` seconds ago ...
+    const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
+    o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // ... and may be swung out into the next lane
+    o.st.vt = o.st.v; o.st.v *= dy.rate; o.st.dyn = dy;
+    return o;
   }
   const smooth = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
   const doorFraction = st => (st.flag === 1 && st.v < 0.5 && st.dwell < DWELL) ? smooth((st.dwell - 0.3) / 0.6) * (1 - smooth((st.dwell - 4.2) / 0.6)) : 0;
@@ -203,17 +219,17 @@ export function createBusSystem(ctx) {
 
   function acquire() {
     let b = pool.pop();
-    if (!b) { b = makeBusObject(VEHICLE_SCALE); group.add(b.root); }
+    if (!b) { b = makeBusObject(BUS_SCALE); group.add(b.root); }
     return b;
   }
   function release(b) { b.root.visible = false; b.bodyHigh.visible = true; b.key = null; b.route = null; b.box = null; pool.push(b); }
 
   function update() {
     if (!routes.size) return;
-    const t = now(), px = player.position.x, pz = player.position.z, cand = [];
+    const t = now(), dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; const px = player.position.x, pz = player.position.z, cand = [];
     for (const route of routes.values()) {
       for (let m = 0; m < route.fleet; m++) {
-        const st = stateAt(route, m, t); pointAt(route, st.s, tmpP);
+        const dy0 = dyns.get(dk(route, m)), st = stateAt(route, m, dy0 ? t - dy0.delay : t); pointAt(route, st.s, tmpP);
         const dx = tmpP.x - px, dz = tmpP.z - pz, d2 = dx * dx + dz * dz;
         if (d2 < showDist * showDist) cand.push({ route, m, d2 });
       }
@@ -223,6 +239,7 @@ export function createBusSystem(ctx) {
     const force = key => { if (!key || want.has(key)) return; const [rid, mm] = key.split(':').map(Number), route = routes.get(rid); if (route) want.set(key, { route, m: mm, d2: 0 }); };
     force(riderKey); for (const key of drivers.keys()) force(key);
     for (const [key, b] of active) if (!want.has(key)) { active.delete(key); release(b); }
+    for (const id of [...dyns.keys()]) if (!want.has(Math.floor(id / 100) + ':' + (id % 100))) dyns.delete(id);   // nobody near: an unseen bus quietly rejoins the timetable
     const dark = isDark(), blink = (Math.floor(performance.now() / 350) & 1) === 0;
     const boardIdx = Math.floor(t / 6) & 1;                              // every 6 seconds the board switches between the two streets
     for (const [key, c] of want) {
@@ -233,20 +250,65 @@ export function createBusSystem(ctx) {
       }
       const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
-      b.box = b.box || {}; Object.assign(b.box, { x: o.x, z: o.z, yaw: o.yaw, hw: HW_U, hl: HL_U, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
-      b.bodyHigh.visible = key !== riderKey;                           // the roof and pillars are hidden for the passenger (only on his own screen) so he can see the city
+      b.box = b.box || {}; Object.assign(b.box, { x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
+      stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
       for (const w of b.wheels) { w.spin.rotation.x = b.spin; w.pivot.rotation.y = w.steer ? o.steer : 0; }
       const outbound = c.route.turnRel === null || c.route.turnRel === undefined || o.s < c.route.turnRel, tex = c.route.boards[outbound ? boardIdx : 1 - boardIdx];
       if (b.signMat.map !== tex) { b.signMat.map = tex; b.signMat.needsUpdate = true; }
       const f = doorFraction(st);
       if (Math.abs(f - b.doorOpen) > 0.002) { b.doorOpen = f; for (const d of b.doors) d.m.position.z = d.zc + d.sg * (0.37 + f * 0.62); }
-      const hazards = st.flag === 1 && st.dwell < DWELL, ind = pointAt(c.route, o.s, tmpP).ind;
-      const braking = st.v < 0.4 || st.accel < -1.2;
+      const dy = dyns.get(dk(c.route, c.m)), stuck = !!dy && (dy.state === 'brake' || dy.state === 'push' || dy.state === 'around' || dy.state === 'ret');
+      const hazards = (st.flag === 1 && st.dwell < DWELL) || stuck, ind = pointAt(c.route, o.s, tmpP).ind;
+      const braking = st.v < 0.4 || st.accel < -1.2 || (!!dy && dy.rate < 0.6);
       b.lampMat.color.setHex(dark ? 0xfff4d6 : 0xcfd6dd);
       b.rig.update({ head: dark, brake: braking, sigL: blink && (hazards || ind === 1), sigR: blink && (hazards || ind === 2) });
     }
   }
+
+  // ---- what a bus does when something is in the way (rules in bus-dynamics.js). The game that is looking at the bus decides; it reports the result to the others.
+  const busHit = (probe, key) => { for (const b of active.values()) if (b.key !== key && b.box && obbVsObb(probe, b.box, 0)) return true; return false; };   // other buses are obstacles: buses queue, never overlap
+  const hitsObstacle = (probe, key) => busHit(probe, key) || !!(ctx.blockedBy && ctx.blockedBy(probe));                                                  // + walkers and cars (game.js)
+  function stepBusDyn(route, m, key, o, st, dt, t) {
+    if (o.driven) return;
+    const id = dk(route, m); let d = dyns.get(id);
+    if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt); return; } }   // owner went quiet: take over
+    if (dt <= 0) return;
+    const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw), lat0 = d ? d.lat : 0, bx = o.x - lat0 * cs, bz = o.z + lat0 * sn, vNow = (st.vt || st.v) * (d ? d.rate : 1);
+    const probe = (lane, ahead) => ({ x: bx + lane * cs + sn * (HL_U + ahead / 2), z: bz - lane * sn + cs * (HL_U + ahead / 2), hw: HW_U + 1.2, hl: ahead / 2, yaw: o.yaw });
+    const blockedAhead = lane => hitsObstacle(probe(lane, d && d.blockT > 0 ? 80 : 26 + vNow * 0.7), key);
+    if (!d) { if (!blockedAhead(0)) return; d = newDyn(selfUid()); dyns.set(id, d); }
+    const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
+    stepDyn(d, dt, {
+      blockedAhead, dwelling: st.flag === 1, busAhead: busHit(probe(d.latGoal, 80), key),
+      laneClear: () => !hitsObstacle({ x: bx + sn * 17.5, z: bz + cs * 17.5, hw: HW_U + 1.2, hl: HL_U + 21.5, yaw: o.yaw }, key),
+      frontDelay: front ? front.delay : null
+    });
+    if (isRest(d)) { dyns.delete(id); pendingClear.push([route.id, m, 0, 0, 100, 0, 0]); }
+  }
+  /** this game's reports about buses it is steering (sent ~4 times a second to the players around) */
+  function dynOut() {
+    const out = pendingClear.splice(0);
+    for (const [id, d] of dyns) if (d.owner) out.push([Math.floor(id / 100), id % 100, Math.round(d.delay * 10), Math.round(d.lat * 10), Math.round(d.rate * 100), STATE[d.state] || 0, d.pushing ? 1 : 0]);
+    return out;
+  }
+  /** reports from another player's game: follow them (when two games steer the same bus the lower id wins, so everybody agrees) */
+  const STATE_NAMES = Object.keys(STATE);
+  function dynIn(list, fromUid) {
+    if (!Array.isArray(list)) return;
+    for (const e of list) {
+      if (!Array.isArray(e)) continue;
+      const route = routes.get(e[0]); if (!route) continue;
+      const id = dk(route, e[1]), d0 = dyns.get(id);
+      if (d0 && d0.owner && selfUid() && selfUid() < String(fromUid)) continue;
+      if (e[2] === 0 && e[3] === 0 && e[4] >= 100) { if (d0 && !d0.owner) dyns.delete(id); continue; }
+      const d = d0 || newDyn(fromUid); if (!d0) { d.delay = e[2] / 10; d.lat = e[3] / 10; d.rate = e[4] / 100; dyns.set(id, d); }
+      d.owner = false; d.uid = String(fromUid); d.remoteAt = now(); d.tgtDelay = e[2] / 10; d.tgtLat = e[3] / 10; d.tgtRate = e[4] / 100;
+      d.state = STATE_NAMES[e[5]] || 'run'; d.pushing = !!e[6];
+    }
+  }
+  /** for the HUD / debugging: how late is this bus, what is it doing */
+  function dynState(routeId, m) { const r = routes.get(routeId), d = r && dyns.get(dk(r, m)); return d ? { delay: d.delay, lat: d.lat, rate: d.rate, state: d.state, owner: d.owner } : null; }
 
   // ---- information for the rest of the game (boarding, map, take-over later)
   function getBus(routeId, m) {
@@ -276,7 +338,7 @@ export function createBusSystem(ctx) {
       const st = getBusPose(q.routeId, q.m, {}); if (!st || !st.atStop || st.doorOpen < 0.25) return;
       const sn = Math.sin(q.yaw), cs = Math.cos(q.yaw), dx = x - q.x, dz = z - q.z, l = dx * sn + dz * cs, w = dx * cs - dz * sn;   // l along the bus, w across (negative = door side)
       if (w > 1.5) return;                                                    // the doors are on the right-hand side only
-      for (const dzDoor of BUS_DOOR_Z) { const d = Math.hypot(w + HW_U, l - dzDoor * VEHICLE_SCALE); if (d < bd) { bd = d; best = { routeId: q.routeId, m: q.m, route: routes.get(q.routeId), dist: d, secondsOfDoors: st.secondsOfDoors }; } }
+      for (const dzDoor of BUS_DOOR_Z) { const d = Math.hypot(w + HW_U, l - dzDoor * BUS_SCALE); if (d < bd) { bd = d; best = { routeId: q.routeId, m: q.m, route: routes.get(q.routeId), dist: d, secondsOfDoors: st.secondsOfDoors }; } }
     });
     return best;
   }
@@ -302,7 +364,7 @@ export function createBusSystem(ctx) {
   /** where bus m of a route is in its lap: { at: stop it stands at (or null), next: the stop it heads for, inSec: seconds until it gets there } */
   function nextStop(routeId, m) {
     const r = routes.get(routeId); if (!r) return null;
-    const st = stateAt(r, m, now()), tau = st.tau, arr = r.arr, n = r.stops.length;
+    const dy = dyns.get(dk(r, m)), st = stateAt(r, m, now() - (dy ? dy.delay : 0)), tau = st.tau, arr = r.arr, n = r.stops.length;
     let k = 0; while (k < n && arr[k] <= tau + 0.05) k++;               // first stop the bus has not reached yet (k = n: heading back to stop 0)
     const standing = st.flag === 1 && st.v < 0.5;
     return { at: standing ? r.stops[(k - 1 + n) % n] : null, atIndex: standing ? (k - 1 + n) % n : -1, next: r.stops[k % n], nextIndex: k % n, inSec: (k < n ? arr[k] : r.T) - tau };
@@ -318,7 +380,7 @@ export function createBusSystem(ctx) {
 
   return {
     start: startPlanning, update, getBus, stopPosition, routes,
-    forEachBox, getBusPose, boardable, nextStop, transitLines, routePath, setRider, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * VEHICLE_SCALE,
+    forEachBox, getBusPose, boardable, nextStop, transitLines, routePath, setRider, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * BUS_SCALE, SCALE: BUS_SCALE, dynOut, dynIn, dynState,
     get ready() { return routes.size > 0; },
     get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
     describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: HEADWAY / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },

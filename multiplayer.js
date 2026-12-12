@@ -80,7 +80,7 @@ export function createMultiplayer(ctx) {
   const channels = new Map();     // cell key -> realtime channel
   const walkerList = [];          // collision circles of walking remote players (rebuilt every frame)
   const tmp = { x: 0, z: 0, r: 0, e: null }, rideOut = { x: 0, y: 0, z: 0, r: 0 };
-  let uid = null, running = false, ownCell = '', started = 0;
+  let uid = null, running = false, ownCell = '', started = 0, busAcc = 0;
   let timers = [], lastSent = null, lastSentAt = 0, lastApAt = 0, lastApKey = '', sendAcc = 0, lastPoll = { x: 1e9, z: 1e9, t: 0 };
   let rpcMissing = false, setupWarned = false;
   const inflight = new Map();     // car id -> { busy, next } (one database write at a time per car, latest wins)
@@ -99,6 +99,7 @@ export function createMultiplayer(ctx) {
       if (channels.has(k)) continue;
       const ch = sb().channel('til-world-' + k, { config: { broadcast: { self: false, ack: false } } });
       ch.on('broadcast', { event: 's' }, m => { try { onState(m.payload); } catch (e) { console.warn('multiplayer state', e); } });
+      ch.on('broadcast', { event: 'bd' }, m => { try { if (m.payload && m.payload.u !== uid) ctx.busDynIn?.(m.payload.l, m.payload.u); } catch (e) { console.warn('bus state', e); } });   // another game steering a bus
       ch.on('broadcast', { event: 'bye' }, m => { try { removePlayer(m.payload?.u); } catch (_) {} });
       ch.subscribe();
       channels.set(k, ch);
@@ -253,6 +254,8 @@ export function createMultiplayer(ctx) {
     const me = ctx.getLocal();
     if (!me || !Number.isFinite(me.x)) return;
     if (cellKey(cellOf(me.x), cellOf(me.z)) !== ownCell) syncChannels(me.x, me.z);
+    busAcc += dtMs;
+    if (busAcc >= 250) { busAcc = 0; const l = ctx.busDynOut?.(); if (l && l.length) send('bd', { u: uid, l }); }   // buses I am steering (delay / lane / speed): everyone nearby sees the same bus
     const near = players.size, hz = near > 12 ? 6 : near > 6 ? 8 : 10;
     sendAcc += dtMs;
     if (sendAcc < 1000 / hz - 4) return;
@@ -400,6 +403,7 @@ export function createMultiplayer(ctx) {
     start, stop, update, claimCar, saveDriven, announceParked, pollWorldCars,
     walkers: () => walkerList,
     isRunning: () => running,
+    uid: () => uid,
     WALKER_R
   };
 }

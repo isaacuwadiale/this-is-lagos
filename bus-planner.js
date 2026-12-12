@@ -19,7 +19,7 @@ export const DT = 0.1;        // timetable resolution (seconds)
 export const DS = 2;          // route polyline resolution (world units)
 
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
-const BUS_LEN_HALF = 20.5;    // half the bus length in world units (12.84 m / 0.3125)
+const BUS_LEN_HALF = 24.6;    // half the bus length in world units (12.84 m / 0.3125, times 1.2: the buses are 20 % bigger)
 const HOLD_BACK = 35;         // bus centre stops this far before the junction edge, so its nose is just behind the stop line
 const ACC = 7, BRAKE_STOP = 8, BRAKE_LOOK = 7, TURN_V = 16, MAX_V = 52, MIN_V = 18;   // world units / s, / s^2
 
@@ -265,7 +265,7 @@ function boxAt(route, s, o) {
   const l = Math.hypot(a.x - b.x, a.z - b.z) || 1; o.cx = (a.x + b.x) / 2; o.cz = (a.z + b.z) / 2; o.ux = (a.x - b.x) / l; o.uz = (a.z - b.z) / l; return o;
 }
 function boxesTouch(A, B) {
-  const hl = 20.5, hw = 4.15, ax = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
+  const hl = 24.6, hw = 5.0, ax = [[A.ux, A.uz], [-A.uz, A.ux], [B.ux, B.uz], [-B.uz, B.ux]];
   for (const [x, z] of ax) {
     const d = Math.abs((B.cx - A.cx) * x + (B.cz - A.cz) * z);
     if (d > hl * Math.abs(A.ux * x + A.uz * z) + hw * Math.abs(-A.uz * x + A.ux * z) + hl * Math.abs(B.ux * x + B.uz * z) + hw * Math.abs(-B.uz * x + B.ux * z)) return false;

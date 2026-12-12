@@ -35,7 +35,10 @@ Not built yet: boarding / walking inside, bus-vs-player-car collision, journey p
 **Same world for everyone.** A bus is a pure function of the shared clock: nothing one player does moves it. So:
 - Buses are solid boxes (`collision.js`: `pushCircleSideways`, `obbMtv`). A bus that drives into a walker shoves him sideways clear of the lane; a driven car is separated and slowed.
 - Passengers are stored in the bus's own frame and drawn from the bus's pose on every screen (`multiplayer.js` field `b`).
-- Obstacle avoidance by the bus itself (brake / go round / push after 20 s) is NOT done: it would make each browser show a different bus. It needs a server-authoritative bus (see driver take-over below).
+- Obstacle behaviour (`bus-dynamics.js`): a bus is the timetable plus three small numbers (delay, lane offset, rate). The game of whoever is near the bus steers it
+  (brake hard, swing into the next lane after 3 s if free, push only after 20 s, speed up to work lost time back, followers lay by) and shares those numbers
+  4x a second on the multiplayer channel (`bd` event), so every screen shows the same bus. Two games steering one bus: the lower user id wins. Buses queue behind
+  buses (never overtake or push a bus). A bus nobody is near quietly rejoins the timetable.
 
 **Boarding.** Doors are open about 5 s at each stop. Stand at the right-hand doors: BOARD (E). Walk about inside; GET OFF (E) only while stopped at a stop.
 
@@ -44,3 +47,5 @@ Not built yet: boarding / walking inside, bus-vs-player-car collision, journey p
 
 **Driver take-over (prepared).** `busSystem.setDriver(routeId, m, () => ({x,z,yaw,speed,stopped}))` replaces the timetable pose of one bus; `getBusPose` / boxes / riders follow it.
 To finish: the driver's browser broadcasts that pose, everyone calls setDriver with a provider reading it, and on release the bus rejoins the timetable.
+
+**Size / camera.** Buses are 1.2x the car scale. Inside a bus the camera is the passenger's eyes (first person) and the roof stays on. Collision uses a padded box (1.4 / 1.6 units) around the body: the imaginary solid line.
