@@ -1932,6 +1932,30 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           if (sE) white.push({ x: ix + hx + ZW / 2, y: yz, z: iz + o, sx: ZW, sy: 0.03, sz: ZEBRA_T });
         }
       }
+      {   // DIRECTION ARROWS on every approach lane (painted white, like the lane lines): kerb lane = straight + right turn, inner lane = straight + left turn,
+          // each only if that way exists. Placed before the stop line / zebra, so drivers (and the buses) can read where each lane goes.
+        const AW = 0.7, yA = -0.015;
+        const seg = (x0, z0, x1, z1) => { const l = Math.hypot(x1 - x0, z1 - z0); if (l > 0.01) white.push({ x: (x0 + x1) / 2, y: yA, z: (z0 + z1) / 2, sx: l, sy: 0.03, sz: AW, ry: -Math.atan2(z1 - z0, x1 - x0) }); };
+        const head = (x, z, dx, dz) => { const c = Math.cos(0.65), sn = Math.sin(0.65), L = 3.4;   // arrow head = two short bars swept back from the tip
+          for (const sg of [-1, 1]) { const bx = -(dx * c - sg * dz * sn), bz = -(dz * c + sg * dx * sn); seg(x, z, x + bx * L, z + bz * L); } };
+        const arrow = (x, z, dx, dz, turn) => {   // arrow whose tail is at (x, z), pointing along (dx, dz); turn: 0 straight, 1 turns towards (-dz, dx), -1 towards (dz, -dx)
+          if (!turn) { seg(x, z, x + dx * 8, z + dz * 8); head(x + dx * 8, z + dz * 8, dx, dz); return; }
+          const tx = -dz * turn, tz = dx * turn, kx = x + dx * 5, kz = z + dz * 5;   // straight stem, then a bend towards the turn
+          seg(x, z, kx, kz); seg(kx, kz, kx + tx * 3.5, kz + tz * 3.5); head(kx + tx * 3.5, kz + tz * 3.5, tx, tz);
+        };
+        const arms = [[0, -1, aN, hz], [0, 1, aS, hz], [-1, 0, aW, hx], [1, 0, aE, hx]];   // [outward x, outward z, arm exists, half width of the road that crosses it]
+        const exists = (vx, vz) => arms.find(a => a[0] === vx && a[1] === vz)[2];
+        for (const [ox, oz, ok, hc] of arms) {
+          if (!ok) continue;
+          const dx = -ox, dz = -oz, rxv = -dz, rzv = dx, D0 = hc + OFF + GAP + SL + 0.4;   // d = travel direction into the junction, r = to the driver's right
+          const hasS = exists(dx, dz), hasR = exists(rxv, rzv), hasL = exists(-rxv, -rzv);
+          for (const [lane, turnDir, hasT] of [[AVE_HALF - 6, 1, hasR], [6, -1, hasL]]) {
+            const cx = ix + rxv * lane, cz = iz + rzv * lane;
+            if (hasS) { const t = D0 + 10, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, 0); }
+            if (hasT) { const t = D0 + 27, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, turnDir); }
+          }
+        }
+      }
       // T-junction: the red walkway + kerb of the through road run straight across the closed arm
       if (!aN) { pvm.push({ x: ix, y: 0.02, z: iz - (hz + PAVE_C), sx: 2 * hx, sy: 0.12, sz: PAVE_W }); kerb.push({ x: ix, y: 0.05, z: iz - (hz + 0.12), sx: 2 * hx, sy: 0.18, sz: 0.24 }); }
       if (!aS) { pvm.push({ x: ix, y: 0.02, z: iz + (hz + PAVE_C), sx: 2 * hx, sy: 0.12, sz: PAVE_W }); kerb.push({ x: ix, y: 0.05, z: iz + (hz + 0.12), sx: 2 * hx, sy: 0.18, sz: 0.24 }); }

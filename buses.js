@@ -255,7 +255,7 @@ export function createBusSystem(ctx) {
       }
       const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
-      b.box = b.box || {}; Object.assign(b.box, { x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
+      b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
       for (const w of b.wheels) { w.spin.rotation.x = b.spin; w.pivot.rotation.y = w.steer ? o.steer : 0; }
@@ -285,23 +285,58 @@ export function createBusSystem(ctx) {
     }
     return out;
   }
-  const busHit = (probe, key) => { const list = Array.isArray(probe) ? probe : [probe]; for (const b of active.values()) if (b.key !== key && b.box) for (const q of list) if (obbVsObb(q, b.box, 0)) return true; return false; };   // other buses are obstacles: buses queue, never overlap
-  const hitsObstacle = (probe, key, ignoreBuses = false) => (!ignoreBuses && busHit(probe, key)) || (ctx.blockedBy ? (Array.isArray(probe) ? probe : [probe]).some(q => ctx.blockedBy(q)) : false);                  // + walkers and cars (game.js)
+  // ---- RIGHT OF WAY at junctions (the "imaginary lane guide"): every bus knows the junction it is in or about to enter and the movement it makes there
+  // (straight / right / left / U-turn). When two buses' paths meet in the same junction, ONE of them has the right of way and drives on, the other stops at the
+  // line and waits - so two buses can never block each other in the middle of a crossing. Everybody computes the same answer (it depends only on the
+  // timetable positions + bus ids), so all screens agree. Order: bus already inside the junction > straight > right > left > U-turn > nearer the line > lower id.
+  const APPROACH = 46, RANK = { S: 3, R: 2, L: 1, U: 0 };
+  function passInfo(route, s) {
+    const L = route.L; let best = null;
+    for (const p of route.passes) {
+      const len = (((p.rX - p.rE) % L) + L) % L, prog = (((s - p.rE) % L) + L) % L, toE = (((p.rE - s) % L) + L) % L;
+      if (prog <= len) return { p, inside: true, prog, toE: 0 };                  // centre of the bus is inside the junction
+      if (toE <= APPROACH && (!best || toE < best.toE)) best = { p, inside: false, prog: 0, toE };
+    }
+    return best;
+  }
+  /** true: I must give way to the other bus, false: I have the right of way, null: no junction conflict (plain queueing) */
+  function mustYield(a, ak, b, bk) {
+    if (!a || !b || a.p.i !== b.p.i || a.p.j !== b.p.j) return null;
+    if (a.inside !== b.inside) return !a.inside;
+    const ra = RANK[a.p.turn] ?? 3, rb = RANK[b.p.turn] ?? 3; if (ra !== rb) return ra < rb;
+    if (a.inside) { if (Math.abs(a.prog - b.prog) > 1) return a.prog < b.prog; }
+    else if (Math.abs(a.toE - b.toE) > 2) return a.toE > b.toE;
+    return ak > bk;
+  }
+  /** is another bus in the way? shortP = the boxes just ahead (normal queueing), longP = a longer look when the other bus is a junction conflict I must give way to */
+  const busHitSmart = (shortP, longP, key, me) => {
+    for (const b of active.values()) {
+      const ob = b.box; if (b.key === key || !ob) continue;
+      const orr = routes.get(ob.routeId), y = me.info && orr && ob.s != null ? mustYield(me.info, key, passInfo(orr, ob.s), ob.key) : null;
+      if (y === false) continue;                                                  // I have the right of way over this bus: drive on
+      for (const q of (y === true ? longP : shortP)) if (obbVsObb(q, ob, 0)) return true;
+    }
+    return false;
+  };
+  const hitsObstacle = (shortP, longP, key, ignoreBuses, me) => (!ignoreBuses && busHitSmart(shortP, longP, key, me)) || (ctx.blockedBy ? shortP.some(q => ctx.blockedBy(q)) : false);   // + walkers and cars (game.js)
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
     const id = dk(route, m); let d = dyns.get(id);
     if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt); return; } }   // owner went quiet: take over
     if (dt <= 0) return;
     const vNow = (st.vt || st.v) * (d ? d.rate : 1), sFront = o.s + HL_U;
+    const me = { info: passInfo(route, o.s) };
     const probe = (lane, ahead) => pathBoxes(route, sFront, sFront + ahead, lane, HW_U + 0.3);
     const ahead = 8 + Math.max(0, vNow) * 0.4;                          // look only a short way ahead: the bus comes up close to what is in front and never stops far away
-    const blockedAhead = lane => hitsObstacle(probe(lane, ahead), key, !!d && d.busWait > 6);
+    const giveUp = () => !!d && d.busWait > (me.info ? 3 : 6);          // a bus that has waited this long for another bus stops waiting (never blocks the road)
+    const look = lane => { const sp = probe(lane, ahead); return [sp, me.info ? probe(lane, 38 + Math.max(0, vNow) * 0.4) : sp]; };
+    const blockedAhead = lane => { const [sp, lp] = look(lane); return hitsObstacle(sp, lp, key, giveUp(), me); };
     if (!d) { if (!blockedAhead(0)) return; d = newDyn(selfUid()); d.busWait = 0; dyns.set(id, d); }
-    const bh = busHit(probe(d.latGoal, ahead), key); d.busWait = bh ? (d.busWait || 0) + dt : 0;   // a bus that has waited 6 s for another bus stops waiting (never blocks the road)
+    const [sp0, lp0] = look(d.latGoal), bh = busHitSmart(sp0, lp0, key, me); d.busWait = bh ? (d.busWait || 0) + dt : 0;
     const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
     stepDyn(d, dt, {
-      blockedAhead, dwelling: st.flag === 1, busAhead: bh && !(d.busWait > 6),
-      laneClear: () => !hitsObstacle(pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3), key, d.busWait > 6),
+      blockedAhead, dwelling: st.flag === 1, busAhead: bh && !giveUp(),
+      laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3); return !hitsObstacle(l, l, key, giveUp(), me); },
       frontDelay: front ? front.delay : null
     });
     if (isRest(d)) { dyns.delete(id); pendingClear.push([route.id, m, 0, 0, 100, 0, 0]); }

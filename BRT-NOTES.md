@@ -63,3 +63,9 @@ To finish: the driver's browser broadcasts that pose, everyone calls setDriver w
 * Bus is 5 % taller (`BUS_H`); floor, boards and wheels adjusted. The roof now stays on in every camera view (third person / isometric see the roof; the eye view is from the character's eyes).
 * Obstacle look-ahead is short (8 + 0.4 x speed units, path-following, only slightly wider than the bus) and the solid padding is 0.5 / 0.6, so a bus drives right up to a bus, car or person and passes close beside others without braking for them.
 * Never block the road: swing out after 1.5 s, push after 8 s (was 3 / 20); a bus waits for another bus (e.g. one standing at the stop) for at most 6 s, then carries on. Pull-away acceleration doubled.
+
+## Update: junction right of way + lane arrows
+* `buses.js`: every bus knows the junction it is in / about to enter (within 46 units) and its movement there. When two buses' paths meet in the same junction, exactly one has the
+  right of way (bus already inside > straight > right > left > U-turn > nearer the stop line > lower bus id); the other stops at the line and waits, and sees the other bus from 38+ units away.
+  It depends only on timetable positions and ids, so every screen agrees. A bus never waits more than 3 s (junction) / 6 s (elsewhere) for another bus.
+* `game.js`: painted white direction arrows on both approach lanes of every junction arm: kerb lane = straight + right turn, inner lane = straight + left turn (only where that road exists).
