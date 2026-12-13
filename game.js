@@ -4598,6 +4598,7 @@ function drawCityMap() {
 
   drawBrtLines(ctx, X, Y, S);   // BRT bus lines (colour per route)
   drawNavRoute(ctx, X, Y, S);   // navigation: blue route line, bus stops, destination pin
+  drawMyCarTrackers(ctx, X, Y);   // GPS tracker: every car the player owns blinks as a tiny dot (only the player's own cars)
 
   // 8. live player: trail, direction beam, pulsing blue dot
   const pl = player.position, pxp = X(pl.x), pyp = Y(pl.z);
@@ -4646,6 +4647,26 @@ function drawCityMap() {
   mapEl('mapStatus').textContent = `📍 You: ${Math.round(pl.x)}, ${Math.round(pl.z)} · near ${mapNearestDistrict(pl.x, pl.z)}`;
 }
 
+// ---- GPS tracker: each car the player owns shows on the map as a tiny blinking dot, wherever it was left (or is being driven)
+function myCarPositions() {
+  const out = [], rows = window.tilPlayerData?.ownedVehicles;
+  if (!window.tilGetUserId?.() || !Array.isArray(rows)) return out;
+  for (const r of rows) {
+    const live = parkedVehicles.find(v => v.id === r.id && !v.display && !v.foreign);       // the car is in the world right now: its real position
+    if (live && live.root) out.push([live.root.position.x, live.root.position.z]);
+    else if (r.park_x != null && r.park_z != null) out.push([r.park_x, r.park_z]);          // otherwise the spot where it was last saved
+  }
+  return out;
+}
+function drawMyCarTrackers(ctx, X, Y) {
+  const cars = myCarPositions(); if (!cars.length) return;
+  const on = (performance.now() % 1000) < 550, ex = mapRot ? (Math.hypot(mapW, mapH) - mapW) / 2 : 0, ey = mapRot ? (Math.hypot(mapW, mapH) - mapH) / 2 : 0;
+  for (const [wx, wz] of cars) {
+    const x = X(wx), y = Y(wz); if (x < -10 - ex || x > mapW + 10 + ex || y < -10 - ey || y > mapH + 10 + ey) continue;
+    ctx.fillStyle = on ? '#e8212b' : 'rgba(232,33,43,.25)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); if (on) ctx.stroke();      // tiny dot, blinking
+  }
+}
 // ---- picking + info card -----------------------------------------------------
 function mapPick(wx, wz) {
   for (const f of cityMapFacilities) if (Math.abs(wx - f.x) <= f.w / 2 && Math.abs(wz - f.z) <= f.d / 2) return { f };
