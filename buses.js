@@ -12,7 +12,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeFromData, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
-import { newDyn, stepDyn, stepRemote, isRest, STATE } from './bus-dynamics.js';
+import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
@@ -241,7 +241,8 @@ export function createBusSystem(ctx) {
     if (!dy) { pose(route, m, t, o); o.st.vt = o.st.v; return o; }
     pose(route, m, t - dy.delay, o);                                      // a delayed bus is where the timetable was `delay` seconds ago ...
     const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
-    o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // ... and may be swung out into the next lane
+    o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // ... and may have steered out into the next lane ...
+    o.yaw += dy.yawOff || 0; o.steer = Math.max(-0.6, Math.min(0.6, o.steer + (dy.stW || 0)));   // ... pointing the way it is steering (a car never moves sideways)
     o.st.vt = o.st.v; o.st.v *= dy.rate; o.st.dyn = dy;
     return o;
   }
@@ -349,7 +350,7 @@ export function createBusSystem(ctx) {
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
     const id = dk(route, m); let d = dyns.get(id);
-    if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt); return; } }   // owner went quiet: take over
+    if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt, st.vt || st.v); return; } }   // owner went quiet: take over
     if (dt <= 0) return;
     const vNow = st.vt || st.v, sFront = o.s + HL_U;
     const me = { info: passInfo(route, o.s) };
@@ -358,11 +359,16 @@ export function createBusSystem(ctx) {
     const giveUp = () => !!d && d.busWait > (me.info ? 3 : 6);          // a bus that has waited this long for another bus stops waiting (never blocks the road)
     const look = lane => { const sp = probe(lane, ahead); return [sp, me.info ? probe(lane, 38 + Math.max(0, vNow) * 0.4) : sp]; };
     const blockedAhead = lane => { const [sp, lp] = look(lane); return hitsObstacle(sp, lp, key, giveUp(), me); };
-    if (!d) { if (!blockedAhead(0)) return; d = newDyn(selfUid()); d.busWait = 0; dyns.set(id, d); }
+    // graded slow-down: the further away something is, the less the bus eases off (checks the longest reach first: normally one cheap test)
+    const GR = D.GRADED, hitAt = (lane, extra) => { const p = probe(lane, ahead + extra); return hitsObstacle(p, p, key, giveUp(), me); };
+    const graded = lane => { if (!hitAt(lane, GR[GR.length - 1][0])) return 1; for (const [extra, r] of GR) if (hitAt(lane, extra)) return r; return GR[GR.length - 1][1]; };
+    if (!d) { if (graded(0) >= 1) return; d = newDyn(selfUid()); d.busWait = 0; dyns.set(id, d); }
     const [sp0, lp0] = look(d.latGoal), bh = busHitSmart(sp0, lp0, key, me); d.busWait = bh ? (d.busWait || 0) + dt : 0;
     const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
     stepDyn(d, dt, {
-      blockedAhead, dwelling: st.flag === 1, busAhead: bh && !giveUp(),
+      blockedAhead, graded, vt: st.vt || st.v, dwelling: st.flag === 1, busAhead: bh && !giveUp(),
+      farBlocked: () => hitsObstacle(probe(0, D.CLEAR_AHEAD), probe(0, D.CLEAR_AHEAD), key, giveUp(), me),
+      rearClear: () => { const r = pathBoxes(route, o.s - HL_U - 10, o.s - HL_U, 0, HW_U + 0.3); return !hitsObstacle(r, r, key, false, me); },
       laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3); return !hitsObstacle(l, l, key, giveUp(), me); },
       frontDelay: front ? front.delay : null
     });

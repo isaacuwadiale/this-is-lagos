@@ -16,6 +16,8 @@ export const WALK_SPEED = 2.3;          // world units per second: the normal wa
 export const BOARD_MARGIN = 6;          // be at the stop this many seconds before the bus (doors are open only ~5 s)
 export const BOARD_PENALTY = 75;        // each extra bus "costs" this many seconds when comparing plans, so fewer changes win unless much slower
 export const MAX_WALK = 1500;           // longest walk at either end (world units, about 11 min)
+export const WAIT_WEIGHT_FIRST = 60;    // the FIRST bus of a trip is the one that reaches a stop soonest: every second of waiting for it costs this many seconds of riding
+export const WAIT_WEIGHT_CHANGE = 12;   // the same for the bus you change to: the nearest arriving connection wins unless another is much faster
 export const MAXB = 4;                  // most buses in one trip
 export const MAX_TRANSFER_SEC = 30;      // a walk between two stops is never longer than this: the planner connects buses instead
 export const TRANSFER_WALK = Math.round(MAX_TRANSFER_SEC * WALK_SPEED);   // longest walk between two stops to change bus (world units, 69)
@@ -107,7 +109,9 @@ export function plan(net, opts) {
     const arrive = nextArrival(line, nd.i, tu + BOARD_MARGIN);
     for (let k = 1; k < n; k++) {
       const j = (nd.i + k) % n, ta = arrive.time + rideSeconds(line, nd.i, j), o = net.index.get(nd.li + ':' + j);
-      const h = { type: 'ride', prev: st, li: nd.li, i: nd.i, j, m: arrive.m, t0: arrive.time, t1: ta }, cc = c + (ta - tu) + BOARD_PENALTY;
+      // cost of this ride = how long until the bus is there (heavily weighted: the NEAREST ARRIVING bus is always preferred, also after missing one) + the ride + a penalty per bus
+      const h = { type: 'ride', prev: st, li: nd.li, i: nd.i, j, m: arrive.m, t0: arrive.time, t1: ta };
+      const cc = (layer === 0 ? (arrive.time - t0) * WAIT_WEIGHT_FIRST : c + (arrive.time - tu) * WAIT_WEIGHT_CHANGE) + (ta - arrive.time) + BOARD_PENALTY;
       relax(o * L + layer + 1, cc, ta, h); finish(o, cc, ta, h, st);
     }
   }

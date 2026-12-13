@@ -4241,6 +4241,19 @@ function updateTransitNav(dt) {
   navQ('navIcon').textContent = icon; navQ('navMain').textContent = main; navQ('navSub').textContent = sub;
   nav.line = null; mapDirty = true;
 }
+// the part of a walking line that is still ahead: from the closest point on the line to the player, on to the end (the walked part disappears)
+function navTrimFromPlayer(pts, px, pz) {
+  let bd = Infinity, bi = 0, qx = px, qz = pz;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const ax = pts[k][0], az = pts[k][1], dx = pts[k + 1][0] - ax, dz = pts[k + 1][1] - az, l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)), cx = ax + dx * t, cz = az + dz * t, d = (px - cx) ** 2 + (pz - cz) ** 2;
+    if (d < bd) { bd = d; bi = k; qx = cx; qz = cz; }
+  }
+  const out = [[px, pz]];
+  if (bd > 64) out.push([qx, qz]);                                  // more than 8 units off the line: join it at the closest point
+  for (let k = bi + 1; k < pts.length; k++) out.push(pts[k]);
+  return out;
+}
 // ---- drawing the trip: each bus in its own colour, walking dotted, number chips and times at the boarding stops
 function drawTransitRoute(ctx, X, Y, S) {
   const T = nav.active ? nav.tr : null, planned = !nav.active && nav.plan && nav.plan.mode === 'bus' ? nav.plan.transit : null;
@@ -4250,7 +4263,7 @@ function drawTransitRoute(ctx, X, Y, S) {
   ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   for (let k = first; k < P.legs.length; k++) {
     const l = P.legs[k]; let pts = l.pts; if (!pts || pts.length < 2) continue;
-    if (T && k === first && l.kind === 'walk') pts = [[player.position.x, player.position.z], ...pts.slice(1)];
+    if (T && k === first && l.kind === 'walk') pts = navTrimFromPlayer(pts, player.position.x, player.position.z);   // only what is still ahead of the player
     ctx.beginPath(); pts.forEach((p, i) => { if (i) ctx.lineTo(X(p[0]), Y(p[1])); else ctx.moveTo(X(p[0]), Y(p[1])); });
     if (l.kind === 'walk') { ctx.setLineDash([0.01, w * 1.7]); ctx.strokeStyle = '#fff'; ctx.lineWidth = w + 4; ctx.stroke(); ctx.strokeStyle = '#3c4043'; ctx.lineWidth = w; ctx.stroke(); ctx.setLineDash([]); }
     else { ctx.strokeStyle = '#fff'; ctx.lineWidth = w + 5; ctx.stroke(); ctx.strokeStyle = busHex(trLine(P, l).color); ctx.lineWidth = w; ctx.stroke(); }
@@ -5246,6 +5259,7 @@ function boardBus(b) {
   player.position.y = RIDE_Y;
   if (typeof navOnBoard === 'function') navOnBoard(b);
   ride.prevCam = cameraMode; setCameraMode(1);          // eye camera inside the bus
+  lookAngle = bp.yaw + Math.PI; lookPitch = 0.03; ride.rel = 0;   // default view: facing the way the bus drives, level, so the city ahead is seen clearly (drag to look around)
   toast('You boarded BUS ' + b.routeId + '. Walk about freely · camera button changes view · E or GET OFF at a stop.');
   updateBusUi();
 }
@@ -5316,6 +5330,8 @@ function ridePlaceRemote(b, out) {   // another player's passenger packet -> whe
 document.head.insertAdjacentHTML('beforeend', `<style>
 #tilBusUi{position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:1501;display:none;align-items:center;gap:10px;max-width:calc(100vw - 20px);box-sizing:border-box;padding:8px 10px 8px 8px;border-radius:16px;background:rgba(10,20,34,.94);color:#fff;border:1px solid rgba(255,255,255,.28);font:600 12px "DM Sans",system-ui,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.45)}
 #tilBusUi.on{display:flex}
+body.on-bus .mobile-pad .pad-right{flex-direction:row!important;align-items:flex-end!important}
+body.on-bus .mobile-pad .pad-right>div{align-items:flex-end}
 #tilBusUi .chip{flex:none;min-width:46px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font:800 14px "DM Sans",system-ui,sans-serif;color:#fff;border:2px solid #fff;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 #tilBusUi .txt{min-width:0}#tilBusUi .txt b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#tilBusUi .txt small{display:block;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #tilBusUi button{flex:none;border:0;border-radius:12px;padding:11px 14px;background:#1a9e55;color:#fff;font:800 12px "DM Sans",system-ui,sans-serif;cursor:pointer}
@@ -5329,6 +5345,7 @@ busUiQ('button').addEventListener('click', () => { if (ride) alightBus(); else {
 const busHex = c => '#' + c.toString(16).padStart(6, '0');
 function busToward(routeId, m) { const r = busSystem.routes.get(routeId), g = busSystem.getBus(routeId, m); return r && g && r.ends ? (g.outbound ? r.ends[1] : r.ends[0]) : ''; }
 function updateBusUi() {
+  document.body.classList.toggle('on-bus', !!ride);   // mobile: the forward button moves down beside the others while riding (see the CSS below)
   let route = null, title = '', info = '', label = '', enabled = true;
   if (ride) {
     route = busSystem.routes.get(ride.routeId);
@@ -5410,6 +5427,7 @@ function drawBrtLines(ctx, X, Y, S) {          // called from drawCityMap
 }
 document.head.insertAdjacentHTML('beforeend', `<style>
 #brtBtn{position:absolute;right:12px;top:62px;z-index:4;border:0;border-radius:18px;padding:8px 13px;background:#138344;color:#fff;font:700 13px "DM Sans",system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+#cityMapPanel.mini #brtBtn,#cityMapPanel.mini #brtLegend{display:none!important}
 #brtLegend{position:absolute;left:12px;top:70px;bottom:96px;width:min(320px,calc(100% - 90px));overflow:auto;z-index:4;display:none;background:rgba(255,255,255,.97);border-radius:14px;padding:8px;box-shadow:0 6px 22px rgba(0,0,0,.35);font:13px "DM Sans",system-ui,sans-serif;color:#111}
 #brtLegend .h{display:flex;gap:6px;margin-bottom:6px}#brtLegend .h button{flex:1;border:1px solid #138344;background:#fff;color:#138344;border-radius:8px;padding:6px;font-weight:700;cursor:pointer}
 #brtLegend .row{display:flex;gap:8px;align-items:center;padding:6px;border-radius:8px;cursor:pointer}#brtLegend .row:hover{background:#eef6f0}#brtLegend .row.sel{background:#dff3e6;outline:2px solid #138344}
