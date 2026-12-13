@@ -19,9 +19,8 @@ export const D = {
   PUSH_AFTER: 8,         // s blocked before pushing the obstacle aside
   LAT: 11,               // how far the next lane is (world units)
   LAT_PER_M: 0.30,       // the bus can only move sideways WHILE ROLLING FORWARD (a real car steers: 0.30 = about 17 degrees of heading) - it never slides sideways
-  BRAKE: 2.2,            // rate lost per second when braking (1 -> 0 in ~0.45 s: firm but no jolt)
+  BRAKE: 2.2,            // rate lost per second when braking
   ACCEL: 0.55,           // rate gained per second when pulling away (smooth start, no lurch)
-  CLEAR_HOLD: 0.45,      // an obstacle must be gone this long before the bus lets go of the brake
   CATCHUP: 1.25,         // fastest a late bus drives through its timetable
   FOLLOW_GAP: 120,       // a follower keeps at least (front bus delay - this) seconds of delay: lay-by so buses do not bunch
   CRAWL: 0.35,           // rate while steering out round the obstacle (forward only, slowly)
@@ -29,17 +28,20 @@ export const D = {
   PUSH: 0.22,            // rate while pushing
   BACK_RATE: 0.3,        // reversing speed (rate is negative: the bus drives its timetable backwards = straight back along its own lane)
   BACK_MAX_T: 5,         // s: longest reverse
-  CLEAR_AHEAD: 26,       // free road needed ahead of the nose before it steers out round something (a bus cannot swing out of a gap smaller than this)
-  GRADED: [[12, 0.2], [24, 0.45], [38, 0.75]]   // [extra distance ahead of the stop line, speed rate]: the bus eases off smoothly as something gets nearer
+  CLEAR_AHEAD: 20,       // free road needed ahead of the nose before it steers out round something (a bus cannot swing out of a gap smaller than this)
+  STOP_GAP: 3,           // the bus comes up to this close to what is ahead (nose to padded box) and stops: "very close"
+  SLOW_DIST: 30,         // it starts easing off this far before that, like a driver: speed ~ sqrt(distance left), so the stop is gentle and exact
+  SEE: 46,               // how far ahead it looks
+  BREAKS: [0, 3, 6, 10, 16, 24, 34, 46]   // the look-ahead is cut into boxes at these distances from the nose: fine near, coarse far
 };
 export const STATE = { run: 0, brake: 1, around: 2, ret: 3, push: 4, layby: 5, catchup: 6 };
 
 export function newDyn(uid = '') {
   return { delay: 0, lat: 0, latGoal: 0, rate: 1, blockT: 0, state: 'run', pushing: false, owner: true, uid, remoteAt: 0, tgtDelay: 0, tgtLat: 0, tgtRate: 1,
-           phase: '', phaseT: 0, noBack: false, gr: 1, yawOff: 0, stW: 0 };
+           phase: '', phaseT: 0, noBack: false, gapS: 99, lane: 0, brk: 0, yawOff: 0, stW: 0 };
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-export const isRest = d => d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal === 0 && d.rate > 0.99 && d.blockT === 0 && !d.pushing && !d.phase && Math.abs(d.yawOff || 0) < 0.01 && (d.gr ?? 1) > 0.99;
+export const isRest = d => d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal === 0 && d.rate > 0.99 && d.blockT === 0 && !d.pushing && !d.phase && Math.abs(d.yawOff || 0) < 0.01 && d.gapS > D.SEE - 2;
 
 // the heading a bus has while it steers sideways = atan(sideways step / forward step); it only changes while the bus rolls (never turns on the spot)
 function steerHeading(d, dt, latStep, ds) {
@@ -49,42 +51,40 @@ function steerHeading(d, dt, latStep, ds) {
     d.stW = (d.stW || 0) + (clamp((d.yawOff - old) / ds * 8, -0.5, 0.5) - (d.stW || 0)) * Math.min(1, dt * 8);   // front wheels turn while the heading changes
   } else d.stW = (d.stW || 0) * Math.max(0, 1 - dt * 4);
 }
+/** speed (0..1 of the timetable) a driver would keep with `gap` units of free road in front: v = sqrt(2 a s), so the bus stops exactly at STOP_GAP, gently */
+export const rateForGap = gap => gap <= D.STOP_GAP ? 0 : Math.min(1, Math.sqrt((gap - D.STOP_GAP) / D.SLOW_DIST));
 
 /**
  * Advance one bus's dynamic state by dt seconds (the bus owner's game runs this).
  * env: {
- *   blockedAhead(lane): true when something is in the way ahead if the bus were `lane` units to the left of its lane,
- *   graded(lane):       0..1 speed the bus should keep because of what is ahead (1 = nothing near): it slows smoothly instead of stop/go,
- *   farBlocked():       something within CLEAR_AHEAD in its own lane,   rearClear(): nothing right behind it (safe to reverse),
- *   laneClear():        true when its own lane is free around the bus (so it can steer back),
- *   vt:                 speed the timetable asks for now (units/s) - the real speed is vt * rate,
- *   frontDelay:         delay (s) of the bus ahead on the same line, or null,
- *   dwelling:           the bus is standing at a stop on the timetable (never swing out or push from a stop)
- *   busAhead:           what blocks it is another bus: it queues behind it (never overtakes or pushes a bus)
+ *   scan(lane):   { gap, bus } distance from the nose to the first thing in the way if the bus drove `lane` units to the side of its lane (99 = clear),
+ *                 bus = what it is is another bus (it queues behind a bus, never overtakes or pushes it),
+ *   rearClear():  nothing right behind it (safe to reverse),     laneClear(): its own lane is free around the bus (so it can steer back),
+ *   vt: speed the timetable asks for now (units/s; the real speed is vt * rate),   frontDelay: delay (s) of the bus ahead on the same line, or null,
+ *   dwelling: standing at a stop on the timetable (never swing out or push from a stop)
  * }
+ * The distance to the obstacle is measured once per frame and EASED (it shrinks at once, it grows slowly): a bus never flickers between stop and go -
+ * it slows with the distance, comes very close, stops, and leaves smoothly when the way is free.
  */
 export function stepDyn(d, dt, env) {
   let rateT = 1;
-  const lane = d.latGoal;
-  const rawBlocked = env.blockedAhead(lane);
-  // hysteresis: a blocked reading is trusted at once, a clear reading only after CLEAR_HOLD s - the bus never flickers between stop and go
-  if (rawBlocked) d.clearT = 0; else d.clearT = (d.clearT || 0) + dt;
-  const blocked = rawBlocked || (d.blockT > 0 && d.clearT < D.CLEAR_HOLD);
-  const g = env.graded ? env.graded(lane) : 1;
-  d.gr += (g - d.gr) * Math.min(1, dt * 3);                                  // eases in and out: no sudden speed changes
-  if (d.phase === 'back') {                                                    // 1. stopped, then REVERSE straight back along its lane to make room (never sideways)
-    d.phaseT += dt; d.state = 'around'; rateT = -D.BACK_RATE; d.blockT = Math.max(d.blockT, 0.01);
-    if (!env.farBlocked() || !env.rearClear() || env.dwelling || d.phaseT > D.BACK_MAX_T) {
+  const lane = d.latGoal, m = env.scan(lane);
+  if (d.lane !== lane) { d.lane = lane; d.gapS = m.gap; }                            // new lane: forget the old reading
+  if (m.gap < d.gapS) d.gapS = m.gap; else d.gapS += (m.gap - d.gapS) * Math.min(1, dt * 2);   // closer: believe it now. farther: open up slowly
+  const blocked = d.gapS <= D.STOP_GAP + 0.6, rateGap = rateForGap(d.gapS);
+  if (d.phase === 'back') {                                                          // 1. stopped, then REVERSE straight back along its lane to make room (never sideways)
+    d.phaseT += dt; d.state = 'around'; rateT = -D.BACK_RATE; d.blockT = Math.max(d.blockT, 0.01); d.gapS = m.gap;
+    if (m.gap >= D.CLEAR_AHEAD || !env.rearClear() || env.dwelling || d.phaseT > D.BACK_MAX_T) {
       d.phase = ''; d.noBack = true; rateT = 0;
-      if (!env.blockedAhead(D.LAT)) { d.latGoal = D.LAT; d.state = 'around'; }
+      if (env.scan(D.LAT).gap > D.CLEAR_AHEAD) { d.latGoal = D.LAT; d.state = 'around'; }
     }
   } else if (blocked) {
     d.blockT += dt; rateT = 0; d.state = 'brake';
-    if (d.latGoal === 0 && !env.dwelling && !env.busAhead && d.blockT >= D.WAIT_AROUND && !env.blockedAhead(D.LAT)) {
-      if (!d.noBack && env.farBlocked() && env.rearClear() && d.rate < 0.05) { d.phase = 'back'; d.phaseT = 0; d.state = 'around'; }   // not enough room to steer out: back up first
-      else { d.latGoal = D.LAT; d.state = 'around'; }                                                                              // 2. steer out and drive round, going forward
+    if (d.latGoal === 0 && !env.dwelling && !m.bus && d.blockT >= D.WAIT_AROUND && d.rate < 0.05 && env.scan(D.LAT).gap > D.CLEAR_AHEAD) {
+      if (!d.noBack && m.gap < D.CLEAR_AHEAD && env.rearClear()) { d.phase = 'back'; d.phaseT = 0; d.state = 'around'; }   // not enough room to steer out: back up first
+      else { d.latGoal = D.LAT; d.state = 'around'; }                                                                       // 2. steer out and drive round, going forward
     }
-    if (d.blockT >= D.PUSH_AFTER && !env.dwelling && !env.busAhead) { d.pushing = true; rateT = D.PUSH; d.state = 'push'; }
+    if (d.blockT >= D.PUSH_AFTER && !env.dwelling && !m.bus) { d.pushing = true; rateT = D.PUSH; d.state = 'push'; }
   } else {
     d.blockT = 0; d.pushing = false;
     if (d.latGoal !== 0) {
@@ -96,11 +96,12 @@ export function stepDyn(d, dt, env) {
     else if (d.delay > 0.02) { d.state = 'catchup'; rateT = D.CATCHUP; }                                              // work the lost time back
     else d.state = 'run';
     if (d.latGoal === 0 && d.lat < 0.3) d.noBack = false;
-    rateT = Math.min(rateT, d.gr);                                           // slow down smoothly behind whatever is ahead
+    rateT = Math.min(rateT, rateGap);                                        // eases off with the distance to what is ahead
   }
   const err = rateT - d.rate, lim = (err < 0 ? D.BRAKE : D.ACCEL) * dt, k = Math.min(1, dt * 6);
   d.rate += clamp(err * k, -lim, lim);                                   // eased: slows its change as it nears the target, no jerk at start or end
   if (Math.abs(rateT - d.rate) < 0.004) d.rate = rateT;
+  d.brk = rateT < d.rate - 0.03 ? 0.35 : Math.max(0, (d.brk || 0) - dt);   // brake lights stay on a moment: they never flicker
   d.delay = Math.max(0, d.delay + (1 - d.rate) * dt);
   const ds = (env.vt || 0) * d.rate * dt, fwd = Math.max(0, ds);            // distance rolled forward this frame
   const before = d.lat;
@@ -109,11 +110,16 @@ export function stepDyn(d, dt, env) {
   return d;
 }
 
-/** a bus whose state comes from another player's game: follow the last report smoothly and keep moving between reports */
+/** a bus whose state comes from another player's game: it keeps driving by itself between the reports (dead reckoning) and is only nudged
+ *  gently towards each new report - so it moves exactly as smoothly as on the owner's screen, with no 4-times-a-second jerk */
 export function stepRemote(d, dt, vt = 0) {
   d.tgtDelay = Math.max(0, d.tgtDelay + (1 - d.tgtRate) * dt);
-  const k = Math.min(1, dt * 8), before = d.lat;
-  d.delay += (d.tgtDelay - d.delay) * k; d.lat += (d.tgtLat - d.lat) * k; d.rate += (d.tgtRate - d.rate) * Math.min(1, dt * 12);
+  const before = d.lat;
+  d.rate += (d.tgtRate - d.rate) * Math.min(1, dt * 6);
+  d.delay = Math.max(0, d.delay + (1 - d.rate) * dt);
+  d.delay += (d.tgtDelay - d.delay) * Math.min(1, dt * 1.5);
+  d.lat += (d.tgtLat - d.lat) * Math.min(1, dt * 5);
   const ds = vt * d.rate * dt; steerHeading(d, dt, d.lat - before, ds > 0 ? ds : 0);
+  d.brk = d.tgtRate < d.rate - 0.03 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
   return d;
 }

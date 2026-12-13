@@ -182,6 +182,7 @@ export function createBusSystem(ctx) {
   const HW_U = BUS_DIMENSIONS.width / 2 * BUS_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * BUS_SCALE;   // half width / half length of the BODY in world units
   const PAD_W = 0.5, PAD_L = 0.6;                                          // the imaginary solid boundary around a bus: nothing may cross this line
   const selfUid = () => (ctx.selfUid && ctx.selfUid()) || '';
+  const scanAt = new Map();                                              // numeric key -> when a plain-timetable bus may look ahead next
   const dyns = new Map();                                                 // numeric key -> dynamic state (delay / lane / rate) of a bus that is not on plain timetable
   const dk = (route, m) => route.id * 100 + m;
   const pendingClear = []; let lastT = 0;
@@ -291,9 +292,9 @@ export function createBusSystem(ctx) {
       if (b.signMat.map !== tex) { b.signMat.map = tex; b.signMat.needsUpdate = true; }
       const f = doorFraction(st);
       if (Math.abs(f - b.doorOpen) > 0.002) { b.doorOpen = f; for (const d of b.doors) d.m.position.z = d.zc + d.sg * (0.37 + f * 0.62); }
-      const dy = dyns.get(dk(c.route, c.m)), stuck = !!dy && (dy.state === 'brake' || dy.state === 'push' || dy.state === 'around' || dy.state === 'ret');
+      const dy = dyns.get(dk(c.route, c.m)), stuck = !!dy && (dy.state === 'push' || !!dy.phase || (dy.state === 'brake' && dy.blockT > 3));   // hazards only when really stuck, never flickering
       const hazards = (st.flag === 1 && st.dwell < DWELL) || stuck, ind = pointAt(c.route, o.s, tmpP).ind;
-      const braking = st.v < 0.4 || st.accel < -1.2 || (!!dy && dy.rate < 0.6);
+      const braking = st.v < 0.4 || st.accel < -1.2 || (!!dy && (dy.brk > 0 || dy.rate < 0.15));
       b.lampMat.color.setHex(dark ? 0xfff4d6 : 0xcfd6dd);
       b.rig.update({ head: dark, brake: braking, sigL: blink && (hazards || ind === 1), sigR: blink && (hazards || ind === 2) });
     }
@@ -336,40 +337,53 @@ export function createBusSystem(ctx) {
     else if (Math.abs(a.toE - b.toE) > 2) return a.toE > b.toE;
     return ak > bk;
   }
-  /** is another bus in the way? shortP = the boxes just ahead (normal queueing), longP = a longer look when the other bus is a junction conflict I must give way to */
-  const busHitSmart = (shortP, longP, key, me) => {
+  /** the other buses that matter to bus `key` right now (computed once per look): the ones it has the right of way over are left out */
+  const othersFor = (key, me, nx, nz) => {
+    const out = [];
     for (const b of active.values()) {
-      const ob = b.box; if (b.key === key || !ob) continue;
+      const ob = b.box; if (b.key === key || !ob || Math.abs(ob.x - nx) > 90 || Math.abs(ob.z - nz) > 90) continue;
       const orr = routes.get(ob.routeId), y = me.info && orr && ob.s != null ? mustYield(me.info, key, passInfo(orr, ob.s), ob.key) : null;
       if (y === false) continue;                                                  // I have the right of way over this bus: drive on
-      for (const q of (y === true ? longP : shortP)) if (obbVsObb(q, ob, 0)) return true;
+      out.push({ ob, y });
     }
-    return false;
+    return out;
   };
-  const hitsObstacle = (shortP, longP, key, ignoreBuses, me) => (!ignoreBuses && busHitSmart(shortP, longP, key, me)) || (ctx.blockedBy ? shortP.some(q => ctx.blockedBy(q)) : false);   // + walkers and cars (game.js)
+  const tmpN = {};
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
     const id = dk(route, m); let d = dyns.get(id);
     if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt, st.vt || st.v); return; } }   // owner went quiet: take over
     if (dt <= 0) return;
-    const vNow = st.vt || st.v, sFront = o.s + HL_U;
-    const me = { info: passInfo(route, o.s) };
-    const probe = (lane, ahead) => pathBoxes(route, sFront, sFront + ahead, lane, HW_U + 0.3);
-    const ahead = 8 + Math.max(0, vNow) * 0.4;                          // look only a short way ahead: the bus comes up close to what is in front and never stops far away
-    const giveUp = () => !!d && d.busWait > (me.info ? 3 : 6);          // a bus that has waited this long for another bus stops waiting (never blocks the road)
-    const look = lane => { const sp = probe(lane, ahead); return [sp, me.info ? probe(lane, 38 + Math.max(0, vNow) * 0.4) : sp]; };
-    const blockedAhead = lane => { const [sp, lp] = look(lane); return hitsObstacle(sp, lp, key, giveUp(), me); };
-    // graded slow-down: the further away something is, the less the bus eases off (checks the longest reach first: normally one cheap test)
-    const GR = D.GRADED, hitAt = (lane, extra) => { const p = probe(lane, ahead + extra); return hitsObstacle(p, p, key, giveUp(), me); };
-    const graded = lane => { if (!hitAt(lane, GR[GR.length - 1][0])) return 1; for (const [extra, r] of GR) if (hitAt(lane, extra)) return r; return GR[GR.length - 1][1]; };
-    if (!d) { if (graded(0) >= 1) return; d = newDyn(selfUid()); d.busWait = 0; dyns.set(id, d); }
-    const [sp0, lp0] = look(d.latGoal), bh = busHitSmart(sp0, lp0, key, me); d.busWait = bh ? (d.busWait || 0) + dt : 0;
+    if (!d) { const at = scanAt.get(id) || 0; if (t < at) return; scanAt.set(id, t + 0.1 + (id % 7) * 0.01); }   // a bus on plain timetable looks ahead 10 times a second, not every frame
+    const sFront = o.s + HL_U, me = { info: passInfo(route, o.s) };
+    pointAt(route, sFront, tmpN); const nx = tmpN.x, nz = tmpN.z, others = othersFor(key, me, nx, nz);
+    const qWait = d ? d.busWait || 0 : 0, yWait = d ? d.yWait || 0 : 0;           // how long it has waited for a bus: a bus never waits for ever
+    const hitKind = boxes => {                                                      // 0 free, 1 walker / car, 2 bus in the same lane (queue), 3 bus in a junction conflict
+      for (const q of boxes) for (const e of others) {
+        if (e.y === true ? yWait > 4 : qWait > 25) continue;
+        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : 2;
+      }
+      return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
+    };
+    const BR = D.BREAKS, cache = new Map();
+    const scan = lane => {                                                          // the first thing in the way along the road ahead of the nose (nearest first, stops at the first hit)
+      let r = cache.get(lane); if (r) return r;
+      r = { gap: 99, bus: false };
+      for (let k = 0; k < BR.length - 1; k++) {
+        const kind = hitKind(pathBoxes(route, sFront + BR[k], sFront + BR[k + 1], lane, HW_U + 0.3));
+        if (kind) { r = { gap: BR[k], bus: kind >= 2, yield: kind === 3 }; break; }
+      }
+      cache.set(lane, r); return r;
+    };
+    if (!d) { if (scan(0).gap >= D.SEE - 1) return; d = newDyn(selfUid()); d.busWait = 0; d.yWait = 0; dyns.set(id, d); }
+    const sc = scan(d.latGoal);
+    d.busWait = sc.bus && !sc.yield && sc.gap < 14 ? (d.busWait || 0) + dt : (sc.bus ? d.busWait || 0 : Math.max(0, (d.busWait || 0) - dt * 0.5));
+    d.yWait = sc.yield && sc.gap < 14 ? (d.yWait || 0) + dt : Math.max(0, (d.yWait || 0) - dt * 0.5);
     const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
     stepDyn(d, dt, {
-      blockedAhead, graded, vt: st.vt || st.v, dwelling: st.flag === 1, busAhead: bh && !giveUp(),
-      farBlocked: () => hitsObstacle(probe(0, D.CLEAR_AHEAD), probe(0, D.CLEAR_AHEAD), key, giveUp(), me),
-      rearClear: () => { const r = pathBoxes(route, o.s - HL_U - 10, o.s - HL_U, 0, HW_U + 0.3); return !hitsObstacle(r, r, key, false, me); },
-      laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3); return !hitsObstacle(l, l, key, giveUp(), me); },
+      scan: lane => scan(lane), vt: st.vt || st.v, dwelling: st.flag === 1,
+      rearClear: () => { const r = pathBoxes(route, o.s - HL_U - 10, o.s - HL_U, 0, HW_U + 0.3); return !hitKind(r); },
+      laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3); return !hitKind(l); },
       frontDelay: front ? front.delay : null
     });
     if (isRest(d)) { dyns.delete(id); pendingClear.push([route.id, m, 0, 0, 100, 0, 0]); }
