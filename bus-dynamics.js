@@ -16,7 +16,10 @@
 
 export const D = {
   WAIT_AROUND: 2.0,      // s stopped behind an obstacle before the bus decides to drive round it
-  PUSH_AFTER: 8,         // s blocked before pushing the obstacle aside
+  PUSH_NO_REVERSE_T: 4,  // s: it can neither reverse (something behind it) nor use another lane: only THEN it pushes
+  PUSH_AFTER: 40,        // s blocked before pushing even though it could reverse (a bus waits for a free lane, it does not shove people)
+  RELEASE_GAP: 7,        // once stopped for something, the way ahead must be clear by STOP_GAP + this ...
+  RELEASE_T: 0.6,        // ... for this long before the bus moves again: it HOLDS still, it does not creep and retry
   LAT: 11,               // how far the next lane is (world units)
   LAT_PER_M: 0.30,       // the bus can only move sideways WHILE ROLLING FORWARD (a real car steers: 0.30 = about 17 degrees of heading) - it never slides sideways
   BRAKE: 2.2,            // rate lost per second when braking
@@ -38,10 +41,10 @@ export const STATE = { run: 0, brake: 1, around: 2, ret: 3, push: 4, layby: 5, c
 
 export function newDyn(uid = '') {
   return { delay: 0, lat: 0, latGoal: 0, rate: 1, blockT: 0, state: 'run', pushing: false, owner: true, uid, remoteAt: 0, tgtDelay: 0, tgtLat: 0, tgtRate: 1,
-           phase: '', phaseT: 0, noBack: false, gapS: 99, lane: 0, brk: 0, yawOff: 0, stW: 0 };
+           phase: '', phaseT: 0, noBack: false, hold: false, wait: false, waitT: 0, freeT: 0, clearFor: 0, gapS: 99, lane: 0, brk: 0, yawOff: 0, stW: 0 };
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-export const isRest = d => d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal === 0 && d.rate > 0.99 && d.blockT === 0 && !d.pushing && !d.phase && Math.abs(d.yawOff || 0) < 0.01 && d.gapS > D.SEE - 2;
+export const isRest = d => !d.hold && !d.wait && d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal === 0 && d.rate > 0.99 && d.blockT === 0 && !d.pushing && !d.phase && Math.abs(d.yawOff || 0) < 0.01 && d.gapS > D.SEE - 2;
 
 // the heading a bus has while it steers sideways = atan(sideways step / forward step); it only changes while the bus rolls (never turns on the spot)
 function steerHeading(d, dt, latStep, ds) {
@@ -71,20 +74,35 @@ export function stepDyn(d, dt, env) {
   const lane = d.latGoal, m = env.scan(lane);
   if (d.lane !== lane) { d.lane = lane; d.gapS = m.gap; }                            // new lane: forget the old reading
   if (m.gap < d.gapS) d.gapS = m.gap; else d.gapS += (m.gap - d.gapS) * Math.min(1, dt * 2);   // closer: believe it now. farther: open up slowly
-  const blocked = d.gapS <= D.STOP_GAP + 0.6, rateGap = rateForGap(d.gapS);
+  // HOLD: when the bus has stopped for something it stays stopped (rate 0, no creeping, no retrying) until the way ahead has been clearly free for a moment
+  if (d.gapS <= D.STOP_GAP + 0.6) { d.hold = true; d.freeT = 0; }
+  else if (d.hold) {
+    d.freeT = m.gap >= D.STOP_GAP + D.RELEASE_GAP ? d.freeT + dt : 0;
+    if (d.freeT >= D.RELEASE_T) { d.hold = false; d.gapS = m.gap; }
+  }
+  const blocked = d.hold, rateGap = rateForGap(d.gapS);
   if (d.phase === 'back') {                                                          // 1. stopped, then REVERSE straight back along its lane to make room (never sideways)
-    d.phaseT += dt; d.state = 'around'; rateT = -D.BACK_RATE; d.blockT = Math.max(d.blockT, 0.01); d.gapS = m.gap;
+    d.phaseT += dt; d.state = 'around'; rateT = -D.BACK_RATE; d.blockT = Math.max(d.blockT, 0.01); d.gapS = m.gap; d.hold = false; d.freeT = 0;
     if (m.gap >= D.CLEAR_AHEAD || !env.rearClear() || env.dwelling || d.phaseT > D.BACK_MAX_T) {
       d.phase = ''; d.noBack = true; rateT = 0;
-      if (env.scan(D.LAT).gap > D.CLEAR_AHEAD) { d.latGoal = D.LAT; d.state = 'around'; }
+      if (env.scan(D.LAT).gap > D.CLEAR_AHEAD) { d.latGoal = D.LAT; d.state = 'around'; }          // 2. the other lane is free: steer out into it
+      else { d.wait = true; d.waitT = 0; d.freeT = 0; }                                             //    not free yet: wait here, with room to move, until it is
     }
+  } else if (d.wait) {                                                               // backed off: stand still (no creeping, no retrying) until a lane opens or the obstacle leaves
+    d.state = 'brake'; rateT = 0; d.waitT += dt; d.hold = false; d.blockT = Math.max(d.blockT, 0.01);
+    if (env.scan(D.LAT).gap > D.CLEAR_AHEAD) { d.wait = false; d.latGoal = D.LAT; d.state = 'around'; }
+    else if (m.gap >= D.SEE - 2) { d.freeT += dt; if (d.freeT > 0.8) { d.wait = false; d.noBack = false; d.gapS = m.gap; } } else d.freeT = 0;
+    if (d.waitT > D.PUSH_AFTER && !env.dwelling && !m.bus) { d.pushing = true; rateT = D.PUSH; d.state = 'push'; }
   } else if (blocked) {
     d.blockT += dt; rateT = 0; d.state = 'brake';
-    if (d.latGoal === 0 && !env.dwelling && !m.bus && d.blockT >= D.WAIT_AROUND && d.rate < 0.05 && env.scan(D.LAT).gap > D.CLEAR_AHEAD) {
-      if (!d.noBack && m.gap < D.CLEAR_AHEAD && env.rearClear()) { d.phase = 'back'; d.phaseT = 0; d.state = 'around'; }   // not enough room to steer out: back up first
-      else { d.latGoal = D.LAT; d.state = 'around'; }                                                                       // 2. steer out and drive round, going forward
+    if (d.latGoal === 0 && !env.dwelling && !m.bus && d.blockT >= D.WAIT_AROUND) {
+      const rear = env.rearClear(), latClear = env.scan(D.LAT).gap > D.CLEAR_AHEAD;
+      if (d.rate < 0.05 && !d.pushing) {
+        if (!d.noBack && rear && m.gap < D.CLEAR_AHEAD) { d.phase = 'back'; d.phaseT = 0; d.state = 'around'; }   // 1. reverse first, to make room
+        else if (latClear) { d.latGoal = D.LAT; d.state = 'around'; }                                              // 2. use the free lane, going forward
+      }
+      if ((!rear && !latClear && d.blockT >= D.WAIT_AROUND + D.PUSH_NO_REVERSE_T) || d.blockT >= D.PUSH_AFTER) { d.pushing = true; rateT = D.PUSH; d.state = 'push'; }   // 3. only if it cannot reverse: push
     }
-    if (d.blockT >= D.PUSH_AFTER && !env.dwelling && !m.bus) { d.pushing = true; rateT = D.PUSH; d.state = 'push'; }
   } else {
     d.blockT = 0; d.pushing = false;
     if (d.latGoal !== 0) {
@@ -95,7 +113,8 @@ export function stepDyn(d, dt, env) {
     else if (env.frontDelay != null && d.delay < env.frontDelay - D.FOLLOW_GAP) { d.state = 'layby'; rateT = 0.6; }   // lay-by: do not run up the late bus ahead
     else if (d.delay > 0.02) { d.state = 'catchup'; rateT = D.CATCHUP; }                                              // work the lost time back
     else d.state = 'run';
-    if (d.latGoal === 0 && d.lat < 0.3) d.noBack = false;
+    d.clearFor = d.gapS > D.SEE - 6 ? d.clearFor + dt : 0;                    // 'tried reversing already' is only forgotten once the road has been clear for a while
+    if (d.latGoal === 0 && d.lat < 0.3 && d.clearFor > 2) d.noBack = false;
     rateT = Math.min(rateT, rateGap);                                        // eases off with the distance to what is ahead
   }
   const err = rateT - d.rate, lim = (err < 0 ? D.BRAKE : D.ACCEL) * dt, k = Math.min(1, dt * 6);

@@ -112,9 +112,8 @@ function sharedParts() {
   }
   const onGuard = (sg, z) => guardZ.some(([g, a, b]) => g === sg && z + 0.225 > a && z - 0.225 < b && Math.abs(z - (a + b) / 2) < (b - a) / 2 + 0.1);
   const seatAt = (x, z, dy = 0) => { B(seat, 0.45, 0.3, 0.45, x, 0.78 + dy, z); B(seat, 0.45, 0.12, 0.45, x, 0.96 + dy, z); B(seat, 0.45, 0.6, 0.08, x, 1.3 + dy, z - 0.2); };
-  for (const z of [-5.3, -4.5, -3.7, -3.0, -1.1, -0.3, 0.5, 1.3, 3.4, 4.2]) seatAt(HW - 0.45, z, onGuard(1, z) ? 0.42 : 0);
+  for (const z of [-5.3, -4.5, -3.7, -3.0, -1.1, -0.3, 0.5, 1.3, 3.4]) seatAt(HW - 0.45, z, onGuard(1, z) ? 0.42 : 0);   // (the seat that was right behind the driver is gone)
   for (const z of [-5.3, -4.5, -0.6, 0.2, 4.3]) seatAt(-HW + 0.45, z, onGuard(-1, z) ? 0.42 : 0);
-  seatAt(0.5, L - 1.7);
   for (const [x, z] of [[-0.6, 3.3], [-0.6, -3.3], [0.1, 0.0], [0.6, 3.3], [0.6, -3.3]]) B(chrome, 0.05, 2.45, 0.05, x, 1.8, z);
   B(chrome, 0.05, 0.05, 11.2, 0.0, 2.8, 0);
   const merged = set => { const parts = set.g.map(x => x.index ? x.toNonIndexed() : x); parts.forEach(x => { for (const k of Object.keys(x.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') x.deleteAttribute(k); }); const g = mergeGeometries(parts); set.g.forEach(x => x.dispose()); return g; };
@@ -141,7 +140,7 @@ function sharedParts() {
     hair: new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
     skin: cm(0x7a5039, { roughness: 0.55 }), shirt: cm(0xd9e3ef), trousers: cm(0x1f2733), shoe: cm(0x0a0a0b, { roughness: 0.5 }), hair_m: cm(0x070606),
     wheelDark: cm(0x040405, { roughness: 0.55 }), mark: cm(0x6a707a), plastic: cm(0x101317, { roughness: 0.4 }), rubber: cm(0x0b0c0e, { roughness: 0.9 }), metal: cm(0x9aa1a8, { roughness: 0.35, metalness: 0.8 }),
-    idle: new THREE.MeshBasicMaterial({ color: 0x03070a, toneMapped: false })
+    seat: cm(0x20242b, { roughness: 0.85 }), idle: new THREE.MeshBasicMaterial({ color: 0x03070a, toneMapped: false })
   };
   return SHARED;
 }
@@ -159,16 +158,17 @@ function ik2(A, C, l1, l2, pole, out) {                      // middle joint (el
 function setLimb(mesh, A, B) { _c.subVectors(B, A); const len = _c.length() || 1e-4; mesh.position.copy(A); mesh.scale.y = len; mesh.quaternion.setFromUnitVectors(_Y, _c.divideScalar(len)); }
 // bone names of the two character rigs (male: MakeHuman-style, female: Mixamo-style). The glTF loader strips the dots from node names: 'wrist.L' is 'wristL'.
 const RIGS = [
-  { test: 'upperarm01L', root: 'root', arm: s => [`upperarm01${s}`, `lowerarm01${s}`, `wrist${s}`], leg: s => [`upperleg01${s}`, `lowerleg01${s}`, `foot${s}`], toe: s => `toe1-1${s}`, spine: ['spine05', 'spine01'], neck: ['neck01', 'head'], head: 'head', sides: ['L', 'R'] },
-  { test: 'LeftArm', root: 'Hips', arm: s => [`${s}Arm`, `${s}ForeArm`, `${s}Hand`], leg: s => [`${s}UpLeg`, `${s}Leg`, `${s}Foot`], toe: s => `${s}ToeBase`, spine: ['Spine', 'Spine2'], neck: ['Neck', 'Head'], head: 'Head', sides: ['Left', 'Right'] }
+  { test: 'upperarm01L', root: 'root', arm: s => [`upperarm01${s}`, `lowerarm01${s}`, `wrist${s}`], leg: s => [`upperleg01${s}`, `lowerleg01${s}`, `foot${s}`], toe: s => `toe1-1${s}`, mid: s => `finger3-1${s}`, thumb: s => `finger1-1${s}`, spine: ['spine05', 'spine01'], neck: ['neck01', 'head'], head: 'head', sides: ['L', 'R'] },
+  { test: 'LeftArm', root: 'Hips', arm: s => [`${s}Arm`, `${s}ForeArm`, `${s}Hand`], leg: s => [`${s}UpLeg`, `${s}Leg`, `${s}Foot`], toe: s => `${s}ToeBase`, mid: s => `${s}HandMiddle1`, thumb: s => `${s}HandThumb1`, spine: ['Spine', 'Spine2'], neck: ['Neck', 'Head'], head: 'Head', sides: ['Left', 'Right'] }
 ];
 const _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3(), _d1 = new THREE.Vector3(), _d2 = new THREE.Vector3(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const _F = new THREE.Vector3(), _W = new THREE.Vector3(), _R = new THREE.Vector3(), _N = new THREE.Vector3(), _a1 = new THREE.Vector3(), _b1 = new THREE.Vector3(), _u = new THREE.Vector3(), _n2 = new THREE.Vector3(), _ball = new THREE.Vector3(), _ank = new THREE.Vector3();
 const _inv = new THREE.Matrix4(), _cq = new THREE.Quaternion(), _cqi = new THREE.Quaternion(), _A = new THREE.Vector3(), _K = new THREE.Vector3(), _T = new THREE.Vector3(), _UP = new THREE.Vector3(0, 1, 0);
 function makeDriverRig(cab, holder, model, hipTarget, height) {
   const def = RIGS.find(d => model.getObjectByName(d.test)); if (!def) return null;
   const bone = n => model.getObjectByName(n);
   const root = bone(def.root), head = bone(def.head), sp = def.spine.map(bone), nk = def.neck.map(bone);
-  const chains = def.sides.map(sd => { const [a, m, e] = def.arm(sd).map(bone), [la, lm, le] = def.leg(sd).map(bone); return { arm: { a, m, e }, leg: { a: la, m: lm, e: le, toe: bone(def.toe(sd)) } }; });
+  const chains = def.sides.map(sd => { const [a, m, e] = def.arm(sd).map(bone), [la, lm, le] = def.leg(sd).map(bone); return { arm: { a, m, e, mid: bone(def.mid(sd)), thumb: bone(def.thumb(sd)) }, leg: { a: la, m: lm, e: le, toe: bone(def.toe(sd)) } }; });
   if (!root || !head || chains.some(c => !c.arm.a || !c.arm.m || !c.arm.e || !c.leg.a || !c.leg.m || !c.leg.e)) return null;
   const frame = () => { cab.updateWorldMatrix(true, false); _inv.copy(cab.matrixWorld).invert(); cab.getWorldQuaternion(_cq); _cqi.copy(_cq).invert(); };
   const posCab = (o, out) => { o.updateWorldMatrix(true, false); return out.setFromMatrixPosition(o.matrixWorld).applyMatrix4(_inv); };
@@ -192,20 +192,54 @@ function makeDriverRig(cab, holder, model, hipTarget, height) {
   posCab(root, _p1); holder.position.add(_K.copy(hipTarget).sub(_p1)); holder.updateMatrixWorld(true);
   const len = c => { posCab(c.a, _p1); posCab(c.m, _p2); const l1 = _p1.distanceTo(_p2); posCab(c.e, _p1); return [l1, _p2.distanceTo(_p1)]; };
   const L = chains.map(c => ({ arm: len(c.arm), leg: len(c.leg) }));
+  // the hand: how long the palm is, and which way the palm faces in the bind pose (stored in the wrist's own frame, so it can be turned flat onto the wheel)
+  const hand = chains.map((c, i) => {
+    if (!c.arm.mid || !c.arm.thumb) return null;
+    posCab(c.arm.e, _p1); posCab(c.arm.mid, _p2); _F.subVectors(_p2, _p1); const hl = _F.length(); _F.normalize();
+    posCab(c.arm.thumb, _R); _R.sub(_p2); _R.addScaledVector(_F, -_R.dot(_F)); _R.normalize();
+    _N.copy(i === 0 ? _F.clone().cross(_R) : _R.clone().cross(_F)).normalize();           // palm normal (left hand: fingers x thumb, right hand: thumb x fingers)
+    c.arm.e.getWorldQuaternion(_q2); _q3.copy(_cqi).multiply(_q2).invert();
+    return { palm: hl * 0.55, N: _N.clone().applyQuaternion(_q3) };
+  });
+  const footLen = chains.map(c => { if (!c.leg.toe) return 0.2 * height / 2.4; posCab(c.leg.e, _p1); posCab(c.leg.toe, _p2); return _p1.distanceTo(_p2); });
+  // how high the ankle bone and the ball-of-foot bone are above the sole (measured from the skinned mesh in the standing bind pose: its lowest point is the sole)
+  let ground = Infinity; const bbx = new THREE.Box3();
+  model.traverse(o => { if (o.isSkinnedMesh) { o.skeleton.update(); o.computeBoundingBox(); bbx.copy(o.boundingBox).applyMatrix4(o.matrixWorld); ground = Math.min(ground, _p1.set(0, bbx.min.y, 0).applyMatrix4(_inv).y); } });
+  const feetAvg = k => chains.reduce((a, c) => { const o = c.leg[k]; return a + (o ? posCab(o, _p1).y : 0); }, 0) / 2;
+  const ankH = Number.isFinite(ground) ? Math.max(0.02, feetAvg('e') - ground) : 0.09 * height / 1.6, ballH = Number.isFinite(ground) ? Math.max(0.01, Math.min(ankH, feetAvg('toe') - ground)) : 0.04 * height / 1.6;
+  const roll = (b, axis, want, Nlocal) => {                              // turn a bone round `axis` until its palm normal faces `want`
+    b.getWorldQuaternion(_q2); _q3.copy(_cqi).multiply(_q2); _N.copy(Nlocal).applyQuaternion(_q3);
+    _a1.copy(_N).addScaledVector(axis, -_N.dot(axis)); _b1.copy(want).addScaledVector(axis, -want.dot(axis));
+    if (_a1.lengthSq() < 1e-6 || _b1.lengthSq() < 1e-6) return; _a1.normalize(); _b1.normalize();
+    const ang = Math.atan2(axis.dot(_N.copy(_a1).cross(_b1)), _a1.dot(_b1));
+    _q1.setFromAxisAngle(axis, ang); _q3.copy(_cq).multiply(_q1).multiply(_cqi).multiply(_q2);
+    b.parent.getWorldQuaternion(_q1); b.quaternion.copy(_q1.invert().multiply(_q3)); b.updateMatrix(); b.updateMatrixWorld(true);
+  };
   const headRest = head.quaternion.clone(), poleArm = [new THREE.Vector3(0.6, -1, -0.2), new THREE.Vector3(-0.6, -1, -0.2)], poleLeg = new THREE.Vector3(0, 1, 0.25);
-  const LEAN = 0;
-  function pose(steer, HT, FT, padR) {
+  const LEAN = 0, down = new THREE.Vector3();
+  function pose(steer, HT, nrm, FP, padR) {
     frame();
-    if (sp[0] && sp[1]) { posCab(sp[0], _A); aim(sp[0], sp[1], _T.set(_A.x, _A.y + Math.cos(LEAN), _A.z + Math.sin(LEAN))); }           // leans slightly forward to the wheel
-    if (nk[0] && nk[1]) { posCab(nk[0], _A); aim(nk[0], nk[1], _T.set(_A.x, _A.y + 1, _A.z + 0.12)); }                                   // head level again
+    if (sp[0] && sp[1]) { posCab(sp[0], _A); aim(sp[0], sp[1], _T.set(_A.x, _A.y + Math.cos(LEAN), _A.z + Math.sin(LEAN))); }
+    if (nk[0] && nk[1]) { posCab(nk[0], _A); aim(nk[0], nk[1], _T.set(_A.x, _A.y + 1, _A.z + 0.12)); }
     head.quaternion.copy(headRest); head.updateMatrixWorld(true);                                                                       // looks where the bus is turning
     _q1.setFromAxisAngle(_UP.set(0, 1, 0).applyQuaternion(_cq), Math.max(-0.5, Math.min(0.5, steer * 1.2))); head.getWorldQuaternion(_q2); _q3.copy(_q1).multiply(_q2);
     head.parent.getWorldQuaternion(_q1); head.quaternion.copy(_q1.invert().multiply(_q3)); head.updateMatrix(); head.updateMatrixWorld(true);
+    down.copy(nrm).negate();
     for (let i = 0; i < 2; i++) {
-      const c = chains[i], l = L[i];
-      posCab(c.arm.a, _A); ik2(_A, HT[i], l.arm[0], l.arm[1], poleArm[i], _K); aim(c.arm.a, c.arm.m, _K); aim(c.arm.m, c.arm.e, HT[i]);
-      posCab(c.leg.a, _A); ik2(_A, FT[i], l.leg[0], l.leg[1], poleLeg, _K); aim(c.leg.a, c.leg.m, _K); aim(c.leg.m, c.leg.e, FT[i]);
-      if (c.leg.toe) { const tilt = i === 1 ? Math.PI / 2 - padR : 0.5; aim(c.leg.e, c.leg.toe, _T.set(FT[i].x, FT[i].y + Math.sin(tilt) * 0.14, FT[i].z + Math.cos(tilt) * 0.14)); }   // sole flat on the pedal
+      const c = chains[i], l = L[i], h = hand[i];
+      // ARM: the PALM rests on top of the rim (never inside it): wrist target = top of the rim, backed off by the palm length along the forearm
+      posCab(c.arm.a, _A); _R.copy(HT[i]).addScaledVector(nrm, 0.044);
+      ik2(_A, _R, l.arm[0], l.arm[1], poleArm[i], _K); _F.subVectors(_R, _K).normalize();
+      _W.copy(_R).addScaledVector(_F, -(h ? h.palm : 0));
+      ik2(_A, _W, l.arm[0], l.arm[1], poleArm[i], _K); aim(c.arm.a, c.arm.m, _K); aim(c.arm.m, c.arm.e, _W);
+      if (h) { aim(c.arm.e, c.arm.mid, _T.copy(_W).add(_F)); roll(c.arm.e, _F, down, h.N); }                              // fingers along the forearm, palm facing down onto the rim
+      // LEG: the ball of the foot on the pedal (or the floor), the sole flat on it; the ankle sits back and above
+      const r = i === 1 ? padR : Math.PI / 2;
+      _u.set(0, Math.cos(r), Math.sin(r)); _n2.set(0, Math.sin(r), -Math.cos(r));
+      const dh = ankH - ballH, lp = Math.sqrt(Math.max(1e-4, footLen[i] * footLen[i] - dh * dh));
+      _ball.copy(FP[i]).addScaledVector(_n2, ballH); _ank.copy(_ball).addScaledVector(_u, -lp).addScaledVector(_n2, dh);     // sole flat on the pedal / floor
+      posCab(c.leg.a, _A); ik2(_A, _ank, l.leg[0], l.leg[1], poleLeg, _K); aim(c.leg.a, c.leg.m, _K); aim(c.leg.m, c.leg.e, _ank);
+      if (c.leg.toe) aim(c.leg.e, c.leg.toe, _ball);
     }
   }
   return { pose, model };
@@ -233,7 +267,7 @@ function makeCab(P, scale) {
   const limb = (mat, r) => { const m = new THREE.Mesh(C.cyl, mat); m.scale.set(r, 1, r); g.add(m); return m; };
   const joint = (mat, r) => mesh(C.sph, mat, 0, 0, 0, r, r, r);
   // ---- steering wheel: flat bus-style, tilted 40 degrees from horizontal, VERY DARK
-  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.55, 4.16);
+  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.68, 4.16);
   const yA = new THREE.Vector3(0, Math.cos(wa), Math.sin(wa)), zA = new THREE.Vector3(0, Math.sin(wa), -Math.cos(wa)), xA = new THREE.Vector3().crossVectors(yA, zA);
   const wq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA));
   const wheel = new THREE.Group(); wheel.position.copy(wc); wheel.quaternion.copy(wq); g.add(wheel);
@@ -263,9 +297,12 @@ function makeCab(P, scale) {
   const screen = mesh(new THREE.PlaneGeometry(0.42, 0.284), C.idle, 0, 0, -0.002, 1, 1, 1, mon); screen.rotation.y = Math.PI;
   mesh(C.cyl, C.plastic, 0, -0.38, 0.02, 0.03, 0.22, 0.03, mon).position.y = -0.31;
   // ---- pedals on the floor: brake (centre, wide) and accelerator (right of it, tall organ pad)
-  const mkPedal = (x, z, w, h) => { const pv = new THREE.Group(); pv.position.set(x, 0.66, z); g.add(pv); mesh(C.box, C.rubber, 0, 0.15, 0, w, h, 0.024, pv); mesh(C.box, C.metal, 0, 0.04, 0.0, 0.03, 0.08, 0.02, pv); return pv; };
+  const mkPedal = (x, z, w, h) => { const pv = new THREE.Group(); pv.position.set(x, 0.8, z); g.add(pv); mesh(C.box, C.rubber, 0, 0.15, 0, w, h, 0.024, pv); mesh(C.box, C.metal, 0, 0.04, 0.0, 0.03, 0.08, 0.02, pv); return pv; };
   const accP = mkPedal(X0 - 0.25, 4.14, 0.085, 0.22), brkP = mkPedal(X0 - 0.04, 4.12, 0.16, 0.1);
-  const dead = mesh(C.box, C.rubber, X0 + 0.17, 0.7, 4.02, 0.15, 0.02, 0.2); dead.rotation.x = -0.45;
+  mesh(C.box, C.rubber, X0 + 0.18, 0.656, 4.02, 0.17, 0.008, 0.26);                                           // rubber footrest mat on the floor: the left foot stands flat on it
+  const SEAT_Z = 3.5;                                                                                           // the driver's seat (cushion, tilted backrest, headrest, pedestal)
+  mesh(C.box, C.seat, X0, 1.01, SEAT_Z + 0.05, 0.58, 0.12, 0.64); mesh(C.box, C.seat, X0, 0.83, SEAT_Z, 0.3, 0.36, 0.3);
+  mesh(C.box, C.seat, X0, 1.55, SEAT_Z - 0.3, 0.58, 0.95, 0.1).rotation.x = -0.1; mesh(C.box, C.seat, X0, 2.12, SEAT_Z - 0.36, 0.3, 0.18, 0.09);
   // ---- the driver (simple figure, used for far-away buses; the player's own character model replaces it close up - see attachDriver)
   const n0 = g.children.length;
   const sk = C.skin, hip = new THREE.Vector3(X0, 1.13, 3.76);
@@ -284,7 +321,7 @@ function makeCab(P, scale) {
   const HIPS = [new THREE.Vector3(X0 + 0.1, 1.12, 3.76), new THREE.Vector3(X0 - 0.1, 1.12, 3.76)];
   const humanG = new THREE.Group(); for (const ch of g.children.slice(n0)) humanG.add(ch); g.add(humanG);
   // ---- per-frame state + the animation
-  const E = new THREE.Vector3(), H = new THREE.Vector3(), K = new THREE.Vector3(), AN = new THREE.Vector3(), A2 = new THREE.Vector3(), P1 = new THREE.Vector3(), P2 = new THREE.Vector3();
+  const PC = new THREE.Vector3(), FP = [new THREE.Vector3(), new THREE.Vector3()], E = new THREE.Vector3(), H = new THREE.Vector3(), K = new THREE.Vector3(), AN = new THREE.Vector3(), A2 = new THREE.Vector3(), P1 = new THREE.Vector3(), P2 = new THREE.Vector3();
   const poleArm = [new THREE.Vector3(0.6, -1, -0.2), new THREE.Vector3(-0.6, -1, -0.2)], poleLeg = new THREE.Vector3(0, 1, 0.25);
   const S = { steerS: 0, kmh: 0, thr: 0, brk: 0, fb: 0, shown: -1, wheelAng: 0 }, RIM = 0.21, PHI = 62 * Math.PI / 180;
   const padAt = (pv, out) => { const r = pv.rotation.x; return out.set(pv.position.x, pv.position.y + 0.15 * Math.cos(r), pv.position.z + 0.15 * Math.sin(r)); };
@@ -299,7 +336,7 @@ function makeCab(P, scale) {
     tachN.rotation.z = (Math.min(1, rpm / 4) * 270 - 135) * Math.PI / 180;
     const sh = Math.round(S.kmh);
     if (sh !== S.shown) { S.shown = sh; dctx.fillStyle = '#02050a'; dctx.fillRect(0, 0, 128, 48); dctx.shadowColor = '#46d4ff'; dctx.shadowBlur = 8; dctx.fillStyle = '#b4f2ff'; dctx.font = 'bold 24px sans-serif'; dctx.textAlign = 'center'; dctx.textBaseline = 'middle'; dctx.fillText(sh + ' km/h', 64, 24); dtex.needsUpdate = true; }
-    accP.rotation.x = 0.5 + 0.4 * S.thr; brkP.rotation.x = 0.5 + 0.4 * S.brk;
+    accP.rotation.x = 1.0 + 0.35 * S.thr; brkP.rotation.x = 1.0 + 0.35 * S.brk;        // pedals lie at about 45 degrees and go down as they are pressed
     // hand targets on the rim (10 and 2 o'clock, turning with the wheel)
     for (let i = 0; i < 2; i++) {
       const sg = i === 0 ? -1 : 1, lx = sg * RIM * Math.sin(PHI), ly = RIM * Math.cos(PHI), ca = Math.cos(S.wheelAng), sa = Math.sin(S.wheelAng);
@@ -307,10 +344,10 @@ function makeCab(P, scale) {
     }
     // right foot goes to whichever pedal is needed (lifts a little between them); left foot rests on the footrest
     if (brkT > 0.05) S.fb += (1 - S.fb) * Math.min(1, dt * 6); else if (thrT > 0.05) S.fb += (0 - S.fb) * Math.min(1, dt * 6);
-    padAt(accP, P1); padAt(brkP, P2); AN.lerpVectors(P1, P2, S.fb); AN.y += Math.sin(S.fb * Math.PI) * 0.07 + 0.045; AN.z -= 0.035;
-    FT[1].copy(AN); FT[0].set(X0 + 0.17, 0.8, 4.0);
+    padAt(accP, P1); padAt(brkP, P2); PC.lerpVectors(P1, P2, S.fb); PC.y += Math.sin(S.fb * Math.PI) * 0.07; AN.copy(PC); AN.y += 0.045; AN.z -= 0.035;
+    FT[1].copy(AN); FT[0].set(X0 + 0.17, 0.74, 4.0); FP[0].set(X0 + 0.18, 0.674, 4.02); FP[1].copy(PC);
     S.padR = accP.rotation.x + (brkP.rotation.x - accP.rotation.x) * S.fb;                  // slope of the pedal under the right foot
-    if (rig) { rig.pose(S.steerS, HT, FT, S.padR); return; }
+    if (rig) { rig.pose(S.steerS, HT, zA, FP, S.padR); return; }
     for (let i = 0; i < 2; i++) {
       ik2(SH[i], HT[i], 0.29, 0.27, poleArm[i], E); const a = arm[i];
       setLimb(a.up, SH[i], E); setLimb(a.lo, E, HT[i]); a.el.position.copy(E); a.hand.position.copy(HT[i]);
@@ -322,7 +359,7 @@ function makeCab(P, scale) {
   // ---- the player's own character as the driver (a skinned model, posed on its bones): seated, hands on the wheel, right foot on the pedals
   let rig = null, holder = null;
   const HT = [new THREE.Vector3(), new THREE.Vector3()], FT = [new THREE.Vector3(), new THREE.Vector3()];
-  const hipTarget = new THREE.Vector3(X0, 1.18, 3.74), DRIVER_H = 1.6;           // metres (bus scale) from head to foot
+  const hipTarget = new THREE.Vector3(X0, 1.18, SEAT_Z), DRIVER_H = 2.4;           // metres (bus scale) from head to foot
   function attachDriver(model) {
     if (rig) return true;
     holder = new THREE.Group(); holder.add(model); g.add(holder); holder.scale.setScalar(1);   // the real size is measured from the skeleton in makeDriverRig (never assumed), so the driver is always DRIVER_H tall
