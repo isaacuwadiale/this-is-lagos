@@ -99,7 +99,7 @@ function sharedParts() {
   for (const [a, b] of segs) B(glass, 0.04, 1.65, b - a, -HW + 0.02, 2.05, (a + b) / 2);
   B(glass, 2.3, 1.7, 0.04, 0, 2.05, L - 0.2, -0.12); B(glass, 2.2, 1.2, 0.04, 0, 2.1, -L + 0.25);
   // inside: floor, driver's desk, seats, poles
-  B(floor, 2.4, 0.08, 12.1, 0, 0.58, 0); B(floor, 2.2, 0.6, 0.5, 0, 1.0, L - 0.75);   // driver's dash (the centre screen, wheel, cluster and pedals are built in makeCab)
+  B(floor, 2.4, 0.08, 12.1, 0, 0.48, 0); B(floor, 2.2, 0.6, 0.5, 0, 0.90, L - 0.75);   // driver's dash (the centre screen, wheel, cluster and pedals are built in makeCab)
   // TYRE GUARDS: a solid housing over every wheel so no tyre is ever seen from inside (kept clear of the door openings); the seats above a guard sit on top of it
   const GUARD_TOP = 1.06, doorGaps = [[-3.25, -1.75], [1.75, 3.25]];
   const guardZ = [];
@@ -111,7 +111,7 @@ function sharedParts() {
     guardZ.push([sg, a, b]);
   }
   const onGuard = (sg, z) => guardZ.some(([g, a, b]) => g === sg && z + 0.225 > a && z - 0.225 < b && Math.abs(z - (a + b) / 2) < (b - a) / 2 + 0.1);
-  const seatAt = (x, z, dy = 0) => { B(seat, 0.45, 0.3, 0.45, x, 0.78 + dy, z); B(seat, 0.45, 0.12, 0.45, x, 0.96 + dy, z); B(seat, 0.45, 0.6, 0.08, x, 1.3 + dy, z - 0.2); };
+  const seatAt = (x, z, dy = 0) => { B(seat, 0.45, 0.3, 0.45, x, 0.68 + dy, z); B(seat, 0.45, 0.12, 0.45, x, 0.86 + dy, z); B(seat, 0.45, 0.6, 0.08, x, 1.2 + dy, z - 0.2); };
   for (const z of [-5.3, -4.5, -3.7, -3.0, -1.1, -0.3, 0.5, 1.3, 3.4]) seatAt(HW - 0.45, z, onGuard(1, z) ? 0.42 : 0);   // (the seat that was right behind the driver is gone)
   for (const z of [-5.3, -4.5, -0.6, 0.2, 4.3]) seatAt(-HW + 0.45, z, onGuard(-1, z) ? 0.42 : 0);
   for (const [x, z] of [[-0.6, 3.3], [-0.6, -3.3], [0.1, 0.0], [0.6, 3.3], [0.6, -3.3]]) B(chrome, 0.05, 2.45, 0.05, x, 1.8, z);
@@ -259,7 +259,7 @@ function dialFace(max, step, minor, title, redFrom = 1e9) {  // one lit dial dra
   c.shadowBlur = 10; c.fillStyle = '#9eeeff'; c.font = 'bold 34px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + 118);
   const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
-const SEAT_LIFT = 0.41;                                  // the driver's seat was 0.41 above the cab floor: this lifts it by that much again (seat height doubled), with the driver and the wheel
+const SEAT_LIFT = 0.05;                                  // the driver's seat was 0.41 above the cab floor: this lifts it by that much again (seat height doubled), with the driver and the wheel
 const CAB_DIAL_MAX = 60;                                     // km/h at the end of the speedometer scale
 function makeCab(P, scale) {
   const C = P.cab, g = new THREE.Group(); g.scale.setScalar(scale); g.name = 'cab';
@@ -268,7 +268,7 @@ function makeCab(P, scale) {
   const limb = (mat, r) => { const m = new THREE.Mesh(C.cyl, mat); m.scale.set(r, 1, r); g.add(m); return m; };
   const joint = (mat, r) => mesh(C.sph, mat, 0, 0, 0, r, r, r);
   // ---- steering wheel: flat bus-style, tilted 40 degrees from horizontal, VERY DARK
-  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.68 + SEAT_LIFT, 4.16);
+  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.42 + SEAT_LIFT, 4.16);
   const yA = new THREE.Vector3(0, Math.cos(wa), Math.sin(wa)), zA = new THREE.Vector3(0, Math.sin(wa), -Math.cos(wa)), xA = new THREE.Vector3().crossVectors(yA, zA);
   const wq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA));
   const wheel = new THREE.Group(); wheel.position.copy(wc); wheel.quaternion.copy(wq); g.add(wheel);
@@ -277,10 +277,10 @@ function makeCab(P, scale) {
   const hubM = mesh(C.cyl, C.wheelDark, 0, 0, -0.03, 0.055, 0.06, 0.055, spin); hubM.rotation.x = Math.PI / 2;
   mesh(C.box, C.wheelDark, 0, 0, 0, 0.42, 0.034, 0.026, spin); mesh(C.box, C.wheelDark, 0, -0.105, 0, 0.034, 0.21, 0.026, spin);
   mesh(C.box, C.mark, 0, 0.21, 0, 0.026, 0.04, 0.034, spin);                          // a faint 12 o'clock mark so the turning can be seen
-  const colTop = wc.clone().addScaledVector(zA, -0.02), colBot = new THREE.Vector3(X0, 1.22, 4.34);
+  const colTop = wc.clone().addScaledVector(zA, -0.02), colBot = new THREE.Vector3(X0, 1.02, 4.34);
   const col = limb(C.wheelDark, 0.034); setLimb(col, colTop, colBot);
   // ---- instrument cluster above the dash in front of the driver: rev counter (left) + SPEEDOMETER (right) + digital km/h
-  const pod = new THREE.Group(); pod.position.set(X0, 1.5, 4.38); pod.rotation.x = 0.3; pod.scale.setScalar(0.9); g.add(pod);
+  const pod = new THREE.Group(); pod.position.set(X0, 1.48, 4.38); pod.rotation.x = 0.3; pod.scale.setScalar(0.9); g.add(pod);
   mesh(C.box, C.plastic, 0, -0.02, 0.012, 0.50, 0.26, 0.02, pod);
   const tachFace = new THREE.MeshBasicMaterial({ map: P.cabTach || (P.cabTach = dialFace(4, 1, 0.5, 'x1000 rpm', 3.2)), toneMapped: false });
   const speedFace = new THREE.MeshBasicMaterial({ map: P.cabSpeed || (P.cabSpeed = dialFace(CAB_DIAL_MAX, 10, 5, 'km/h')), toneMapped: false });
@@ -298,9 +298,9 @@ function makeCab(P, scale) {
   const screen = mesh(new THREE.PlaneGeometry(0.42, 0.284), C.idle, 0, 0, -0.002, 1, 1, 1, mon); screen.rotation.y = Math.PI;
   mesh(C.cyl, C.plastic, 0, -0.38, 0.02, 0.03, 0.22, 0.03, mon).position.y = -0.31;
   // ---- pedals on the floor: brake (centre, wide) and accelerator (right of it, tall organ pad)
-  const mkPedal = (x, z, w, h) => { const pv = new THREE.Group(); pv.position.set(x, 0.8, z); g.add(pv); mesh(C.box, C.rubber, 0, 0.15, 0, w, h, 0.024, pv); mesh(C.box, C.metal, 0, 0.04, 0.0, 0.03, 0.08, 0.02, pv); return pv; };
+  const mkPedal = (x, z, w, h) => { const pv = new THREE.Group(); pv.position.set(x, 0.58, z); g.add(pv); mesh(C.box, C.rubber, 0, 0.15, 0, w, h, 0.024, pv); mesh(C.box, C.metal, 0, 0.04, 0.0, 0.03, 0.08, 0.02, pv); return pv; };
   const accP = mkPedal(X0 - 0.25, 4.14, 0.085, 0.22), brkP = mkPedal(X0 - 0.04, 4.12, 0.16, 0.1);
-  mesh(C.box, C.rubber, X0 + 0.18, 0.656, 4.02, 0.17, 0.008, 0.26);                                           // rubber footrest mat on the floor: the left foot stands flat on it
+  mesh(C.box, C.rubber, X0 + 0.18, 0.50, 4.02, 0.17, 0.008, 0.26);                                           // rubber footrest mat on the floor: the left foot stands flat on it
   const SEAT_Z = 3.5;                                                                                           // the driver's seat (cushion, tilted backrest, headrest, pedestal)
   mesh(C.box, C.seat, X0, 1.01 + SEAT_LIFT, SEAT_Z + 0.05, 0.58, 0.12, 0.64); mesh(C.box, C.seat, X0, 0.83 + SEAT_LIFT / 2, SEAT_Z, 0.3, 0.36 + SEAT_LIFT, 0.3);   // (the pedestal grows with the lift, it still stands on the floor)
   mesh(C.box, C.seat, X0, 1.55 + SEAT_LIFT, SEAT_Z - 0.3, 0.58, 0.95, 0.1).rotation.x = -0.1; mesh(C.box, C.seat, X0, 2.12 + SEAT_LIFT, SEAT_Z - 0.36, 0.3, 0.18, 0.09);
@@ -321,6 +321,8 @@ function makeCab(P, scale) {
   const leg = [0, 1].map(() => ({ up: limb(C.trousers, 0.075), lo: limb(C.trousers, 0.06), kn: joint(C.trousers, 0.075), foot: mesh(C.box, C.shoe, 0, 0, 0, 0.1, 0.075, 0.25) }));
   const HIPS = [new THREE.Vector3(X0 + 0.1, 1.12 + SEAT_LIFT, 3.76), new THREE.Vector3(X0 - 0.1, 1.12 + SEAT_LIFT, 3.76)];
   const humanG = new THREE.Group(); for (const ch of g.children.slice(n0)) humanG.add(ch); g.add(humanG);
+  // Scale the fallback driver down by 40% while keeping the pelvis anchored on the lowered seat.
+  humanG.scale.setScalar(0.6); humanG.position.set(X0 * 0.4, (1.12 + SEAT_LIFT) * 0.4, 3.76 * 0.4);
   // ---- per-frame state + the animation
   const PC = new THREE.Vector3(), FP = [new THREE.Vector3(), new THREE.Vector3()], E = new THREE.Vector3(), H = new THREE.Vector3(), K = new THREE.Vector3(), AN = new THREE.Vector3(), A2 = new THREE.Vector3(), P1 = new THREE.Vector3(), P2 = new THREE.Vector3();
   const poleArm = [new THREE.Vector3(0.6, -1, -0.2), new THREE.Vector3(-0.6, -1, -0.2)], poleLeg = new THREE.Vector3(0, 1, 0.25);
@@ -346,7 +348,7 @@ function makeCab(P, scale) {
     // right foot goes to whichever pedal is needed (lifts a little between them); left foot rests on the footrest
     if (brkT > 0.05) S.fb += (1 - S.fb) * Math.min(1, dt * 6); else if (thrT > 0.05) S.fb += (0 - S.fb) * Math.min(1, dt * 6);
     padAt(accP, P1); padAt(brkP, P2); PC.lerpVectors(P1, P2, S.fb); PC.y += Math.sin(S.fb * Math.PI) * 0.07; AN.copy(PC); AN.y += 0.045; AN.z -= 0.035;
-    FT[1].copy(AN); FT[0].set(X0 + 0.17, 0.74, 4.0); FP[0].set(X0 + 0.18, 0.674, 4.02); FP[1].copy(PC);
+    FT[1].copy(AN); FT[0].set(X0 + 0.17, 0.54, 4.0); FP[0].set(X0 + 0.18, 0.514, 4.02); FP[1].copy(PC);
     S.padR = accP.rotation.x + (brkP.rotation.x - accP.rotation.x) * S.fb;                  // slope of the pedal under the right foot
     if (rig) { rig.pose(S.steerS, HT, zA, FP, S.padR); return; }
     for (let i = 0; i < 2; i++) {
@@ -360,7 +362,7 @@ function makeCab(P, scale) {
   // ---- the player's own character as the driver (a skinned model, posed on its bones): seated, hands on the wheel, right foot on the pedals
   let rig = null, holder = null;
   const HT = [new THREE.Vector3(), new THREE.Vector3()], FT = [new THREE.Vector3(), new THREE.Vector3()];
-  const hipTarget = new THREE.Vector3(X0, 1.18 + SEAT_LIFT, SEAT_Z), DRIVER_H = 2.4;           // metres (bus scale) from head to foot
+  const hipTarget = new THREE.Vector3(X0, 0.86 + SEAT_LIFT, SEAT_Z), DRIVER_H = 1.44;           // metres (bus scale) from head to foot
   function attachDriver(model) {
     if (rig) return true;
     holder = new THREE.Group(); holder.add(model); g.add(holder); holder.scale.setScalar(1);   // the real size is measured from the skeleton in makeDriverRig (never assumed), so the driver is always DRIVER_H tall
