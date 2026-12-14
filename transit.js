@@ -60,13 +60,31 @@ class Heap {
 }
 
 /**
- * Plan a trip.  opts: { from: {x,z}, to: {x,z}, t0 (seconds, Lagos clock), onboard?: { li, i (last stop passed), m } }
+ * Plan a trip.  opts: { from: {x,z}, to: {x,z}, ref?: {x,z} (where the closest shelter is measured from, e.g. a building's entrance door), t0 (seconds, Lagos clock), onboard?: { li, i (last stop passed), m } }
  * Returns { t0, tEnd, walkOnlySec, legs, transfers } or null when no bus trip exists. Leg times use straight "grid" walking distances;
  * the game then calls retime() with the exact walking lengths.
  *   walk leg: { kind:'walk', ax, az, bx, bz, len, t0, t1 }
  *   bus leg:  { kind:'bus', li, i, j, m, t0 (bus reaches the boarding stop), t1 (bus reaches the stop where you get off), nStops, onboard? }
  */
 export function plan(net, opts) {
+  // RULE: the trip always ends at the bus shelter CLOSEST to the destination (measured from opts.ref - for a building that is its entrance door -
+  // or from the destination itself). All lines and both directions that stop at that very shelter count. Only if no bus trip can reach that
+  // shelter at all does the planner fall back to the next closest shelter, so there is still a plan to follow.
+  const ref = opts.ref || opts.to, groups = shelterGroups(net, ref.x, ref.z, 8);
+  for (const g of groups) { const r = planCore(net, opts, new Set(g)); if (r) return r; }
+  return null;
+}
+/** shelters sorted by straight-line distance to (x, z): each group holds the stop nodes (every line / direction) that share one shelter position */
+export function shelterGroups(net, x, z, maxGroups = 8) {
+  const nodes = net.nodes, order = nodes.map((n, id) => [Math.hypot(n.x - x, n.z - z), id]).sort((a, b) => a[0] - b[0]);
+  const groups = [];
+  for (const [, id] of order) {
+    const n = nodes[id]; let g = groups.find(a => Math.hypot(nodes[a[0]].x - n.x, nodes[a[0]].z - n.z) < 1.5);
+    if (g) g.push(id); else { if (groups.length >= maxGroups) break; groups.push([id]); }
+  }
+  return groups;
+}
+function planCore(net, opts, targets) {
   const { lines, nodes } = net, { from, to } = opts, t0 = opts.t0;
   const walkLen = opts.walkLen || manhattan;
   // Search states are (stop, buses boarded so far, 0..MAXB): within one layer cost is plain time (so waiting for a bus is handled exactly), and a
@@ -77,7 +95,8 @@ export function plan(net, opts) {
 
   let best = null;                                                  // cheapest finished trip so far: { h (the last ride), from (state it boarded at, or null), total, cost, len, to (stop node) }
   const finish = (to_, c, ta, h, fromSt) => {                       // a bus brings us to stop node to_ at time ta (cost c): walking on from there ends the trip
-    const nd = nodes[to_]; if (manhattan(nd.x, nd.z, to.x, to.z) > MAX_WALK) return;
+    if (!targets.has(to_)) return;                                   // only the shelter closest to the destination may end the trip
+    const nd = nodes[to_];
     const w = walkLen(nd.x, nd.z, to.x, to.z), tc = c + w / WALK_SPEED;
     if (!best || tc < best.cost) best = { h, from: fromSt, total: ta + w / WALK_SPEED, cost: tc, len: w, to: to_ };
   };

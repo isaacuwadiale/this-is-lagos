@@ -4171,7 +4171,7 @@ function navTransitPlan(fx, fz, dest, onboard) {
   if (!transitNet || transitNet.lines !== lines) transitNet = TR.makeNetwork(lines);
   const t0 = LT.nowSec();
   if (transitWalkCache.size > 400) transitWalkCache.clear();
-  const raw = TR.plan(transitNet, { from: { x: fx, z: fz }, to: { x: dest.x, z: dest.z }, t0, onboard });
+  const raw = TR.plan(transitNet, { from: { x: fx, z: fz }, to: { x: dest.x, z: dest.z }, ref: dest.ref || { x: dest.x, z: dest.z }, t0, onboard });   // always ends at the shelter closest to the destination (a building: to its entrance door)
   if (!raw) return null;
   const plan = TR.retime(transitNet, raw, l => transitWalk(l.ax, l.az, l.bx, l.bz).len);   // real road lengths; a bus that can no longer be caught moves to the next one
   for (const l of plan.legs) {
@@ -4716,7 +4716,8 @@ function mapShowCard(hit) {
     mapCardEl._go = [b.x, b.z, Math.max(mapView.scale, 0.9)];
     const dd = b.door, hw = (b.w + 4) / 2, hd = (b.d + 4) / 2, lo = 9;   // a point just outside the entrance
     const dp = dd.face === 0 ? [b.x + dd.off, b.z + hd + lo] : dd.face === 1 ? [b.x - dd.off, b.z - hd - lo] : dd.face === 2 ? [b.x + hw + lo, b.z - dd.off] : [b.x - hw - lo, b.z + dd.off];
-    mapSelDest = { name: title.textContent + ' on ' + navStreet(dp[0], dp[1]), x: dp[0], z: dp[1] };
+    const door = entrancePoint(b, -2);   // the entrance door itself (in the wall): the closest bus shelter is measured from here
+    mapSelDest = { name: title.textContent + ' on ' + navStreet(dp[0], dp[1]), x: dp[0], z: dp[1], ref: { x: door[0], z: door[1] } };
   } else if (hit.f) {
     const f = hit.f;
     title.textContent = f.label || MAP_FACILITY_LABEL[f.type];
