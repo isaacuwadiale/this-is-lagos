@@ -2649,6 +2649,28 @@ function prepareRemoteModel(gltf) {
   for (const clip of gltf.animations || []) clip.tracks = clip.tracks.filter(t => !/^root.position(?:\(.*\))?$/i.test(t.name) && !/morphTargetInfluences/.test(t.name));
   return model;
 }
+// ---- the bus driver: a copy of the player's own character model (the male one), dressed in a navy uniform instead of the player's outfit.
+// Geometry and textures are shared with the template (a copy only costs its bones); the materials are cloned so the recolouring never touches the player.
+let driverTemplateAsked = false;
+function makeBusDriverModel() {
+  if (NO_AVATAR) return null;
+  const t = avatarTemplates.male;
+  if (!t) { if (!driverTemplateAsked) { driverTemplateAsked = true; loadRemoteTemplate('male').catch(() => { driverTemplateAsked = false; }); } return null; }
+  const clone = SkeletonUtils.clone(t.model);
+  const dress = m => {
+    const c = m.clone(), n = (m.name || '').toLowerCase();
+    if (/chain|aviator|watch|cross/.test(n)) c.visible = false;                         // no jewellery or sunglasses on duty
+    else if (n === 'outfit') { c.map = null; c.color.set(0x1f3b64); }                    // navy uniform
+    else if (/glove/.test(n)) { c.map = null; c.color.set(0x15181d); }
+    else if (/sneaker leather/.test(n)) { c.map = null; c.color.set(0x0c0c0d); }        // black work shoes
+    c.userData.cloned = true; return c;
+  };
+  clone.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = o.receiveShadow = false; o.material = Array.isArray(o.material) ? o.material.map(dress) : dress(o.material); });
+  return clone;
+}
+function freeBusDriverModel(model) {
+  model.traverse(o => { if (!o.isMesh) return; o.skeleton?.dispose?.(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m?.userData?.cloned) m.dispose(); });
+}
 function loadRemoteTemplate(gender) {
   if (avatarTemplates[gender]) return Promise.resolve(avatarTemplates[gender]);
   if (NO_AVATAR) return Promise.resolve(null);
@@ -5306,6 +5328,7 @@ const busSystem = createBusSystem({
   selfUid: () => String(mp?.uid?.() ?? window.tilGetUserId?.() ?? ''),
   blockedBy: o => busBlockedBy(o),   // is a walker / car in this box? (the bus brakes, goes round, pushes)
   drawCabMap: (c, W, H, p) => drawCabMap(c, W, H, p),   // the driver's centre screen: city map, heading up
+  makeDriverModel: () => makeBusDriverModel(), freeDriverModel: m => freeBusDriverModel(m),   // the bus driver is the player's own character model in a uniform
   isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
