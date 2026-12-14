@@ -99,10 +99,21 @@ function sharedParts() {
   for (const [a, b] of segs) B(glass, 0.04, 1.65, b - a, -HW + 0.02, 2.05, (a + b) / 2);
   B(glass, 2.3, 1.7, 0.04, 0, 2.05, L - 0.2, -0.12); B(glass, 2.2, 1.2, 0.04, 0, 2.1, -L + 0.25);
   // inside: floor, driver's desk, seats, poles
-  B(floor, 2.4, 0.08, 12.1, 0, 0.58, 0); B(floor, 2.2, 0.6, 0.5, 0, 1.0, L - 0.75); B(floor, 0.4, 0.04, 0.4, 0.45, 1.34, L - 1.05, -0.9);
-  const seatAt = (x, z) => { B(seat, 0.45, 0.3, 0.45, x, 0.78, z); B(seat, 0.45, 0.12, 0.45, x, 0.96, z); B(seat, 0.45, 0.6, 0.08, x, 1.3, z - 0.2); };
-  for (const z of [-5.3, -4.5, -3.7, -3.0, -1.1, -0.3, 0.5, 1.3, 3.4, 4.2]) seatAt(HW - 0.45, z);
-  for (const z of [-5.3, -4.5, -0.6, 0.2, 4.3]) seatAt(-HW + 0.45, z);
+  B(floor, 2.4, 0.08, 12.1, 0, 0.58, 0); B(floor, 2.2, 0.6, 0.5, 0, 1.0, L - 0.75);   // driver's dash (the centre screen, wheel, cluster and pedals are built in makeCab)
+  // TYRE GUARDS: a solid housing over every wheel so no tyre is ever seen from inside (kept clear of the door openings); the seats above a guard sit on top of it
+  const GUARD_TOP = 1.06, doorGaps = [[-3.25, -1.75], [1.75, 3.25]];
+  const guardZ = [];
+  for (const sg of [1, -1]) for (const zc of [4.3, -3.3]) {
+    let a = zc - 0.82, b = zc + 0.82;
+    if (sg < 0) for (const [g0, g1] of doorGaps) if (b > g0 && a < g1) { if (zc < (g0 + g1) / 2) b = g0; else a = g1; }
+    B(floor, 0.40, GUARD_TOP - 0.62, b - a, sg * 0.96, (GUARD_TOP + 0.62) / 2, (a + b) / 2);
+    B(dark, 0.40, 0.02, b - a, sg * 0.96, GUARD_TOP + 0.01, (a + b) / 2);            // dark rubber top
+    guardZ.push([sg, a, b]);
+  }
+  const onGuard = (sg, z) => guardZ.some(([g, a, b]) => g === sg && z + 0.225 > a && z - 0.225 < b && Math.abs(z - (a + b) / 2) < (b - a) / 2 + 0.1);
+  const seatAt = (x, z, dy = 0) => { B(seat, 0.45, 0.3, 0.45, x, 0.78 + dy, z); B(seat, 0.45, 0.12, 0.45, x, 0.96 + dy, z); B(seat, 0.45, 0.6, 0.08, x, 1.3 + dy, z - 0.2); };
+  for (const z of [-5.3, -4.5, -3.7, -3.0, -1.1, -0.3, 0.5, 1.3, 3.4, 4.2]) seatAt(HW - 0.45, z, onGuard(1, z) ? 0.42 : 0);
+  for (const z of [-5.3, -4.5, -0.6, 0.2, 4.3]) seatAt(-HW + 0.45, z, onGuard(-1, z) ? 0.42 : 0);
   seatAt(0.5, L - 1.7);
   for (const [x, z] of [[-0.6, 3.3], [-0.6, -3.3], [0.1, 0.0], [0.6, 3.3], [0.6, -3.3]]) B(chrome, 0.05, 2.45, 0.05, x, 1.8, z);
   B(chrome, 0.05, 0.05, 11.2, 0.0, 2.8, 0);
@@ -122,7 +133,136 @@ function sharedParts() {
     signFront: new THREE.PlaneGeometry(2.2, 0.41), signSide: new THREE.PlaneGeometry(2.0, 0.37),
     lampGeo: new THREE.BoxGeometry(0.42, 0.18, 0.06)
   };
+  const cm = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.05, ...o });
+  SHARED.cab = {
+    cyl: (() => { const g = new THREE.CylinderGeometry(1, 1, 1, 10); g.translate(0, 0.5, 0); return g; })(),
+    sph: new THREE.SphereGeometry(1, 14, 10), box: new THREE.BoxGeometry(1, 1, 1),
+    torso: new THREE.CapsuleGeometry(0.17, 0.3, 4, 12), rim: new THREE.TorusGeometry(0.21, 0.022, 10, 40),
+    hair: new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    skin: cm(0x7a5039, { roughness: 0.55 }), shirt: cm(0xd9e3ef), trousers: cm(0x1f2733), shoe: cm(0x0a0a0b, { roughness: 0.5 }), hair_m: cm(0x070606),
+    wheelDark: cm(0x040405, { roughness: 0.55 }), mark: cm(0x6a707a), plastic: cm(0x101317, { roughness: 0.4 }), rubber: cm(0x0b0c0e, { roughness: 0.9 }), metal: cm(0x9aa1a8, { roughness: 0.35, metalness: 0.8 }),
+    idle: new THREE.MeshBasicMaterial({ color: 0x03070a, toneMapped: false })
+  };
   return SHARED;
+}
+
+// ---------------------------------------------------------------- the driver's cab: dark steering wheel that really steers, speedometer + rev counter that read the real speed,
+// a centre map screen (heading up), brake + accelerator pedals that move, and a human driver whose hands follow the wheel and whose right foot works the pedals
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
+function ik2(A, C, l1, l2, pole, out) {                      // middle joint (elbow / knee) of a two-bone limb reaching from A to C
+  _a.subVectors(C, A); let d = _a.length(); if (d < 1e-4) return out.copy(A);
+  d = Math.min(d, l1 + l2 - 1e-3); _a.normalize();
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  _b.copy(pole).addScaledVector(_a, -pole.dot(_a)); if (_b.lengthSq() < 1e-6) _b.set(0, 1, 0); _b.normalize();
+  return out.copy(A).addScaledVector(_a, along).addScaledVector(_b, h);
+}
+function setLimb(mesh, A, B) { _c.subVectors(B, A); const len = _c.length() || 1e-4; mesh.position.copy(A); mesh.scale.y = len; mesh.quaternion.setFromUnitVectors(_Y, _c.divideScalar(len)); }
+function dialFace(max, step, minor, title, redFrom = 1e9) {  // one lit dial drawn on a canvas (same look as the cars' instrument cluster)
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 512; const c = cv.getContext('2d'), cx = 256, cy = 256, r = 230;
+  const bg = c.createRadialGradient(cx, cy, 20, cx, cy, r + 20); bg.addColorStop(0, 'rgba(24,78,112,0.75)'); bg.addColorStop(0.8, 'rgba(10,30,46,0.9)'); bg.addColorStop(1, 'rgba(4,10,16,0.97)');
+  c.fillStyle = '#02050a'; c.fillRect(0, 0, 512, 512); c.fillStyle = bg; c.beginPath(); c.arc(cx, cy, r + 14, 0, 7); c.fill();
+  c.strokeStyle = '#8eeaff'; c.lineWidth = 5; c.shadowColor = '#46d4ff'; c.shadowBlur = 14; c.beginPath(); c.arc(cx, cy, r + 14, 0, 7); c.stroke();
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (let v = 0; v <= max + 1e-6; v += minor) {
+    const major = Math.abs(v / step - Math.round(v / step)) < 1e-3, a = (v / max * 270 - 135) * Math.PI / 180, red = v >= redFrom, r0 = r - (major ? 34 : 16);
+    c.strokeStyle = red ? '#ff6a58' : '#eafcff'; c.lineWidth = major ? 7 : 3.5; c.shadowBlur = 8;
+    c.beginPath(); c.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); c.lineTo(cx + Math.sin(a) * (r - 4), cy - Math.cos(a) * (r - 4)); c.stroke();
+    if (major) { c.font = 'bold 44px "Segoe UI", Arial, sans-serif'; c.fillStyle = red ? '#ffb0a4' : '#f4fdff'; c.fillText(String(Math.round(v)), cx + Math.sin(a) * (r - 66), cy - Math.cos(a) * (r - 66)); }
+  }
+  c.shadowBlur = 10; c.fillStyle = '#9eeeff'; c.font = 'bold 34px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + 118);
+  const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+const CAB_DIAL_MAX = 60;                                     // km/h at the end of the speedometer scale
+function makeCab(P, scale) {
+  const C = P.cab, g = new THREE.Group(); g.scale.setScalar(scale); g.name = 'cab';
+  const X0 = 0.5 * BUS_WIDE;                                  // the driver's centre line (the driver's seat is at model x = 0.5)
+  const mesh = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, parent = g) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); parent.add(m); return m; };
+  const limb = (mat, r) => { const m = new THREE.Mesh(C.cyl, mat); m.scale.set(r, 1, r); g.add(m); return m; };
+  const joint = (mat, r) => mesh(C.sph, mat, 0, 0, 0, r, r, r);
+  // ---- steering wheel: flat bus-style, tilted 40 degrees from horizontal, VERY DARK
+  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.52, 3.98);
+  const yA = new THREE.Vector3(0, Math.cos(wa), Math.sin(wa)), zA = new THREE.Vector3(0, Math.sin(wa), -Math.cos(wa)), xA = new THREE.Vector3().crossVectors(yA, zA);
+  const wq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA));
+  const wheel = new THREE.Group(); wheel.position.copy(wc); wheel.quaternion.copy(wq); g.add(wheel);
+  const spin = new THREE.Group(); wheel.add(spin);
+  mesh(C.rim, C.wheelDark, 0, 0, 0, 1, 1, 1, spin);
+  const hubM = mesh(C.cyl, C.wheelDark, 0, 0, -0.03, 0.055, 0.06, 0.055, spin); hubM.rotation.x = Math.PI / 2;
+  mesh(C.box, C.wheelDark, 0, 0, 0, 0.42, 0.034, 0.026, spin); mesh(C.box, C.wheelDark, 0, -0.105, 0, 0.034, 0.21, 0.026, spin);
+  mesh(C.box, C.mark, 0, 0.21, 0, 0.026, 0.04, 0.034, spin);                          // a faint 12 o'clock mark so the turning can be seen
+  const colTop = wc.clone().addScaledVector(zA, -0.02), colBot = new THREE.Vector3(X0, 1.2, 4.33);
+  const col = limb(C.wheelDark, 0.034); setLimb(col, colTop, colBot);
+  // ---- instrument cluster above the dash in front of the driver: rev counter (left) + SPEEDOMETER (right) + digital km/h
+  const pod = new THREE.Group(); pod.position.set(X0, 1.5, 4.3); pod.rotation.x = 0.3; pod.scale.setScalar(0.9); g.add(pod);
+  mesh(C.box, C.plastic, 0, -0.02, 0.012, 0.50, 0.26, 0.02, pod);
+  const tachFace = new THREE.MeshBasicMaterial({ map: P.cabTach || (P.cabTach = dialFace(4, 1, 0.5, 'x1000 rpm', 3.2)), toneMapped: false });
+  const speedFace = new THREE.MeshBasicMaterial({ map: P.cabSpeed || (P.cabSpeed = dialFace(CAB_DIAL_MAX, 10, 5, 'km/h')), toneMapped: false });
+  const DX = 0.125, DR = 0.082;
+  for (const [x, m] of [[DX, tachFace], [-DX, speedFace]]) { const f = mesh(new THREE.PlaneGeometry(DR * 2, DR * 2), m, x, 0, -0.0, 1, 1, 1, pod); f.rotation.y = Math.PI; }
+  const needleGeo = new THREE.BoxGeometry(0.008, 0.075, 0.004); needleGeo.translate(0, 0.0375, 0);
+  const nMat = new THREE.MeshBasicMaterial({ color: 0xff5a36, toneMapped: false });
+  const tachN = mesh(needleGeo, nMat, DX, 0, -0.006, 1, 1, 1, pod), speedN = mesh(needleGeo, nMat, -DX, 0, -0.006, 1, 1, 1, pod);
+  const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; const dctx = dcv.getContext('2d');
+  const dtex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) dtex.colorSpace = THREE.SRGBColorSpace;
+  const dig = mesh(new THREE.PlaneGeometry(0.13, 0.049), new THREE.MeshBasicMaterial({ map: dtex, toneMapped: false }), 0, -0.1, -0.006, 1, 1, 1, pod); dig.rotation.y = Math.PI;
+  // ---- the centre screen: in the middle of the dashboard, turned towards the driver and the passengers; shows the city map with the bus's live position, heading up
+  const mon = new THREE.Group(); mon.position.set(0, 1.58, 4.4); mon.rotation.x = 0.18; g.add(mon);
+  mesh(C.box, C.plastic, 0, 0, 0.02, 0.46, 0.33, 0.04, mon);
+  const screen = mesh(new THREE.PlaneGeometry(0.42, 0.284), C.idle, 0, 0, -0.002, 1, 1, 1, mon); screen.rotation.y = Math.PI;
+  mesh(C.cyl, C.plastic, 0, -0.38, 0.02, 0.03, 0.22, 0.03, mon).position.y = -0.31;
+  // ---- pedals on the floor: brake (centre, wide) and accelerator (right of it, tall organ pad)
+  const mkPedal = (x, z, w, h) => { const pv = new THREE.Group(); pv.position.set(x, 0.66, z); g.add(pv); mesh(C.box, C.rubber, 0, 0.15, 0, w, h, 0.024, pv); mesh(C.box, C.metal, 0, 0.04, 0.0, 0.03, 0.08, 0.02, pv); return pv; };
+  const accP = mkPedal(X0 - 0.25, 4.14, 0.085, 0.22), brkP = mkPedal(X0 - 0.04, 4.12, 0.16, 0.1);
+  const dead = mesh(C.box, C.rubber, X0 + 0.27, 0.7, 4.0, 0.15, 0.02, 0.2); dead.rotation.x = -0.45;
+  // ---- the driver
+  const sk = C.skin, hip = new THREE.Vector3(X0, 1.13, 3.76);
+  mesh(C.box, C.trousers, X0, 1.12, 3.76, 0.36, 0.15, 0.27);                                                   // pelvis
+  const torso = mesh(C.torso, C.shirt, X0, 1.43, 3.71, 1.1, 1, 0.66); torso.rotation.x = 0.1;                     // chest and belly
+  const SH = [new THREE.Vector3(X0 + 0.2, 1.65, 3.69), new THREE.Vector3(X0 - 0.2, 1.65, 3.69)];                  // [left (+x), right (-x)] shoulders
+  for (const v of SH) mesh(C.sph, C.shirt, v.x, v.y, v.z, 0.075, 0.075, 0.075);
+  mesh(C.cyl, sk, X0, 1.71, 3.7, 0.048, 0.09, 0.048);                                                          // neck
+  const head = new THREE.Group(); head.position.set(X0, 1.87, 3.72); g.add(head);
+  mesh(C.sph, sk, 0, 0, 0, 0.1, 0.12, 0.115, head);
+  mesh(C.hair, C.hair_m, 0, 0.012, -0.012, 0.108, 0.112, 0.122, head);                                            // short hair
+  for (const sx of [-1, 1]) { mesh(C.sph, C.hair_m, sx * 0.04, 0.025, 0.105, 0.014, 0.014, 0.014, head); mesh(C.sph, sk, sx * 0.105, -0.005, -0.005, 0.02, 0.03, 0.02, head); }   // eyes, ears
+  mesh(C.sph, sk, 0, -0.025, 0.112, 0.022, 0.026, 0.024, head);                                                  // nose
+  const arm = [0, 1].map(() => ({ up: limb(C.shirt, 0.045), lo: limb(C.shirt, 0.038), el: joint(C.shirt, 0.045), hand: joint(sk, 0.04) }));
+  const leg = [0, 1].map(() => ({ up: limb(C.trousers, 0.075), lo: limb(C.trousers, 0.06), kn: joint(C.trousers, 0.075), foot: mesh(C.box, C.shoe, 0, 0, 0, 0.1, 0.075, 0.25) }));
+  const HIPS = [new THREE.Vector3(X0 + 0.1, 1.12, 3.76), new THREE.Vector3(X0 - 0.1, 1.12, 3.76)];
+  // ---- per-frame state + the animation
+  const E = new THREE.Vector3(), H = new THREE.Vector3(), K = new THREE.Vector3(), AN = new THREE.Vector3(), A2 = new THREE.Vector3(), P1 = new THREE.Vector3(), P2 = new THREE.Vector3();
+  const poleArm = [new THREE.Vector3(0.6, -1, -0.2), new THREE.Vector3(-0.6, -1, -0.2)], poleLeg = new THREE.Vector3(0, 1, 0.25);
+  const S = { steerS: 0, kmh: 0, thr: 0, brk: 0, fb: 0, shown: -1, wheelAng: 0 }, RIM = 0.21, PHI = 62 * Math.PI / 180;
+  const padAt = (pv, out) => { const r = pv.rotation.x; return out.set(pv.position.x, pv.position.y + 0.15 * Math.cos(r), pv.position.z + 0.15 * Math.sin(r)); };
+  function update(dt, steer, kmhT, thrT, brkT) {
+    S.steerS = steer;                                                                       // already smoothed by the bus (the front wheels use the same value)
+    S.wheelAng = Math.max(-2.6, Math.min(2.6, S.steerS * 6.5));                             // the wheel turns about 6.5 times the front wheels' angle, like a real one
+    spin.rotation.z = S.wheelAng;
+    head.rotation.y = Math.max(-0.5, Math.min(0.5, S.steerS * 1.2));                       // looks where the bus is turning
+    S.kmh += (kmhT - S.kmh) * Math.min(1, dt * 10); S.thr += (thrT - S.thr) * Math.min(1, dt * 8); S.brk += (brkT - S.brk) * Math.min(1, dt * 10);
+    speedN.rotation.z = (Math.min(1, S.kmh / CAB_DIAL_MAX) * 270 - 135) * Math.PI / 180;     // clockwise as seen by the driver
+    const gear = Math.min(2, Math.floor(S.kmh / 20)), f = Math.min(1, (S.kmh - gear * 20) / 20), rpm = Math.max(0.7, Math.min(3.9, 0.8 + gear * 0.15 + f * 1.4 + S.thr * 0.5));
+    tachN.rotation.z = (Math.min(1, rpm / 4) * 270 - 135) * Math.PI / 180;
+    const sh = Math.round(S.kmh);
+    if (sh !== S.shown) { S.shown = sh; dctx.fillStyle = '#02050a'; dctx.fillRect(0, 0, 128, 48); dctx.shadowColor = '#46d4ff'; dctx.shadowBlur = 8; dctx.fillStyle = '#b4f2ff'; dctx.font = 'bold 24px sans-serif'; dctx.textAlign = 'center'; dctx.textBaseline = 'middle'; dctx.fillText(sh + ' km/h', 64, 24); dtex.needsUpdate = true; }
+    accP.rotation.x = 0.5 + 0.4 * S.thr; brkP.rotation.x = 0.5 + 0.4 * S.brk;
+    // hands on the rim (10 and 2 o'clock, turning with the wheel); arms reach them with a bent elbow
+    for (let i = 0; i < 2; i++) {
+      const sg = i === 0 ? -1 : 1, lx = sg * RIM * Math.sin(PHI), ly = RIM * Math.cos(PHI), ca = Math.cos(S.wheelAng), sa = Math.sin(S.wheelAng);
+      H.set(lx * ca - ly * sa, lx * sa + ly * ca, 0).applyQuaternion(wq).add(wc);
+      ik2(SH[i], H, 0.29, 0.27, poleArm[i], E); const a = arm[i];
+      setLimb(a.up, SH[i], E); setLimb(a.lo, E, H); a.el.position.copy(E); a.hand.position.copy(H);
+    }
+    // right foot goes to whichever pedal is needed (lifts a little between them); left foot rests on the footrest
+    if (brkT > 0.05) S.fb += (1 - S.fb) * Math.min(1, dt * 6); else if (thrT > 0.05) S.fb += (0 - S.fb) * Math.min(1, dt * 6);
+    padAt(accP, P1); padAt(brkP, P2); AN.lerpVectors(P1, P2, S.fb); AN.y += Math.sin(S.fb * Math.PI) * 0.07 + 0.045; AN.z -= 0.035;
+    A2.set(X0 + 0.27, 0.8, 3.98);
+    for (let i = 0; i < 2; i++) {
+      const T = i === 1 ? AN : A2, l = leg[i];
+      ik2(HIPS[i], T, 0.41, 0.41, poleLeg, K); setLimb(l.up, HIPS[i], K); setLimb(l.lo, K, T); l.kn.position.copy(K);
+      l.foot.position.set(T.x, T.y - 0.02, T.z + 0.07); l.foot.rotation.x = i === 1 ? 0.15 + 0.4 * (S.fb ? S.brk : S.thr) : 0.3;
+    }
+  }
+  return { group: g, update, screen };
 }
 
 function boardTexture(number, street) {   // electronic board: black, white glowing letters. Number stays, the street name changes.
@@ -169,8 +309,9 @@ function makeBusObject(scale) {
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xcfd6dd, toneMapped: false });
   for (const sg of [-1, 1]) { const l = new THREE.Mesh(P.lampGeo, lampMat); l.position.set(sg * 0.88, 0.85, 6.44); model.add(l); }
   const rig = makeLampRig(model, { headX: 0.88, headY: 0.85, headZ: 6.45, tailX: 0.95, tailY: 0.95, tailZ: -6.45, sigX: 1.14, sigFY: 1.05, sigFZ: 6.42, sigRY: 1.2, sigRZ: -6.42, tailBoxes: true, revX: 0.75, revY: 0.7 });
+  const cab = makeCab(P, scale); root.add(cab.group);
   root.visible = false;
-  return { root, model, bodyMesh, bodyHigh, whiteMesh, wheels, doors, signs, signMat, rig, lampMat, route: null, key: null, spin: 0, doorOpen: -1 };
+  return { root, model, bodyMesh, bodyHigh, whiteMesh, wheels, doors, signs, signMat, rig, lampMat, cab, steerS: 0, route: null, key: null, spin: 0, doorOpen: -1 };
 }
 
 // ---------------------------------------------------------------- the system
@@ -192,6 +333,12 @@ export function createBusSystem(ctx) {
   const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl };
   const tmpA = {}, tmpB = {}, tmpC = {}, tmpP = {};
   const group = new THREE.Group(); group.name = 'brt-buses'; scene.add(group);
+  const PS = sharedParts();
+  const cabMap = (() => {                                                  // the centre screen's picture (one canvas, shown on the screen of the bus the local player is in)
+    const cv = document.createElement('canvas'); cv.width = 420; cv.height = 284; const c = cv.getContext('2d');
+    const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return { cv, c, t, mat: new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), at: 0 };
+  })();
   let started = false, planning = null;
 
   // ---- building the routes from the saved network data (one small simulation per route, spread over many frames so the game never stutters)
@@ -280,14 +427,28 @@ export function createBusSystem(ctx) {
       let b = active.get(key);
       if (!b) {
         b = acquire(); b.key = key; b.route = c.route; active.set(key, b);
-        b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1;
+        b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1; b.fresh = true;
       }
       const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
-      for (const w of b.wheels) { w.spin.rotation.x = b.spin; w.pivot.rotation.y = w.steer ? o.steer : 0; }
+      if (b.fresh) { b.steerS = o.steer; b.fresh = false; }
+      b.steerS += (o.steer - b.steerS) * Math.min(1, dt * 7);          // the front wheels, the steering wheel and the driver all use this smoothed angle
+      for (const w of b.wheels) { w.spin.rotation.x = b.spin; w.pivot.rotation.y = w.steer ? b.steerS : 0; }
+      const isRider = key === riderKey;
+      if (isRider || c.d2 < 90 * 90) {                                  // the cab is animated for the bus you are in and the ones close by
+        const v = st.v, acc = st.accel || 0, dyx = dyns.get(dk(c.route, c.m));
+        let brk = 0, thr = 0;                                           // pedals: brake while slowing / stopped, accelerator while speeding up or cruising
+        if (dyx && (dyx.brk > 0 || dyx.rate < 0.2 || dyx.state === 'brake')) brk = 0.85;
+        if (acc < -0.4) brk = Math.max(brk, Math.min(1, 0.25 - acc / 4));
+        if (v < 0.3) brk = Math.max(brk, 0.6);
+        if (brk === 0) thr = acc > 0.3 ? Math.min(1, 0.35 + acc / 3) : (v > 0.8 ? 0.22 + Math.min(0.15, v / 120) : 0);
+        b.cab.update(dt, b.steerS, v * 1.125, thr, brk);                // speedometer: 1 world unit = 0.31 m, so km/h = units/s x 1.125 (same as the cars)
+        const scr = isRider ? cabMap.mat : PS.cab.idle; if (b.cab.screen.material !== scr) b.cab.screen.material = scr;
+        if (isRider && t >= cabMap.at && ctx.drawCabMap) { cabMap.at = t + 0.05; ctx.drawCabMap(cabMap.c, cabMap.cv.width, cabMap.cv.height, { x: o.x, z: o.z, yaw: o.yaw, kmh: v * 1.125, routeId: c.route.id, m: c.m }); cabMap.t.needsUpdate = true; }
+      }
       const outbound = c.route.turnRel === null || c.route.turnRel === undefined || o.s < c.route.turnRel, tex = c.route.boards[outbound ? boardIdx : 1 - boardIdx];
       if (b.signMat.map !== tex) { b.signMat.map = tex; b.signMat.needsUpdate = true; }
       const f = doorFraction(st);

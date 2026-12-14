@@ -5235,6 +5235,62 @@ pumpChunks(0, 30);       // first jobs immediately, the rest are spread across f
 setDay();
 updateCamera();
 // ---- BRT buses: planned in the background (a few ms per frame), then drawn for every player from the shared clock
+// ---- the bus driver's centre screen: the city map round the bus, turned so the way the bus is heading is always UP, with this line's route, its stops and the bus's live position
+const cabRouteCache = new Map();
+function cabRouteInfo(routeId) {
+  let r = cabRouteCache.get(routeId);
+  if (!r) {
+    const line = busSysRef.transitLines().find(l => l.id === routeId), col = line ? line.color : 0x3b82f6;
+    r = { path: busSysRef.routePath(routeId, 0, 0, 24), color: typeof col === 'number' ? '#' + col.toString(16).padStart(6, '0') : String(col), stops: line ? line.stops : [] };
+    cabRouteCache.set(routeId, r);
+  }
+  return r;
+}
+function drawCabMap(c, W, H, p) {
+  const S = 0.78, ax = W / 2, ay = H * 0.72, R = 480, ri = cabRouteInfo(p.routeId);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.setLineDash([]); c.globalAlpha = 1;
+  c.fillStyle = '#0e151c'; c.fillRect(0, 0, W, H);
+  c.save(); c.translate(ax, ay); c.rotate(p.yaw + Math.PI); c.scale(S, S); c.translate(-p.x, -p.z);   // the bus is at the anchor, its heading points up the screen
+  const x0 = p.x - R, x1 = p.x + R, z0 = p.z - R, z1 = p.z + R;
+  const kx0 = Math.max(-24, Math.ceil(x0 / ROAD_SPACING)), kx1 = Math.min(24, Math.floor(x1 / ROAD_SPACING)), kz0 = Math.max(-24, Math.ceil(z0 / ROAD_SPACING)), kz1 = Math.min(24, Math.floor(z1 / ROAD_SPACING));
+  for (const pass of [0, 1]) {                                                                  // 0: road edges, 1: road surface
+    c.fillStyle = pass ? '#2c3640' : '#52606c'; const e = pass ? 0 : 2.5 / S;
+    for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('x', k, z0, z1)) c.fillRect(g - AVE_HALF - e, a - e, 2 * AVE_HALF + 2 * e, b - a + 2 * e); }
+    for (let k = kz0; k <= kz1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('z', k, x0, x1)) c.fillRect(a - e, g - AVE_HALF - e, b - a + 2 * e, 2 * AVE_HALF + 2 * e); }
+  }
+  c.strokeStyle = 'rgba(190,200,210,.35)'; c.lineWidth = 1.4 / S;                                // road centre lines
+  for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('x', k, z0, z1)) { c.beginPath(); c.moveTo(g, a); c.lineTo(g, b); c.stroke(); } }
+  for (let k = kz0; k <= kz1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('z', k, x0, x1)) { c.beginPath(); c.moveTo(a, g); c.lineTo(b, g); c.stroke(); } }
+  const path = ri.path;                                                                        // this line's whole route
+  if (path.length > 1) {
+    c.lineCap = c.lineJoin = 'round'; c.strokeStyle = ri.color; c.globalAlpha = 0.95; c.lineWidth = 9; c.beginPath(); let pen = false;
+    for (const [x, z] of path) { if (Math.abs(x - p.x) > R || Math.abs(z - p.z) > R) { pen = false; continue; } if (pen) c.lineTo(x, z); else { c.moveTo(x, z); pen = true; } }
+    c.stroke(); c.globalAlpha = 1;
+  }
+  const nx = busSysRef.nextStop(p.routeId, p.m);
+  ri.stops.forEach((s, i) => {
+    if (Math.abs(s.x - p.x) > R || Math.abs(s.z - p.z) > R) return;
+    const next = nx && nx.nextIndex === i;
+    c.fillStyle = next ? '#35e07a' : '#ffffff'; c.strokeStyle = '#0e151c'; c.lineWidth = 2.5; c.beginPath(); c.arc(s.x, s.z, next ? 12 : 7.5, 0, 6.283); c.fill(); c.stroke();
+  });
+  c.restore();
+  // the bus itself (always at the anchor, pointing up) with a soft ring
+  c.fillStyle = 'rgba(80,170,255,.18)'; c.beginPath(); c.arc(ax, ay, 24, 0, 6.283); c.fill();
+  c.fillStyle = '#ffffff'; c.strokeStyle = '#0b66d9'; c.lineWidth = 3; c.beginPath(); c.moveTo(ax, ay - 17); c.lineTo(ax + 11, ay + 12); c.lineTo(ax, ay + 6); c.lineTo(ax - 11, ay + 12); c.closePath(); c.fill(); c.stroke();
+  // compass: N turns round as the bus turns
+  const a = p.yaw + Math.PI, cx = W - 30, cy = 30;
+  c.fillStyle = 'rgba(8,14,20,.8)'; c.beginPath(); c.arc(cx, cy, 20, 0, 6.283); c.fill(); c.strokeStyle = 'rgba(255,255,255,.4)'; c.lineWidth = 1.5; c.stroke();
+  c.fillStyle = '#ff5a4f'; c.font = 'bold 15px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('N', cx + Math.sin(a) * 11, cy - Math.cos(a) * 11);
+  // top bar: line + next stop + time to it
+  c.fillStyle = 'rgba(8,14,20,.82)'; c.fillRect(0, 0, W - 62, 44);
+  c.fillStyle = ri.color; c.fillRect(0, 0, 8, 44);
+  c.fillStyle = '#ffffff'; c.textAlign = 'left'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText('BUS ' + p.routeId, 18, 14);
+  if (nx) {
+    const nm = brtStopName(nx.next); c.font = '600 15px system-ui, sans-serif'; c.fillStyle = '#9eeeff';
+    let t = 'Next: ' + nm; while (c.measureText(t).width > W - 150 && t.length > 8) t = t.slice(0, -2); c.fillText(t + (t.length < ('Next: ' + nm).length ? '…' : ''), 18, 33);
+    c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s', W - 70, 14);
+  }
+}
 function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars
   if (!ride) {
     if (activeVehicle) { if (obbVsObb(o, { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y }, 0)) return true; }
@@ -5249,6 +5305,7 @@ const busSystem = createBusSystem({
   scene, now: () => tilFrameT, player, IS_MOBILE, VEHICLE_SCALE,
   selfUid: () => String(mp?.uid?.() ?? window.tilGetUserId?.() ?? ''),
   blockedBy: o => busBlockedBy(o),   // is a walker / car in this box? (the bus brakes, goes round, pushes)
+  drawCabMap: (c, W, H, p) => drawCabMap(c, W, H, p),   // the driver's centre screen: city map, heading up
   isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
