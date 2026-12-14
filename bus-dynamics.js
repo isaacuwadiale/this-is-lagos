@@ -120,9 +120,9 @@ export function stepDyn(d, dt, env) {
   const err = rateT - d.rate, lim = (err < 0 ? D.BRAKE : D.ACCEL) * dt, k = Math.min(1, dt * 6);
   d.rate += clamp(err * k, -lim, lim);                                   // eased: slows its change as it nears the target, no jerk at start or end
   if (Math.abs(rateT - d.rate) < 0.004) d.rate = rateT;
-  // A queued/held bus must be genuinely stationary. Remove the tiny residual timetable
-  // motion that otherwise causes visible micro-jitter while waiting for traffic to clear.
-  if (d.hold || d.wait) d.rate = 0;
+  // A queued bus must settle to an exact zero rate. Leaving a tiny residual can
+  // make the timetable pose creep by fractions of a unit while it waits.
+  if (rateT === 0 && d.rate < 0.015) d.rate = 0;
   d.brk = rateT < d.rate - 0.03 ? 0.35 : Math.max(0, (d.brk || 0) - dt);   // brake lights stay on a moment: they never flicker
   d.delay = Math.max(0, d.delay + (1 - d.rate) * dt);
   const ds = (env.vt || 0) * d.rate * dt, fwd = Math.max(0, ds);            // distance rolled forward this frame
