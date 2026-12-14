@@ -259,7 +259,8 @@ function dialFace(max, step, minor, title, redFrom = 1e9) {  // one lit dial dra
   c.shadowBlur = 10; c.fillStyle = '#9eeeff'; c.font = 'bold 34px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + 118);
   const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
-const SEAT_LIFT = 0.26;                                  // lower, more natural seat height; the seat cushion stays above the lowered floor
+const SEAT_LIFT = 0.26;
+const SEAT_OFFSET = SEAT_LIFT - 0.18;                   // lower the cushion and driver together while keeping the seat pedestal on the floor
 const CAB_DIAL_MAX = 60;                                     // km/h at the end of the speedometer scale
 function makeCab(P, scale) {
   const C = P.cab, g = new THREE.Group(); g.scale.setScalar(scale); g.name = 'cab';
@@ -268,7 +269,7 @@ function makeCab(P, scale) {
   const limb = (mat, r) => { const m = new THREE.Mesh(C.cyl, mat); m.scale.set(r, 1, r); g.add(m); return m; };
   const joint = (mat, r) => mesh(C.sph, mat, 0, 0, 0, r, r, r);
   // ---- steering wheel: flat bus-style, tilted 40 degrees from horizontal, VERY DARK
-  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.48 + SEAT_LIFT, 4.06);
+  const wa = 50 * Math.PI / 180, wc = new THREE.Vector3(X0, 1.48, 4.06);
   const yA = new THREE.Vector3(0, Math.cos(wa), Math.sin(wa)), zA = new THREE.Vector3(0, Math.sin(wa), -Math.cos(wa)), xA = new THREE.Vector3().crossVectors(yA, zA);
   const wq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA));
   const wheel = new THREE.Group(); wheel.position.copy(wc); wheel.quaternion.copy(wq); g.add(wheel);
@@ -302,24 +303,24 @@ function makeCab(P, scale) {
   const accP = mkPedal(X0 - 0.25, 4.04, 0.085, 0.22), brkP = mkPedal(X0 - 0.04, 4.02, 0.16, 0.1);
   mesh(C.box, C.rubber, X0 + 0.18, 0.576, 3.92, 0.17, 0.008, 0.26);                                           // rubber footrest mat on the floor: the left foot stands flat on it
   const SEAT_Z = 3.22;                                                                                           // the driver's seat (cushion, tilted backrest, headrest, pedestal)
-  mesh(C.box, C.seat, X0, 1.13 + SEAT_LIFT, SEAT_Z + 0.05, 0.58, 0.12, 0.64); mesh(C.box, C.seat, X0, 0.89 + SEAT_LIFT / 2, SEAT_Z, 0.3, 0.48 + SEAT_LIFT, 0.3);   // (the pedestal grows with the lift, it still stands on the floor)
-  mesh(C.box, C.seat, X0, 1.67 + SEAT_LIFT, SEAT_Z - 0.3, 0.58, 0.95, 0.1).rotation.x = -0.1; mesh(C.box, C.seat, X0, 2.24 + SEAT_LIFT, SEAT_Z - 0.36, 0.3, 0.18, 0.09);
+  mesh(C.box, C.seat, X0, 1.13 + SEAT_OFFSET, SEAT_Z + 0.05, 0.58, 0.12, 0.64); mesh(C.box, C.seat, X0, 0.89 + SEAT_OFFSET / 2, SEAT_Z, 0.3, 0.48 + SEAT_OFFSET, 0.3);   // (the pedestal grows with the lift, it still stands on the floor)
+  mesh(C.box, C.seat, X0, 1.67 + SEAT_OFFSET, SEAT_Z - 0.3, 0.58, 0.95, 0.1).rotation.x = -0.1; mesh(C.box, C.seat, X0, 2.24 + SEAT_OFFSET, SEAT_Z - 0.36, 0.3, 0.18, 0.09);
   // ---- the driver (simple figure, used for far-away buses; the player's own character model replaces it close up - see attachDriver)
   const n0 = g.children.length;
-  const sk = C.skin, hip = new THREE.Vector3(X0, 1.24 + SEAT_LIFT, SEAT_Z + 0.26);
-  mesh(C.box, C.trousers, X0, 1.24 + SEAT_LIFT, SEAT_Z + 0.26, 0.36, 0.15, 0.27);                                                   // pelvis
-  const torso = mesh(C.torso, C.shirt, X0, 1.55 + SEAT_LIFT, SEAT_Z + 0.21, 1.1, 1, 0.66); torso.rotation.x = 0.1;                     // chest and belly
-  const SH = [new THREE.Vector3(X0 + 0.2, 1.77 + SEAT_LIFT, SEAT_Z + 0.19), new THREE.Vector3(X0 - 0.2, 1.77 + SEAT_LIFT, SEAT_Z + 0.19)];                  // [left (+x), right (-x)] shoulders
+  const sk = C.skin, hip = new THREE.Vector3(X0, 1.24 + SEAT_OFFSET, SEAT_Z + 0.26);
+  mesh(C.box, C.trousers, X0, 1.24 + SEAT_OFFSET, SEAT_Z + 0.26, 0.36, 0.15, 0.27);                                                   // pelvis
+  const torso = mesh(C.torso, C.shirt, X0, 1.55 + SEAT_OFFSET, SEAT_Z + 0.21, 1.1, 1, 0.66); torso.rotation.x = 0.1;                     // chest and belly
+  const SH = [new THREE.Vector3(X0 + 0.2, 1.77 + SEAT_OFFSET, SEAT_Z + 0.19), new THREE.Vector3(X0 - 0.2, 1.77 + SEAT_OFFSET, SEAT_Z + 0.19)];                  // [left (+x), right (-x)] shoulders
   for (const v of SH) mesh(C.sph, C.shirt, v.x, v.y, v.z, 0.075, 0.075, 0.075);
-  mesh(C.cyl, sk, X0, 1.83 + SEAT_LIFT, SEAT_Z + 0.20, 0.048, 0.09, 0.048);                                                          // neck
-  const head = new THREE.Group(); head.position.set(X0, 1.99 + SEAT_LIFT, SEAT_Z + 0.22); g.add(head);
+  mesh(C.cyl, sk, X0, 1.83 + SEAT_OFFSET, SEAT_Z + 0.20, 0.048, 0.09, 0.048);                                                          // neck
+  const head = new THREE.Group(); head.position.set(X0, 1.99 + SEAT_OFFSET, SEAT_Z + 0.22); g.add(head);
   mesh(C.sph, sk, 0, 0, 0, 0.1, 0.12, 0.115, head);
   mesh(C.hair, C.hair_m, 0, 0.012, -0.012, 0.108, 0.112, 0.122, head);                                            // short hair
   for (const sx of [-1, 1]) { mesh(C.sph, C.hair_m, sx * 0.04, 0.025, 0.105, 0.014, 0.014, 0.014, head); mesh(C.sph, sk, sx * 0.105, -0.005, -0.005, 0.02, 0.03, 0.02, head); }   // eyes, ears
   mesh(C.sph, sk, 0, -0.025, 0.112, 0.022, 0.026, 0.024, head);                                                  // nose
   const arm = [0, 1].map(() => ({ up: limb(C.shirt, 0.045), lo: limb(C.shirt, 0.038), el: joint(C.shirt, 0.045), hand: joint(sk, 0.04) }));
   const leg = [0, 1].map(() => ({ up: limb(C.trousers, 0.075), lo: limb(C.trousers, 0.06), kn: joint(C.trousers, 0.075), foot: mesh(C.box, C.shoe, 0, 0, 0, 0.1, 0.075, 0.25) }));
-  const HIPS = [new THREE.Vector3(X0 + 0.1, 1.24 + SEAT_LIFT, SEAT_Z + 0.26), new THREE.Vector3(X0 - 0.1, 1.24 + SEAT_LIFT, SEAT_Z + 0.26)];
+  const HIPS = [new THREE.Vector3(X0 + 0.1, 1.24 + SEAT_OFFSET, SEAT_Z + 0.26), new THREE.Vector3(X0 - 0.1, 1.24 + SEAT_OFFSET, SEAT_Z + 0.26)];
   const humanG = new THREE.Group(); for (const ch of g.children.slice(n0)) humanG.add(ch); g.add(humanG);
   // ---- per-frame state + the animation
   const PC = new THREE.Vector3(), FP = [new THREE.Vector3(), new THREE.Vector3()], E = new THREE.Vector3(), H = new THREE.Vector3(), K = new THREE.Vector3(), AN = new THREE.Vector3(), A2 = new THREE.Vector3(), P1 = new THREE.Vector3(), P2 = new THREE.Vector3();
@@ -360,7 +361,7 @@ function makeCab(P, scale) {
   // ---- the player's own character as the driver (a skinned model, posed on its bones): seated, hands on the wheel, right foot on the pedals
   let rig = null, holder = null;
   const HT = [new THREE.Vector3(), new THREE.Vector3()], FT = [new THREE.Vector3(), new THREE.Vector3()];
-  const hipTarget = new THREE.Vector3(X0, 1.28 + SEAT_LIFT, SEAT_Z + 0.26), DRIVER_H = 1.92;           // metres (bus scale) from head to foot
+  const hipTarget = new THREE.Vector3(X0, 1.28 + SEAT_OFFSET, SEAT_Z + 0.26), DRIVER_H = 1.92;           // metres (bus scale) from head to foot
   function attachDriver(model) {
     if (rig) return true;
     holder = new THREE.Group(); holder.add(model); g.add(holder); holder.scale.setScalar(1);   // makeDriverRig fits the seated character to the cockpit
