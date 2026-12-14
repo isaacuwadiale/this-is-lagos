@@ -164,7 +164,7 @@ const RIGS = [
 ];
 const _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3(), _d1 = new THREE.Vector3(), _d2 = new THREE.Vector3(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _inv = new THREE.Matrix4(), _cq = new THREE.Quaternion(), _cqi = new THREE.Quaternion(), _A = new THREE.Vector3(), _K = new THREE.Vector3(), _T = new THREE.Vector3(), _UP = new THREE.Vector3(0, 1, 0);
-function makeDriverRig(cab, holder, model, hipTarget) {
+function makeDriverRig(cab, holder, model, hipTarget, height) {
   const def = RIGS.find(d => model.getObjectByName(d.test)); if (!def) return null;
   const bone = n => model.getObjectByName(n);
   const root = bone(def.root), head = bone(def.head), sp = def.spine.map(bone), nk = def.neck.map(bone);
@@ -179,8 +179,14 @@ function makeDriverRig(cab, holder, model, hipTarget) {
     b.getWorldQuaternion(_q2); _q3.copy(_cq).multiply(_q1).multiply(_cqi).multiply(_q2);
     b.parent.getWorldQuaternion(_q1); b.quaternion.copy(_q1.invert().multiply(_q3)); b.updateMatrix(); b.updateMatrixWorld(true);
   };
+  // SIZE: measured from the skeleton as it is drawn (head bone to ankle bones, in bus units), then scaled so the driver is `height` tall in total.
+  // (head-to-ankle is 0.855 of a person's height). Nothing is assumed about the units of the model file.
+  frame(); holder.rotation.y = 0; holder.position.set(0, 0, 0); holder.scale.setScalar(1); holder.updateMatrixWorld(true);
+  { const fl = chains[0].leg.e, fr = chains[1].leg.e; posCab(head, _p1); const hy = _p1.y; posCab(fl, _p1); const ly = _p1.y; posCab(fr, _p1); const m = hy - (ly + _p1.y) / 2;
+    if (!(m > 1e-4) || !Number.isFinite(m)) return null;
+    holder.scale.setScalar(height * 0.855 / m); holder.updateMatrixWorld(true); }
   // which way does the model face? (towards +z is what the cab wants)
-  frame(); holder.rotation.y = 0; holder.position.set(0, 0, 0); holder.updateMatrixWorld(true);
+  frame(); holder.position.set(0, 0, 0); holder.updateMatrixWorld(true);
   posCab(chains[0].leg.e, _p1); const f0 = _p1.clone(); posCab(chains[0].leg.toe || chains[0].leg.e, _p1); if (chains[0].leg.toe && _p1.z < f0.z) { holder.rotation.y = Math.PI; holder.updateMatrixWorld(true); }
   // seat it: the pelvis goes onto the seat
   posCab(root, _p1); holder.position.add(_K.copy(hipTarget).sub(_p1)); holder.updateMatrixWorld(true);
@@ -316,11 +322,11 @@ function makeCab(P, scale) {
   // ---- the player's own character as the driver (a skinned model, posed on its bones): seated, hands on the wheel, right foot on the pedals
   let rig = null, holder = null;
   const HT = [new THREE.Vector3(), new THREE.Vector3()], FT = [new THREE.Vector3(), new THREE.Vector3()];
-  const hipTarget = new THREE.Vector3(X0, 1.18, 3.74), DRIVER_H = 1.78;
+  const hipTarget = new THREE.Vector3(X0, 1.18, 3.74), DRIVER_H = 1.6;           // metres (bus scale) from head to foot
   function attachDriver(model) {
     if (rig) return true;
-    holder = new THREE.Group(); holder.add(model); g.add(holder); holder.scale.setScalar(DRIVER_H / 2.35);   // the character model is 2.35 tall: scaled to a real-size person in this bus
-    const r = makeDriverRig(g, holder, model, hipTarget);
+    holder = new THREE.Group(); holder.add(model); g.add(holder); holder.scale.setScalar(1);   // the real size is measured from the skeleton in makeDriverRig (never assumed), so the driver is always DRIVER_H tall
+    const r = makeDriverRig(g, holder, model, hipTarget, DRIVER_H);
     if (!r) { g.remove(holder); holder = null; return false; }
     rig = r; humanG.visible = false; return true;
   }
