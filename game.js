@@ -2097,7 +2097,7 @@ function buildGrandGarage(f, box, group) {
 
 // A chunk is built in small jobs spread over frames, so no single frame does all the work.
 const taskQueue = [];
-const EXP = createExpansion({ scene, IS_MOBILE, usedNames: [...verticalStreetNames, ...horizontalStreetNames, ...extraStreetNames] });
+const EXP = createExpansion({ scene, IS_MOBILE, usedNames: [...verticalStreetNames, ...horizontalStreetNames, ...extraStreetNames], oldRoadLive: roadLive, oldRoadSpacing: ROAD_SPACING, oldRoadHalf: AVE_HALF });
 function buildChunkContent(cx, cz) {
   const key = chunkKey(cx, cz);
   if (loadedChunks.has(key)) return;
@@ -2247,6 +2247,9 @@ function unloadChunk(key) {
   const ch = loadedChunks.get(key);
   if (!ch) return;
   ch.dead = true;
+  // Drop unfinished jobs immediately. Otherwise queued closures keep unloaded
+  // chunks, their builders and geometry buffers alive while the player travels.
+  for (let i = taskQueue.length - 1; i >= 0; i--) if (taskQueue[i].entry === ch) taskQueue.splice(i, 1);
   EXP.unloadChunk(ch);
   scene.remove(ch.group);
   ch.group.traverse(o => { if (o.isInstancedMesh) { tlLampMeshes.delete(o); o.dispose(); } });   // frees instance buffers; shared geometry/materials stay

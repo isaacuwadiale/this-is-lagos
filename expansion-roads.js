@@ -39,17 +39,25 @@ export function buildRoads(st, net) {
       const a = all[q], b = all[q + 1], ya = Y0 + elev(a), yb = Y0 + elev(b), wa = hwAt(a), wb = hwAt(b);
       A.quad(pt(a, -wa, ya), pt(b, -wb, yb), pt(b, wb, yb), pt(a, wa, ya), [0, 1, 0], ASPH);
     }
-    // walkways + kerb line (grey, wide)
+    // walkways + kerb line (grey, wide). Stop the pedestrian strips before
+    // each boundary-collector crossing so no raised walkway spans a junction.
+    const boundaryCuts = [];
+    for (const bx of [-5350, 5350]) if (Math.abs(s.dx) > 1e-6) { const t = (bx - s.ax) / s.dx, z = s.az + s.dz * t; if (t > 0 && t < len && Math.abs(z) <= 5350) boundaryCuts.push(t); }
+    for (const bz of [-5350, 5350]) if (Math.abs(s.dz) > 1e-6) { const t = (bz - s.az) / s.dz, x = s.ax + s.dx * t; if (t > 0 && t < len && Math.abs(x) <= 5350) boundaryCuts.push(t); }
+    boundaryCuts.sort((a, b) => a - b);
+    const walkwayRanges = (a, b) => { const out = []; let cur = a; for (const cut of boundaryCuts) { const lo = Math.max(a, cut - 34), hi = Math.min(b, cut + 34); if (lo > cur + 1) out.push([cur, lo]); cur = Math.max(cur, hi); } if (b > cur + 1) out.push([cur, b]); return out; };
     for (const side of [1, -1]) {
       const tA = side > 0 ? s.trimA.l : s.trimA.r, tB = side > 0 ? s.trimB.r : s.trimB.l, a0 = tA, b0 = len - tB;
       if (b0 - a0 < 2) continue;
-      const st2 = steps(a0, b0, step);
-      for (let q = 0; q < st2.length - 1; q++) {
-        const a = st2[q], b = st2[q + 1], ea = elev(Math.max(0, a)), eb = elev(Math.min(len, b)), wa = hwAt(Math.max(0, a)), wb = hwAt(Math.min(len, b));
-        A.quad(pt(a, side * wa, YW + ea), pt(b, side * wb, YW + eb), pt(b, side * (wb + walk), YW + eb), pt(a, side * (wa + walk), YW + ea), [0, 1, 0], WALKC);
-        A.quad(pt(a, side * wa, YK + ea), pt(b, side * wb, YK + eb), pt(b, side * (wb + 1.3), YK + eb), pt(a, side * (wa + 1.3), YK + ea), [0, 1, 0], KERBC);
-        // kerb face
-        A.quad(pt(a, side * wa, YA + ea), pt(b, side * wb, YA + eb), pt(b, side * wb, YK + eb), pt(a, side * wa, YK + ea), [-side * nx, 0, -side * nz], KERBC);
+      for (const [wa0, wa1] of walkwayRanges(a0, b0)) {
+        const st2 = steps(wa0, wa1, step);
+        for (let q = 0; q < st2.length - 1; q++) {
+          const a = st2[q], b = st2[q + 1], ea = elev(Math.max(0, a)), eb = elev(Math.min(len, b)), wa = hwAt(Math.max(0, a)), wb = hwAt(Math.min(len, b));
+          A.quad(pt(a, side * wa, YW + ea), pt(b, side * wb, YW + eb), pt(b, side * (wb + walk), YW + eb), pt(a, side * (wa + walk), YW + ea), [0, 1, 0], WALKC);
+          A.quad(pt(a, side * wa, YK + ea), pt(b, side * wb, YK + eb), pt(b, side * (wb + 1.3), YK + eb), pt(a, side * (wa + 1.3), YK + ea), [0, 1, 0], KERBC);
+          // kerb face
+          A.quad(pt(a, side * wa, YA + ea), pt(b, side * wb, YA + eb), pt(b, side * wb, YK + eb), pt(a, side * wa, YK + ea), [-side * nx, 0, -side * nz], KERBC);
+        }
       }
     }
     const endClear = (r, tr) => r.j ? (tr.clear || 60) : r.gate ? 6 : r.cap ? 10 : 0;
@@ -89,6 +97,22 @@ export function buildRoads(st, net) {
       if (info.hwy) { for (const sg of [1, -1]) { line(sg * (medH + 0.7), mA, mB, YEL, 0.6); for (let j = 1; j < half; j++) dashes(sg * (medH + j * 12), mA, mB, WHITE); } }
       else if (info.lanes >= 4) { line(-0.8, mA, mB, YEL, 0.55); line(0.8, mA, mB, YEL, 0.55); for (const sg of [1, -1]) dashes(sg * 12, mA, mB, WHITE); }
       else dashes(0, mA, mB, YEL, 0.55, 8, 8);
+      // Direction arrows: right-hand traffic. +d traffic stays on the -normal half;
+      // -d traffic stays on the +normal half. Keep arrows out of junction clear zones.
+      const arrow = (station, off, dir) => {
+        const tip = 5.2, tail = 2.6, halfW = 1.65;
+        const tri = (a, o) => pt(station + dir * a, off + o, YP + elev(station));
+        P.tri(tri(-tail, -halfW), tri(-tail, halfW), tri(tip, 0), [0, 1, 0], WHITE);
+        P.quad(tri(-tail - 4.2, -0.55), tri(-tail, -0.55), tri(-tail, 0.55), tri(-tail - 4.2, 0.55), [0, 1, 0], WHITE);
+      };
+      const arrowStart = Math.max(mA + 42, 48), arrowEnd = Math.min(mB - 42, len - 48);
+      if (arrowEnd > arrowStart + 20) {
+        const arrowStep = info.hwy ? 220 : 170;
+        for (let a = arrowStart + 30; a < arrowEnd; a += arrowStep) {
+          const laneOff = info.hwy ? medH + 6 : Math.max(3, Math.min(7, hwAt(a) * 0.38));
+          arrow(a, -laneOff, 1); arrow(a, laneOff, -1);
+        }
+      }
     }
     // zebra + stop line at each signalised end
     for (const end of ['A', 'B']) {
@@ -176,8 +200,8 @@ export function buildRoads(st, net) {
       const Pk = [j.x + a.dx * f.s - a.dz * a.hw, j.z + a.dz * f.s + a.dx * a.hw], Ka = [j.x - a.dz * a.hw, j.z + a.dx * a.hw], Kb = [j.x + b.dz * b.hw, j.z - b.dx * b.hw];
       A.quad([Pk[0], Y0, Pk[1]], [Ka[0], Y0, Ka[1]], [j.x, Y0, j.z], [Kb[0], Y0, Kb[1]], [0, 1, 0], ASPH);
       const Qa = [j.x + a.dx * f.s - a.dz * (a.hw + wk), j.z + a.dz * f.s + a.dx * (a.hw + wk)], Qb = [j.x + b.dx * f.t + b.dz * (b.hw + w2), j.z + b.dz * f.t - b.dx * (b.hw + w2)];
-      const Po = [Pk[0] + (Qa[0] - Pk[0]) + (Qb[0] - Pk[0]), Pk[1] + (Qa[1] - Pk[1]) + (Qb[1] - Pk[1])];
-      A.quad([Pk[0], YW, Pk[1]], [Qa[0], YW, Qa[1]], [Po[0], YW, Po[1]], [Qb[0], YW, Qb[1]], [0, 1, 0], WALKC);
+      // Keep the junction interior clear: no pedestrian walkway/fan is laid across this road space.
+      // Corner sidewalks remain on the outer radius only.
     }
     if (j.arms.length >= 3) signals(st, j, maxHW);
     if (j.arms.length >= 3 && j.corners.length) nameBoards(st, j);
@@ -258,12 +282,12 @@ function busStop(st, s, s0, hw, walk, pt) {
     const bb0 = shel - 17, bb1 = shel + 17, bo = hw - 8.5;
     q4(P, bb0, bb1, sd * bo, sd * (bo + 0.5), YP + 0.02, YEL); q4(P, bb0, bb1, sd * (hw - 0.9), sd * (hw - 0.4), YP + 0.02, YEL);
     q4(P, bb0, bb0 + 0.5, sd * bo, sd * (hw - 0.4), YP + 0.02, YEL); q4(P, bb1 - 0.5, bb1, sd * bo, sd * (hw - 0.4), YP + 0.02, YEL);
-    const cx = s.ax + dx * shel + nx * sd * (base - walk * 0.45), cz = s.az + dz * shel + nz * sd * (base - walk * 0.45);
-    orientedBox(S, cx, cz, dx, dz, 8, 3.2, 9.4, 10, [0.18, 0.5, 0.78]);                         // roof
-    orientedBox(S, cx + nx * sd * 2.6, cz + nz * sd * 2.6, dx, dz, 8, 0.25, 0.3, 9.4, [0.55, 0.75, 0.85]);   // glass back
-    for (const e of [-7.6, 7.6]) orientedBox(S, cx + dx * e, cz + dz * e, dx, dz, 0.25, 3, 0.3, 9.4, [0.3, 0.32, 0.35]);   // end posts
-    orientedBox(S, cx + nx * sd * 1.2, cz + nz * sd * 1.2, dx, dz, 5.2, 0.9, 0.3, 2.3, [0.45, 0.3, 0.18]);   // bench
-    colliders.push({ minX: cx - 8, maxX: cx + 8, minZ: cz - 8, maxZ: cz + 8, sh: 1 });
-    inst.sign[SIGN_CELLS.bus].push({ x: cx + dx * 10, y: 8.6, z: cz + dz * 10, ry: Math.atan2(-sd * nx, -sd * nz) * 0 + Math.atan2(-dx, -dz), pole: true });
+    const cx = s.ax + dx * shel + nx * sd * (base - walk * 0.63), cz = s.az + dz * shel + nz * sd * (base - walk * 0.63);
+    orientedBox(S, cx, cz, dx, dz, 11.3, 3.8, 17.88, 18.33, [0.18, 0.5, 0.78]);                         // roof
+    orientedBox(S, cx + nx * sd * 2.6, cz + nz * sd * 2.6, dx, dz, 11.3, 0.25, 0.3, 17.88, [0.55, 0.75, 0.85]);   // glass back
+    for (const e of [-10.8, 10.8]) orientedBox(S, cx + dx * e, cz + dz * e, dx, dz, 0.25, 3.8, 0.3, 17.88, [0.3, 0.32, 0.35]);   // end posts
+    orientedBox(S, cx + nx * sd * 1.2, cz + nz * sd * 1.2, dx, dz, 3.5, 0.9, 0.3, 2.3, [0.45, 0.3, 0.18]);   // bench
+    colliders.push({ minX: cx - 12, maxX: cx + 12, minZ: cz - 12, maxZ: cz + 12, sh: 1 });
+    inst.sign[SIGN_CELLS.bus].push({ x: cx + dx * 10, y: 16.8, z: cz + dz * 10, ry: Math.atan2(-sd * nx, -sd * nz) * 0 + Math.atan2(-dx, -dz), pole: true });
   }
 }

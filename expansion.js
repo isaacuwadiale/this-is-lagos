@@ -11,7 +11,7 @@ import { obbVsAabb, circleVsAabb } from './collision.js';
 const CS = D.CS, CONC = [0.6, 0.61, 0.62], PAR = [0.74, 0.75, 0.76], key = (a, b) => a + ',' + b;
 const RED_ON = [1, 0.12, 0.08], RED_OFF = [0.22, 0.04, 0.03], YEL_ON = [1, 0.8, 0.1], YEL_OFF = [0.22, 0.18, 0.03], GRN_ON = [0.1, 1, 0.4], GRN_OFF = [0.03, 0.2, 0.09];
 
-export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
+export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldRoadLive = () => false, oldRoadSpacing = 210, oldRoadHalf = 24 }) {
   D.initExpansion(usedNames);
   const EXP = { WORLD_HALF: D.WORLD_HALF, stats: D.STATS };
 
@@ -75,6 +75,67 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
     return 'full';
   };
   EXP.wantsChunk = (cx, cz) => EXP.chunkMode(cx, cz) !== 'none';
+
+  // Dedicated perimeter collector: old-city road exits feed this boundary road.
+  // New-city roads meet it at controlled boundary intersections, preserving
+  // a clear perimeter transition instead of extending the old grid blindly.
+  function boundaryRoads(st) {
+    const { cx, cz, A, P } = st, x0 = cx * CS, x1 = x0 + CS, z0 = cz * CS, z1 = z0 + CS;
+    const RING = 5350, HALF = 24, Y = 0.06, MARK = 0.16;
+    const quad = (mb, a, b, c, d, y, col) => mb.quad([a[0], y, a[1]], [b[0], y, b[1]], [c[0], y, c[1]], [d[0], y, d[1]], [0, 1, 0], col);
+    const stripX = (xa, xb, zc, half, y, col) => quad(A, [xa, zc-half], [xb, zc-half], [xb, zc+half], [xa, zc+half], y, col);
+    const stripZ = (za, zb, xc, half, y, col) => quad(A, [xc-half, za], [xc+half, za], [xc+half, zb], [xc-half, zb], y, col);
+    const markX = (xa, xb, zc, off, width, col) => quad(P, [xa, zc+off-width/2], [xb, zc+off-width/2], [xb, zc+off+width/2], [xa, zc+off+width/2], MARK, col);
+    const markZ = (za, zb, xc, off, width, col) => quad(P, [xc+off-width/2, za], [xc+off+width/2, za], [xc+off+width/2, zb], [xc+off-width/2, zb], MARK, col);
+    const inX = (v) => v >= x0 && v < x1, inZ = (v) => v >= z0 && v < z1;
+    // East-west perimeter runs, one per north/south edge.
+    for (const side of [-1, 1]) {
+      const zc = side * RING;
+      if (zc >= z0 - HALF && zc <= z1 + HALF) {
+        const a = Math.max(x0, -RING), b = Math.min(x1, RING);
+        if (b > a) {
+          stripX(a, b, zc, HALF, Y, ASPH);
+          markX(a, b, zc, -0.8, 0.65, YEL); markX(a, b, zc, 0.8, 0.65, YEL);
+          markX(a, b, zc, -HALF + 1.2, 0.55, WHITE); markX(a, b, zc, HALF - 1.2, 0.55, WHITE);
+        }
+        // Every live north/south avenue leaving the old city reaches the collector.
+        const first = Math.ceil(Math.max(x0, -5040) / oldRoadSpacing) * oldRoadSpacing;
+        for (let x = first; x <= Math.min(x1, 5040); x += oldRoadSpacing) {
+          const idx = Math.round(x / oldRoadSpacing);
+          if (!inX(x) || !oldRoadLive('x', idx, side * 5170, 8)) continue;
+          const za = side * 5180, zb = side * (RING - HALF);
+          stripZ(Math.min(za, zb), Math.max(za, zb), x, oldRoadHalf, Y, ASPH);
+          markZ(Math.min(za, zb), Math.max(za, zb), x, -0.8, 0.65, YEL); markZ(Math.min(za, zb), Math.max(za, zb), x, 0.8, 0.65, YEL);
+        }
+      }
+    }
+    // North-south perimeter runs and east/west old-city road feeders.
+    for (const side of [-1, 1]) {
+      const xc = side * RING;
+      if (xc >= x0 - HALF && xc <= x1 + HALF) {
+        const a = Math.max(z0, -RING), b = Math.min(z1, RING);
+        if (b > a) {
+          stripZ(a, b, xc, HALF, Y, ASPH);
+          markZ(a, b, xc, -0.8, 0.65, YEL); markZ(a, b, xc, 0.8, 0.65, YEL);
+          markZ(a, b, xc, -HALF + 1.2, 0.55, WHITE); markZ(a, b, xc, HALF - 1.2, 0.55, WHITE);
+        }
+        const first = Math.ceil(Math.max(z0, -5040) / oldRoadSpacing) * oldRoadSpacing;
+        for (let z = first; z <= Math.min(z1, 5040); z += oldRoadSpacing) {
+          const idx = Math.round(z / oldRoadSpacing);
+          if (!inZ(z) || !oldRoadLive('z', idx, side * 5170, 8)) continue;
+          const xa = side * 5180, xb = side * (RING - HALF);
+          stripX(Math.min(xa, xb), Math.max(xa, xb), z, oldRoadHalf, Y, ASPH);
+          markX(Math.min(xa, xb), Math.max(xa, xb), z, -0.8, 0.65, YEL); markX(Math.min(xa, xb), Math.max(xa, xb), z, 0.8, 0.65, YEL);
+        }
+      }
+    }
+    // Join the four corners so the collector is a continuous loop.
+    if ((cx === -18 || cx === 17) && (cz === -18 || cz === 17)) {
+      const x = Math.sign(cx) * RING, z = Math.sign(cz) * RING;
+      quad(A, [x-HALF,z-HALF], [x+HALF,z-HALF], [x+HALF,z+HALF], [x-HALF,z+HALF], Y, ASPH);
+    }
+  }
+
   EXP.buildChunk = (cx, cz, entry, job) => {
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
@@ -86,6 +147,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
     if (EXP.chunkMode(cx, cz) === 'tram') { job(() => buildTram(st, null)); job(() => finish(st, entry, group)); return; }
     job(() => terrain(st, entry));
     job(() => { net = D.network(cx, cz); buildRoads(st, net); });
+    job(() => boundaryRoads(st));
     job(() => spans(st, entry));
     job(() => rivers(st, entry));
     job(() => buildTram(st, net));
@@ -361,7 +423,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
     for (const [w, a] of rw) { c.lineWidth = w; c.beginPath(); for (let k = 0; k < a.length; k += 2) { c.moveTo(X(a[k].x), Y(a[k].z)); c.lineTo(X(a[k + 1].x), Y(a[k + 1].z)); } c.stroke(); }
     c.lineCap = 'butt'; c.lineJoin = 'miter';
     // roads: grouped by width so every pass is only a handful of strokes
-    const roads = D.roadsForMap(wx0 - 460, wz0 - 460, wx1 + 460, wz1 + 460, S < 0.06 || !full);
+    const roads = D.roadsForMap(wx0 - 460, wz0 - 460, wx1 + 460, wz1 + 460, S < 0.02 || !full);
     const groups = new Map();
     for (const r of roads) { const k = r.info.hw + (r.info.hwy ? 'h' : 'r'); let g = groups.get(k); if (!g) groups.set(k, g = { info: r.info, list: [] }); g.list.push(r); }
     const pass = (width, color, dash) => {
@@ -385,10 +447,27 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
       c.strokeStyle = sp.kind === 'flyover' ? '#ffe3cf' : '#dce8ff'; c.lineWidth = Math.max(1, sp.info.hw * 2 * S); c.stroke();
     }
     drawTramMap(c, v);
-    // building footprints from a fairly low zoom (one fill per colour)
-    if (full && S >= 0.15) {
+    // Draw the same perimeter collector and live old-city feeder links on the map.
+    {
+      const B = 5350, H = 24;
+      c.save(); c.lineJoin = 'round'; c.strokeStyle = '#cfd3d8'; c.lineWidth = Math.max(1.4, H * 2 * S + 2); c.beginPath();
+      c.moveTo(X(-B), Y(-B)); c.lineTo(X(B), Y(-B)); c.lineTo(X(B), Y(B)); c.lineTo(X(-B), Y(B)); c.closePath(); c.stroke();
+      c.strokeStyle = '#ffffff'; c.lineWidth = Math.max(0.9, H * 2 * S); c.beginPath();
+      c.moveTo(X(-B), Y(-B)); c.lineTo(X(B), Y(-B)); c.lineTo(X(B), Y(B)); c.lineTo(X(-B), Y(B)); c.closePath(); c.stroke();
+      c.strokeStyle = '#e2b83c'; c.lineWidth = Math.max(0.6, 1.6 * S); c.beginPath();
+      c.moveTo(X(-B), Y(-B)); c.lineTo(X(B), Y(-B)); c.lineTo(X(B), Y(B)); c.lineTo(X(-B), Y(B)); c.closePath(); c.stroke();
+      c.strokeStyle = '#cfd3d8'; c.lineWidth = Math.max(1.4, H * 2 * S); c.beginPath();
+      for (const side of [-1, 1]) {
+        for (let x = -5040; x <= 5040; x += 210) if (oldRoadLive('x', Math.round(x / 210), side * 5170, 8)) { c.moveTo(X(x), Y(side * 5180)); c.lineTo(X(x), Y(side * (B - H))); }
+        for (let z = -5040; z <= 5040; z += 210) if (oldRoadLive('z', Math.round(z / 210), side * 5170, 8)) { c.moveTo(X(side * 5180), Y(z)); c.lineTo(X(side * (B - H)), Y(z)); }
+      }
+      c.stroke(); c.restore();
+    }
+    // Building footprints remain visible at overview zoom, matching the old-city map.
+    // The 700-chunk guard and one path per colour keep this bounded and inexpensive.
+    if (full && S >= 0.035) {
       const c0 = Math.floor(wx0 / CS), c1 = Math.floor(wx1 / CS), r0 = Math.floor(wz0 / CS), r1 = Math.floor(wz1 / CS);
-      if ((c1 - c0 + 1) * (r1 - r0 + 1) <= 700) {
+      if ((c1 - c0 + 1) * (r1 - r0 + 1) <= 1400) {
         const byCol = new Map();
         for (let cx = c0; cx <= c1; cx++) for (let cz = r0; cz <= r1; cz++) {
           if (!EXP.wantsChunk(cx, cz) || EXP.chunkMode(cx, cz) !== 'full') continue;

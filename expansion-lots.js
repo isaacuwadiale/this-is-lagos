@@ -53,6 +53,11 @@ function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy
   const pz0 = zf, pz1 = zf + dir * 16.6;
   const q = (mb, xa, xb, za, zb, y, col) => mb.quad([xa, y, za], [xb, y, za], [xb, y, zb], [xa, y, zb], [0, 1, 0], col);
   q(st.A, exc - 18.5, exc + 18.5, Math.min(pz0, pz1), Math.max(pz0, pz1) + 0.0, 0.05, APRON);
+  // Vehicle driveway continues from the parking apron out to the road edge. This
+  // asphalt cut-through covers the roadside walkway at the entrance so it cannot
+  // form a raised pedestrian barrier across the car-park access.
+  const roadEnd = zf + fz * 60;
+  q(st.A, exc - 7, exc + 7, Math.min(zf, roadEnd), Math.max(zf, roadEnd), 0.245, APRON);
   for (let i = 0; i <= 4; i++) { const x = exc - 16.8 + i * 8.4; q(st.P, x - 0.27, x + 0.27, Math.min(pz0, pz1), Math.max(pz0, pz1), 0.14, WHITE); }
   q(st.P, exc - 16.8, exc + 16.8, pz1 - 0.27 * (dir > 0 ? 1 : -1), pz1 + 0.27 * (dir > 0 ? 1 : -1), 0.14, WHITE);
   // path from the bays to the door
@@ -260,7 +265,7 @@ function park(st, lot, R) {
   else if (kind === 1) { st.S.prism(cx, cz, 7, 7, 0, 1.1, 16, 0, [0.6, 0.6, 0.6]); st.S.prism(cx, cz, 5.8, 5.8, 1.1, 1.2, 16, 0, [0.3, 0.6, 0.75]); collide(st, cx - 7, cx + 7, cz - 7, cz + 7); }
   else { for (let q = 0; q < 6; q++) { const x = cx - 14 + q * 5.6, h = 3 + R() * 4; solid(st, x - 1.2, x + 1.2, 0, h, cz + 8, cz + 10, hsl(R(), 0.7, 0.5)); } }
   for (let q = 0; q < 4; q++) { const x = lot.x0 + 8 + R() * (lot.w - 16), z = R() < 0.5 ? cz - 5.5 : cz + 5.5; solid(st, x - 2.2, x + 2.2, 0, 1.6, z - 0.7, z + 0.7, [0.45, 0.3, 0.18]); }
-  const n = Math.floor(lot.w * lot.d / 330);
+  const n = Math.floor(lot.w * lot.d / 280);
   for (let q = 0; q < n; q++) {
     const x = lot.x0 + 3 + R() * (lot.w - 6), z = lot.z0 + 3 + R() * (lot.d - 6);
     if (Math.abs(z - cz) < 5 || Math.abs(x - cx) < 5) continue;
@@ -270,6 +275,6 @@ function park(st, lot, R) {
 }
 function bushland(st, lot, R) {
   groundPatch(st, lot.x0, lot.x1, lot.z0, lot.z1, [0.3 + R() * 0.05, 0.46 + R() * 0.08, 0.24], -0.15);
-  const n = Math.floor(lot.w * lot.d / 150);
-  for (let q = 0; q < n; q++) plant(st, lot.x0 + 2 + R() * (lot.w - 4), lot.z0 + 2 + R() * (lot.d - 4), R, R() < 0.78 ? 'bush' : R() < 0.5 ? 'tree' : 'palm');
+  const n = Math.floor(lot.w * lot.d / 125);
+  for (let q = 0; q < n; q++) plant(st, lot.x0 + 2 + R() * (lot.w - 4), lot.z0 + 2 + R() * (lot.d - 4), R, R() < 0.86 ? 'bush' : R() < 0.62 ? 'tree' : 'palm');
 }

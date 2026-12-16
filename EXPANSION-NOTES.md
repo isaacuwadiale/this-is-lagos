@@ -13,3 +13,6 @@ Tweak: expansion-data.js (SX, DZ, HW_STEP, TRAM). Tests used: node + three 0.160
 
 Tram lines: x or z = +-1680 (old-city avenues nearest to exact thirds: bands 3570 / 3360 / 3570). The 4 expansion highways that would lie on those lines are not built; the tram corridor takes their place.
 Map: the expansion layer is batched and cached (expansion.js, map layer) so panning / zooming stays smooth; building footprints show from zoom 0.15.
+
+
+Version 50 corrections: a dedicated perimeter collector road is generated around the old-city boundary, with feeders from live old-city avenues and gateway crossings into the expansion network. Expansion-map building footprints remain visible from a wider overview zoom, and the perimeter collector plus live old-city feeder links are drawn on the map. Junction sidewalks stop before perimeter crossings. New-city bus shelters now match the established old-city height and approximate footprint; entrances include vehicle driveway cuts through the roadside walkway.
