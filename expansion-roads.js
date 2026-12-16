@@ -2,8 +2,8 @@
 import * as D from './expansion-data.js';
 import { SIGN_CELLS } from './expansion-gfx.js';
 
-const ASPH = [0.19, 0.2, 0.215], WALKC = [0.62, 0.635, 0.65], KERBC = [0.83, 0.83, 0.81], MEDC = [0.27, 0.42, 0.23], APRON = [0.235, 0.245, 0.255];
-const WHITE = [0.96, 0.95, 0.9], YEL = [0.95, 0.78, 0.2], CONC = [0.6, 0.61, 0.62], DARK = [0.12, 0.13, 0.15];
+export const ASPH = [0.19, 0.2, 0.215], WALKC = [0.62, 0.635, 0.65], KERBC = [0.83, 0.83, 0.81], MEDC = [0.27, 0.42, 0.23], APRON = [0.235, 0.245, 0.255];
+export const WHITE = [0.96, 0.95, 0.9], YEL = [0.95, 0.78, 0.2], CONC = [0.6, 0.61, 0.62], DARK = [0.12, 0.13, 0.15];
 const Y0 = 0.04, YA = 0.07, YP = 0.13, YW = 0.22, YK = 0.3, YM = 0.34;
 const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
 const steps = (a, b, step) => { const n = Math.max(1, Math.ceil((b - a) / step)), o = []; for (let q = 0; q <= n; q++) o.push(a + (b - a) * q / n); return o; };

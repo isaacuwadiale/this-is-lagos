@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import * as D from './expansion-data.js';
 import { MB, rgb, tint, makeFacadeTextures, makeWaterTexture, makeSignAtlas, signCellGeo, SIGN_CELLS, nameTexture, boxBase, makeTreeGeos, FACADE_COUNT } from './expansion-gfx.js';
-import { buildRoads } from './expansion-roads.js';
+import { buildRoads, ASPH, WHITE, YEL } from './expansion-roads.js';
 import { emitLot } from './expansion-lots.js';
 import { buildTram, createTrains, drawTramMap, stationName } from './expansion-tram.js';
 import { obbVsAabb, circleVsAabb } from './collision.js';

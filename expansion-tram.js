@@ -118,10 +118,10 @@ export function createTrains(scene) {
   function update(now, px, pz) {
     for (const tr of trains) {
       const Ln = tr.Ln, Tm = Ln.gap / T.SPEED, Tf = Ln.nst * (Tm + T.DWELL), cyc = 2 * (Tf + 12), tt = ((now + tr.phase * cyc) % cyc);
-      let s, dir; if (tt < Tf + 12) { s = runPos(Ln, Math.min(tt, Tf - 0.001)); dir = 1; } else { s = Ln.len - runPos(Ln, Math.min(tt - Tf - 12, Tf - 0.001)); dir = -1; }
+      let dist, dir; if (tt < Tf + 12) { dist = runPos(Ln, Math.min(tt, Tf - 0.001)); dir = 1; } else { dist = Ln.len - runPos(Ln, Math.min(tt - Tf - 12, Tf - 0.001)); dir = -1; }
       // forward trains use the -n track, returning trains the +n track
       const side = dir > 0 ? -1 : 1, nx = -Ln.dz, nz = Ln.dx;
-      const head = Ln.a0 + s;
+      const head = Ln.a0 + dist;
       for (let car = 0; car < 3; car++) {
         const idx = tr.idx * 3 + car, u = head - dir * (car * 31.5 + 15);
         const [x, z] = D.tramPoint(Ln, u), vx = x + nx * side * T.TRACK, vz = z + nz * side * T.TRACK;
