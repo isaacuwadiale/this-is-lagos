@@ -327,52 +327,101 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
   };
 
   // ------------------------------------------------------------ map layer
+  // The game redraws its map ~10x per second, so this layer is (1) batched: one stroke per road style instead of one per road,
+  // (2) cached: once the view stops moving it is drawn once into an off-screen image and just blitted afterwards, and
+  // (3) cheap while you pan / zoom (land, rivers, highways, trams only), then it fills in with every road, bridge, flyover and building.
   const BLOCKS = [[-1, -1, 'IKEJA HEIGHTS'], [0, -1, 'OGUN GATEWAY'], [1, -1, 'IKORODU RIDGE'], [-1, 0, 'BADAGRY CORRIDOR'], [1, 0, 'LEKKI-EPE CORRIDOR'], [-1, 1, 'AMUWO WATERSIDE'], [1, 1, 'IBEJU COAST']];
-  EXP.drawMapGround = (ctx, v) => {   // land, sea, beach, bushland, rivers (under the roads)
-    const { X, Y, S, wx0, wx1, wz0, wz1 } = v;
-    ctx.fillStyle = '#f2efe9';
-    for (let bx = -1; bx <= 1; bx++) for (let bz = -1; bz <= 1; bz++) { if (!bx && !bz) continue; if (bx === 0 && bz === 1) continue; ctx.fillRect(X(bx * D.BLOCK - 5250), Y(bz * D.BLOCK - 5250), 10500 * S + 0.5, 10500 * S + 0.5); }
-    ctx.fillStyle = '#f3e6c0'; ctx.fillRect(X(-5250), Y(5250), 10500 * S, 10500 * S);
-    ctx.fillStyle = '#aadaff'; ctx.fillRect(X(D.SEA_WATER.x0), Y(D.SEA_WATER.z0), (D.SEA_WATER.x1 - D.SEA_WATER.x0) * S, (D.WORLD_HALF - D.SEA_WATER.z0) * S);
-    if (S >= 0.02) { ctx.fillStyle = '#cde6bd'; for (const b of D.BUSH_AREAS) { if (!v.vis(b.x, b.z, b.r, b.r)) continue; ctx.beginPath(); ctx.arc(X(b.x), Y(b.z), b.r * S, 0, 6.283); ctx.fill(); } }
-    ctx.strokeStyle = '#aadaff'; ctx.fillStyle = '#aadaff'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const layer = { key: '', lastKey: '', canvas: null, roads: [] };
+  const FOOT = { tower: '#aeb7c6', highrise: '#bcc4d1', hotel: '#c9bdd3', hospital: '#e3bcbc', mall: '#d8cfb6', park: '#c5e2b4', bush: '#b3d49e', house: '#e1d8c8', compound: '#e1d8c8', shop: '#e6cfae', market: '#e8c9b0', school: '#d9d2ea', church: '#dcd0c0', mosque: '#cfe3d8', warehouse: '#cfd2d4', fuel: '#e8d9a8', mid: '#d3d3d3' };
+  const DENS = ['#efece5', '#e6e3dc', '#dcdad6', '#cfd1d6', '#bfc4cd'];
+  function renderLayer(c, v, detail) {
+    const { X, Y, S, wx0, wx1, wz0, wz1 } = v, full = detail === 'full';
+    // land, beach, sea, bushland
+    c.fillStyle = '#f2efe9';
+    for (let bx = -1; bx <= 1; bx++) for (let bz = -1; bz <= 1; bz++) { if ((!bx && !bz) || (bx === 0 && bz === 1)) continue; c.fillRect(X(bx * D.BLOCK - 5250), Y(bz * D.BLOCK - 5250), 10500 * S + 0.5, 10500 * S + 0.5); }
+    c.fillStyle = '#f3e6c0'; c.fillRect(X(-5250), Y(5250), 10500 * S, 10500 * S);
+    c.fillStyle = '#aadaff'; c.fillRect(X(D.SEA_WATER.x0), Y(D.SEA_WATER.z0), (D.SEA_WATER.x1 - D.SEA_WATER.x0) * S, (D.WORLD_HALF - D.SEA_WATER.z0) * S);
+    if (S >= 0.02) { c.fillStyle = '#cde6bd'; c.beginPath(); for (const b of D.BUSH_AREAS) { if (!v.vis(b.x, b.z, b.r, b.r)) continue; c.moveTo(X(b.x) + b.r * S, Y(b.z)); c.arc(X(b.x), Y(b.z), b.r * S, 0, 6.283); } c.fill(); }
+    // built-up shading when zoomed far out (a coarse grid tinted by how dense the downtown is)
+    if (full && S < 0.15) {
+      const cell = Math.max(300, 18 / S), buckets = [[], [], [], [], []];
+      for (let x = Math.floor(wx0 / cell) * cell; x < wx1; x += cell) for (let z = Math.floor(wz0 / cell) * cell; z < wz1; z += cell) {
+        const mx = x + cell / 2, mz = z + cell / 2; if (!D.isLand(mx, mz) || D.bushAt(mx, mz)) continue;
+        const u = D.urban(mx, mz); if (u < 0.28) continue; buckets[Math.min(4, Math.floor((u - 0.28) / 0.15))].push(x, z);
+      }
+      buckets.forEach((b, i) => { if (!b.length) return; c.fillStyle = DENS[i]; c.beginPath(); for (let k = 0; k < b.length; k += 2) c.rect(X(b[k]), Y(b[k + 1]), cell * S + 0.6, cell * S + 0.6); c.fill(); });
+    }
+    // rivers
+    c.strokeStyle = '#aadaff'; c.lineCap = 'round'; c.lineJoin = 'round';
+    const rw = new Map();   // river pieces grouped by (rounded) width: a few strokes instead of hundreds
     for (const r of D.RIVERS) {
       const p = r.pts; if (!v.vis((p[0].x + p[p.length - 1].x) / 2, (p[0].z + p[p.length - 1].z) / 2, 3000, 3000)) continue;
-      for (let i = 0; i < p.length - 1; i++) { ctx.lineWidth = Math.max(1.6, (p[i].w + p[i + 1].w) * S); ctx.beginPath(); ctx.moveTo(X(p[i].x), Y(p[i].z)); ctx.lineTo(X(p[i + 1].x), Y(p[i + 1].z)); ctx.stroke(); }
+      for (let i = 0; i < p.length - 1; i++) { const w = Math.max(1.6, Math.round((p[i].w + p[i + 1].w) * S * 2) / 2); let a = rw.get(w); if (!a) rw.set(w, a = []); a.push(p[i], p[i + 1]); }
     }
-    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
-  };
-  EXP.drawMapRoads = (ctx, v) => {
-    const { X, Y, S, wx0, wx1, wz0, wz1, halo, label } = v;
-    const hwyOnly = S < 0.06, roads = D.roadsForMap(wx0 - 460, wz0 - 460, wx1 + 460, wz1 + 460, hwyOnly);
-    const stroke = (r, w, col) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(X(r.ax), Y(r.az)); ctx.lineTo(X(r.bx), Y(r.bz)); ctx.stroke(); };
-    if (S >= 0.25) for (const r of roads) stroke(r, (r.info.hw + r.info.walk) * 2 * S, '#e8dccf');
+    for (const [w, a] of rw) { c.lineWidth = w; c.beginPath(); for (let k = 0; k < a.length; k += 2) { c.moveTo(X(a[k].x), Y(a[k].z)); c.lineTo(X(a[k + 1].x), Y(a[k + 1].z)); } c.stroke(); }
+    c.lineCap = 'butt'; c.lineJoin = 'miter';
+    // roads: grouped by width so every pass is only a handful of strokes
+    const roads = D.roadsForMap(wx0 - 460, wz0 - 460, wx1 + 460, wz1 + 460, S < 0.06 || !full);
+    const groups = new Map();
+    for (const r of roads) { const k = r.info.hw + (r.info.hwy ? 'h' : 'r'); let g = groups.get(k); if (!g) groups.set(k, g = { info: r.info, list: [] }); g.list.push(r); }
+    const pass = (width, color, dash) => {
+      c.strokeStyle = color; if (dash) c.setLineDash(dash);
+      for (const g of groups.values()) { c.lineWidth = width(g.info); c.beginPath(); for (const r of g.list) { c.moveTo(X(r.ax), Y(r.az)); c.lineTo(X(r.bx), Y(r.bz)); } c.stroke(); }
+      if (dash) c.setLineDash([]);
+    };
     const cas = S < 0.3 ? 1.2 : 2.2;
-    for (const r of roads) stroke(r, Math.max(1.4, r.info.hw * 2 * S + cas), r.info.hwy ? '#d9b455' : '#cfd3d8');
-    for (const r of roads) stroke(r, Math.max(0.9, r.info.hw * 2 * S), r.info.hwy ? '#fde293' : '#ffffff');
-    if (S >= 0.55) for (const r of roads) { stroke(r, r.info.hw * 2 * S, '#50565a'); if (r.info.hwy) { ctx.setLineDash([6, 8]); stroke(r, Math.max(1, 0.5 * S), '#f1c84b'); ctx.setLineDash([]); } }
-    // bridges (blue-edged) and flyovers (orange-edged)
-    for (const sp of D.SPANS) {
-      if (!v.vis(sp.cx, sp.cz, sp.len, sp.len)) continue;
-      ctx.strokeStyle = sp.kind === 'flyover' ? '#ea7a35' : '#3b78d8'; ctx.lineWidth = Math.max(2.4, sp.info.hw * 2 * S + 3); ctx.beginPath(); ctx.moveTo(X(sp.px), Y(sp.pz)); ctx.lineTo(X(sp.px + sp.dx * sp.len), Y(sp.pz + sp.dz * sp.len)); ctx.stroke();
-      ctx.strokeStyle = sp.kind === 'flyover' ? '#ffe3cf' : '#dce8ff'; ctx.lineWidth = Math.max(1, sp.info.hw * 2 * S); ctx.stroke();
+    if (S >= 0.25) pass(i => (i.hw + i.walk) * 2 * S, '#e8dccf');
+    for (const hwy of [false, true]) {
+      const sub = new Map([...groups].filter(([k, g]) => g.info.hwy === hwy)); if (!sub.size) continue;
+      const run = (width, color, dash) => { c.strokeStyle = color; if (dash) c.setLineDash(dash); for (const g of sub.values()) { c.lineWidth = width(g.info); c.beginPath(); for (const r of g.list) { c.moveTo(X(r.ax), Y(r.az)); c.lineTo(X(r.bx), Y(r.bz)); } c.stroke(); } if (dash) c.setLineDash([]); };
+      run(i => Math.max(1.4, i.hw * 2 * S + cas), hwy ? '#d9b455' : '#cfd3d8');
+      run(i => Math.max(0.9, i.hw * 2 * S), hwy ? '#fde293' : '#ffffff');
+      if (S >= 0.55) { run(i => i.hw * 2 * S, '#50565a'); if (hwy) run(() => Math.max(1, 0.5 * S), '#f1c84b', [6, 8]); }
     }
-    drawTramMap(ctx, v);
-    if (S >= 0.05) D.RIVERS.forEach((r, i) => { const m = r.pts[r.pts.length >> 1]; if (!v.vis(m.x, m.z, 0, 0)) return; const nm = D.RIVER_NAMES[i % D.RIVER_NAMES.length], x = X(m.x), y = Y(m.z); if (label(nm, x, y, nm.length * 6, 12)) halo(nm, x, y, '#3b78b5', 10.5, 600); });
-    // building footprints when zoomed in
-    if (S >= 0.7) {
-      const col = { tower: '#bfc6d2', highrise: '#c9cfd9', hotel: '#d2c6d8', hospital: '#e6c6c6', mall: '#dcd4bf', park: '#cde6bd', bush: '#bad9a6' };
-      for (let cx = Math.floor(wx0 / CS); cx <= Math.floor(wx1 / CS); cx++) for (let cz = Math.floor(wz0 / CS); cz <= Math.floor(wz1 / CS); cz++) {
-        if (!EXP.wantsChunk(cx, cz)) continue;
-        for (const l of D.lotsInChunk(cx, cz)) { ctx.fillStyle = col[l.type] || '#e3dfd6'; ctx.fillRect(X(l.x0 + 3), Y(l.z0 + 3), Math.max(1, (l.w - 6) * S), Math.max(1, (l.d - 6) * S)); }
+    // bridges (blue edge) and flyovers (orange edge)
+    for (const sp of D.SPANS) {
+      if (sp.tram || !v.vis(sp.cx, sp.cz, sp.len, sp.len)) continue;
+      c.strokeStyle = sp.kind === 'flyover' ? '#ea7a35' : '#3b78d8'; c.lineWidth = Math.max(2.4, sp.info.hw * 2 * S + 3); c.beginPath(); c.moveTo(X(sp.px), Y(sp.pz)); c.lineTo(X(sp.px + sp.dx * sp.len), Y(sp.pz + sp.dz * sp.len)); c.stroke();
+      c.strokeStyle = sp.kind === 'flyover' ? '#ffe3cf' : '#dce8ff'; c.lineWidth = Math.max(1, sp.info.hw * 2 * S); c.stroke();
+    }
+    drawTramMap(c, v);
+    // building footprints from a fairly low zoom (one fill per colour)
+    if (full && S >= 0.15) {
+      const c0 = Math.floor(wx0 / CS), c1 = Math.floor(wx1 / CS), r0 = Math.floor(wz0 / CS), r1 = Math.floor(wz1 / CS);
+      if ((c1 - c0 + 1) * (r1 - r0 + 1) <= 700) {
+        const byCol = new Map();
+        for (let cx = c0; cx <= c1; cx++) for (let cz = r0; cz <= r1; cz++) {
+          if (!EXP.wantsChunk(cx, cz) || EXP.chunkMode(cx, cz) !== 'full') continue;
+          for (const l of D.lotsInChunk(cx, cz)) { const col = FOOT[l.type] || '#e3dfd6'; let a = byCol.get(col); if (!a) byCol.set(col, a = []); a.push(l); }
+        }
+        const inset = S >= 0.5 ? 3 : 1;
+        for (const [col, list] of byCol) { c.fillStyle = col; c.beginPath(); for (const l of list) c.rect(X(l.x0 + inset), Y(l.z0 + inset), Math.max(1, (l.w - 2 * inset) * S), Math.max(1, (l.d - 2 * inset) * S)); c.fill(); }
+        if (S >= 0.4) { c.strokeStyle = 'rgba(95,99,104,.35)'; c.lineWidth = 0.6; for (const [col, list] of byCol) { if (col === FOOT.park || col === FOOT.bush) continue; c.beginPath(); for (const l of list) c.rect(X(l.x0 + inset), Y(l.z0 + inset), Math.max(1, (l.w - 2 * inset) * S), Math.max(1, (l.d - 2 * inset) * S)); c.stroke(); } }
       }
     }
-    // names
+    return roads;
+  }
+  EXP.drawMapGround = (ctx, v) => {   // everything except text; cached once the view stops moving
+    const S = v.S, t = ctx.getTransform(), W = ctx.canvas.width, H = ctx.canvas.height;
+    const approxEdges = (v.wx1 - v.wx0) * (v.wz1 - v.wz0) / 134000 * 2;
+    if (approxEdges < 500) { layer.roads = renderLayer(ctx, v, 'full'); layer.lastKey = ''; return; }   // small view (zoomed in / mini-map): cheap enough to draw directly
+    const key = [t.a, t.b, t.c, t.d, t.e, t.f, S, v.X(0), v.Y(0), W, H].map(n => +n.toFixed(3)).join('|');
+    if (layer.key === key && layer.canvas) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer.canvas, 0, 0); ctx.restore(); return; }
+    if (layer.lastKey !== key) { layer.lastKey = key; layer.key = ''; layer.roads = renderLayer(ctx, v, 'cheap'); return; }   // still moving: light version
+    if (!layer.canvas) layer.canvas = document.createElement('canvas');
+    if (layer.canvas.width !== W || layer.canvas.height !== H) { layer.canvas.width = W; layer.canvas.height = H; }
+    const c2 = layer.canvas.getContext('2d'); c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, W, H); c2.setTransform(t);
+    layer.roads = renderLayer(c2, v, 'full'); layer.key = key;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer.canvas, 0, 0); ctx.restore();
+  };
+  EXP.drawMapRoads = (ctx, v) => {   // text only: expressway / river / street / district names
+    const { X, Y, S, halo, label } = v, roads = layer.roads || [];
+    if (S >= 0.05) D.RIVERS.forEach((r, i) => { const m = r.pts[r.pts.length >> 1]; if (!v.vis(m.x, m.z, 0, 0)) return; const nm = D.RIVER_NAMES[i % D.RIVER_NAMES.length], x = X(m.x), y = Y(m.z); if (label(nm, x, y, nm.length * 6, 12)) halo(nm, x, y, '#3b78b5', 10.5, 600); });
     if (S >= 0.04) {
-      let n = 0, seen = new Set();
+      let n = 0; const seen = new Set();
       for (const r of roads) {
         if (!r.info.hwy || n > 40) continue; const mx = (r.ax + r.bx) / 2, mz = (r.az + r.bz) / 2; if (!v.vis(mx, mz, 0, 0)) continue;
-        const name = D.roadName(r.info.id, D.namePart(r.info.t, r.info.idx, r.info.t === 'H' ? mx : mz)); if (seen.has(name + Math.round(mx / 2500) + Math.round(mz / 2500))) continue; seen.add(name + Math.round(mx / 2500) + Math.round(mz / 2500));
+        const name = D.roadName(r.info.id, D.namePart(r.info.t, r.info.idx, r.info.t === 'H' ? mx : mz)), k2 = name + Math.round(mx / 2500) + Math.round(mz / 2500); if (seen.has(k2)) continue; seen.add(k2);
         const x = X(mx), y = Y(mz); if (label(name, x, y, name.length * 5.6, 12)) { halo(name, x, y, '#7a5a00', 10.5, 700); n++; }
       }
       if (S >= 0.5) for (const r of roads) {
@@ -381,7 +430,6 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [] }) {
         if (label(name, x, y, name.length * 5, 11)) { halo(name, x, y, '#3c4043', 9.5, 500); n++; }
       }
     }
-    // district names
     if (S < 0.14) for (const [bx, bz, nm] of BLOCKS) { const x = X(bx * D.BLOCK), y = Y(bz * D.BLOCK); if (label(nm, x, y, nm.length * 8, 14)) halo(nm, x, y, '#5f6368', 12, 700, 2); }
     if (S < 0.14) { const x = X(0), y = Y(10500); if (label('ATLANTIC OCEAN', x, y, 120, 14)) halo('ATLANTIC OCEAN', x, y, '#2a6f9a', 13, 700, 3); }
   };

@@ -10,16 +10,17 @@ export const DZ = 420, SHIFT = DZ * COT, SX = 300 / Math.sin(ANG), HW_STEP = 168
 export const BEACH = 150, RIVER_BANK = 26, RIVER_BLOCK = 16;
 export const SEA_WATER = { x0: -OLD_HALF + BEACH, x1: OLD_HALF - BEACH, z0: OLD_HALF + BEACH };
 const mod = (a, n) => ((a % n) + n) % n;
+export const lineExists = (t, idx) => !((t === 'X' && Math.abs(idx) === 1) || (t === 'H' && Math.abs(idx) === 4));   // x/z = +-1680 belongs to the tram corridors
 // ------------------------------------------------------------------ tram lines: 2 north-south + 2 east-west corridors, each a PAIR of tracks (one per direction).
-// They sit on old-city avenues (x or z = +-1890, avenue lines are multiples of 210) so they run straight through the original city and on across the whole expansion.
+// They sit on old-city avenues (x or z = +-1680, the avenues nearest to exact thirds of the old city; avenue lines are multiples of 210) so they run straight through the original city and on across the whole expansion.
 export const TRAM = { HALF: 10, TRACK: 5.5, BALLAST: 11.5, CLEAR: 30, SPEED: 60, DWELL: 9, LINES: [] };
 {
   const E = 5330;   // north-south lines end at the beach terminus
   TRAM.LINES = [
-    { id: 'T0', n: 0, ax: 'z', c: -1890, a0: -WORLD_HALF + 60, a1: E, name: 'Tram Line 1 (North-South West)', col: 0x2e9e5b },
-    { id: 'T1', n: 1, ax: 'z', c: 1890, a0: -WORLD_HALF + 60, a1: E, name: 'Tram Line 2 (North-South East)', col: 0xd9483b },
-    { id: 'T2', n: 2, ax: 'x', c: -1890, a0: -WORLD_HALF + 60, a1: WORLD_HALF - 60, name: 'Tram Line 3 (East-West North)', col: 0x2f6fd0 },
-    { id: 'T3', n: 3, ax: 'x', c: 1890, a0: -WORLD_HALF + 60, a1: WORLD_HALF - 60, name: 'Tram Line 4 (East-West South)', col: 0xe0a21b },
+    { id: 'T0', n: 0, ax: 'z', c: -1680, a0: -WORLD_HALF + 60, a1: E, name: 'Tram Line 1 (North-South West)', col: 0x2e9e5b },
+    { id: 'T1', n: 1, ax: 'z', c: 1680, a0: -WORLD_HALF + 60, a1: E, name: 'Tram Line 2 (North-South East)', col: 0xd9483b },
+    { id: 'T2', n: 2, ax: 'x', c: -1680, a0: -WORLD_HALF + 60, a1: WORLD_HALF - 60, name: 'Tram Line 3 (East-West North)', col: 0x2f6fd0 },
+    { id: 'T3', n: 3, ax: 'x', c: 1680, a0: -WORLD_HALF + 60, a1: WORLD_HALF - 60, name: 'Tram Line 4 (East-West South)', col: 0xe0a21b },
   ];
   for (const L of TRAM.LINES) { L.len = L.a1 - L.a0; L.dx = L.ax === 'x' ? 1 : 0; L.dz = L.ax === 'z' ? 1 : 0; L.nst = Math.round(L.len / 1500); L.gap = L.len / L.nst; }
 }
@@ -177,12 +178,12 @@ function makeEdge(t, i, k) {
   if (t === 'H') { a = nodeXZ(i, k); b = nodeXZ(i + 1, k); lineIdx = k; }
   else if (t === 'V') { a = nodeXZ(i, k); b = nodeXZ(i, k + 1); lineIdx = i; }
   else { a = [i * HW_STEP, k * DZ]; b = [i * HW_STEP, (k + 1) * DZ]; lineIdx = i; }
-  const info = lineInfo(t, lineIdx), dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+  const info = lineInfo(t, lineIdx), dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), exists = lineExists(t, lineIdx);
   e = { key, t, i, k, ax: a[0], az: a[1], bx: b[0], bz: b[1], len, dx: dx / len, dz: dz / len, info, line: info.id, lineT: t, lineIdx,
         base: info.hwy || hash(t === 'H' ? 21 : 23, i, k) < 0.9, pieces: [] };
   // clip: stay on the map, stay out of the old city (highways stop at the old avenue ends = gateways) and out of the sea block
   const og = info.hwy ? OLD_GATE : OLD_HALF;
-  let pcs = [], inMap = interval(a[0], a[1], b[0], b[1], -WORLD_HALF, WORLD_HALF, -WORLD_HALF, WORLD_HALF);
+  let pcs = [], inMap = !exists ? null : interval(a[0], a[1], b[0], b[1], -WORLD_HALF, WORLD_HALF, -WORLD_HALF, WORLD_HALF);
   if (inMap) {
     pcs = [inMap.slice()];
     for (const R of [[-og, og, -og, og, 'old'], [-OLD_HALF, OLD_HALF, OLD_HALF, 1e9, 'sea']]) {
@@ -352,6 +353,7 @@ export function initExpansion(usedNames, seed = 4242) {
   // 3. flyovers: a north-south highway rises over a crossing road; roads that would meet the ramps are closed
   const fly = [], flyCand = [];
   for (let m = -9; m <= 9; m++) {
+    if (!lineExists('X', m)) continue;
     const x = m * HW_STEP;
     for (let k = -37; k <= 36; k++) {
       for (const e of edgesInBox(x - 400, k * DZ - 5, x + 400, (k + 1) * DZ + 5)) {
@@ -552,6 +554,7 @@ export function districtAt(x, z) {
   return nm + ' - ' + part;
 }
 
+const D_exists = (t, i) => lineExists(t, i);
 export function lotsInChunk(cx, cz) {
   const x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS, out = [];
   genBush();
@@ -559,7 +562,7 @@ export function lotsInChunk(cx, cz) {
   for (let k = kLo; k <= kHi; k++) {
     const zA = k * DZ, zB = zA + DZ, lA = lineInfo('H', k), lB = lineInfo('H', k + 1);
     if (zB < z0 - 200 || zA > z1 + 200) continue;
-    const mA = lA.hw + lA.walk + 18, mB = lB.hw + lB.walk + 18;
+    const mA = D_exists('H', k) ? lA.hw + lA.walk + 18 : 20, mB = D_exists('H', k + 1) ? lB.hw + lB.walk + 18 : 20;
     for (let i = Math.floor((x0 - (k + 1) * SHIFT) / SX) - 1, e1 = Math.ceil((x1 - k * SHIFT) / SX) + 1; i <= e1; i++) {
       const lv0 = lineInfo('V', i), lv1 = lineInfo('V', i + 1), mL = (lv0.hw + lv0.walk + 18) * VNORM, mR = (lv1.hw + lv1.walk + 18) * VNORM;
       const xl = z => i * SX + z * COT, xr = z => (i + 1) * SX + z * COT;
@@ -582,7 +585,7 @@ export function lotsInChunk(cx, cz) {
           // clear of the north-south highways, rivers, ramps
           let bad = false;
           const mm = Math.round(((a0 + a1) / 2) / HW_STEP);
-          for (let q = mm - 1; q <= mm + 1; q++) { const xi = lineInfo('X', q), cl = xi.hw + xi.walk + 12, hx = q * HW_STEP; if (a1 > hx - cl && a0 < hx + cl) bad = true; }
+          for (let q = mm - 1; q <= mm + 1; q++) { if (!lineExists('X', q)) continue; const xi = lineInfo('X', q), cl = xi.hw + xi.walk + 12, hx = q * HW_STEP; if (a1 > hx - cl && a0 < hx + cl) bad = true; }
           if (bad || tramHitsRect(a0, a1, za, zb, TRAM.CLEAR)) continue;
           for (const [px, pz] of [[a0, za], [a1, za], [a0, zb], [a1, zb], [cxl, czl]]) { const q = riverQuery(px, pz); if (q && q.sd < RIVER_BANK + 14) bad = true; }
           if (bad) continue;
@@ -637,9 +640,9 @@ export function searchStreets(q) {
         const info = lineInfo(t, idx); searchIdx.push({ name: roadName(info.id, namePart(t, idx, um)), x, z, hwy: info.hwy });
       }
     };
-    for (let k = -37; k <= 37; k++) add('H', k, -WORLD_HALF, WORLD_HALF);
+    for (let k = -37; k <= 37; k++) if (lineExists('H', k)) add('H', k, -WORLD_HALF, WORLD_HALF);
     for (let i = -60; i <= 60; i++) add('V', i, -WORLD_HALF, WORLD_HALF);
-    for (let m = -9; m <= 9; m++) add('X', m, -WORLD_HALF, WORLD_HALF);
+    for (let m = -9; m <= 9; m++) if (lineExists('X', m)) add('X', m, -WORLD_HALF, WORLD_HALF);
   }
   const res = [], seen = new Set();
   for (const s of searchIdx) { if (s.name.toLowerCase().includes(q) && !seen.has(s.name)) { seen.add(s.name); res.push(s); if (res.length >= 8) break; } }
