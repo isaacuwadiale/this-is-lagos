@@ -9,12 +9,13 @@ import { createMultiplayer } from './multiplayer.js';   // shared online world (
 import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';
 import * as TR from './transit.js';   // journey planner on the real bus timetable
 import * as LT from './lagos-time.js';   // real Lagos time: game time IS Lagos time (see lagos-time.js)
+import { createExpansion } from './expansion.js';   // 7x bigger city: new blocks, rivers, bridges, flyovers, trams (see expansion*.js)
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
 const NO_AVATAR = /[?&]noavatar/.test(location.search);   // diagnostic: skip the GLB character
-const CITY_HALF = 5250, CHUNK_SIZE = 300;
+const CITY_HALF = 5250, CHUNK_SIZE = 300, WORLD_LIM = 15720;   // WORLD_LIM = edge of the expanded map (3x3 blocks of 10.5 km)
 const LOAD_RADIUS = IS_MOBILE ? 480 : 1050;
 const UNLOAD_RADIUS = LOAD_RADIUS + (IS_MOBILE ? 150 : 300);
 const FOG_FAR = LOAD_RADIUS * 0.95;            // fog fully hides the edge of the loaded area (no pop-in)
@@ -2096,17 +2097,22 @@ function buildGrandGarage(f, box, group) {
 
 // A chunk is built in small jobs spread over frames, so no single frame does all the work.
 const taskQueue = [];
+const EXP = createExpansion({ scene, IS_MOBILE, usedNames: [...verticalStreetNames, ...horizontalStreetNames, ...extraStreetNames] });
 function buildChunkContent(cx, cz) {
   const key = chunkKey(cx, cz);
   if (loadedChunks.has(key)) return;
   const entry = { cx, cz, group: new THREE.Group(), disposables: [], dead: false };
   loadedChunks.set(key, entry);
   const xMin = cx * CHUNK_SIZE, zMin = cz * CHUNK_SIZE;
-  if (xMin + CHUNK_SIZE < -CITY_HALF || xMin > CITY_HALF || zMin + CHUNK_SIZE < -CITY_HALF || zMin > CITY_HALF) return; // off the map
+  if (xMin + CHUNK_SIZE < -CITY_HALF || xMin > CITY_HALF || zMin + CHUNK_SIZE < -CITY_HALF || zMin > CITY_HALF) {   // outside the original city: the expansion builds it (same streaming, same budget)
+    if (EXP.wantsChunk(cx, cz)) { scene.add(entry.group); EXP.buildChunk(cx, cz, entry, fn => taskQueue.push({ entry, fn })); }
+    return;
+  }
   scene.add(entry.group);
   const group = entry.group, bp = chunkBlueprints.get(key), boxes = [], asphalt = [];
   const box = (w, h, d, color, x, y, z) => boxes.push({ x, y: y + h / 2, z, sx: w, sy: h, sz: d, color });
   const job = fn => taskQueue.push({ entry, fn });
+  if (EXP.wantsChunk(cx, cz)) EXP.buildChunk(cx, cz, entry, job);   // chunks that straddle the old edge, and old chunks a tram line crosses, also get expansion content
 
   job(() => {   // 1. collect every coloured box (buildings, roofs, windows, facilities)
     const towers = [];
@@ -2241,6 +2247,7 @@ function unloadChunk(key) {
   const ch = loadedChunks.get(key);
   if (!ch) return;
   ch.dead = true;
+  EXP.unloadChunk(ch);
   scene.remove(ch.group);
   ch.group.traverse(o => { if (o.isInstancedMesh) { tlLampMeshes.delete(o); o.dispose(); } });   // frees instance buffers; shared geometry/materials stay
   for (const d of ch.disposables) d.dispose();                         // per-chunk sign textures + materials
@@ -2414,9 +2421,9 @@ window.tilApplyGameState = state => {
   const x = Number(p.x), z = Number(p.z);
   if (Number.isFinite(x) && Number.isFinite(z)) {
     player.position.set(
-      Math.max(-5210, Math.min(5210, x)),
+      Math.max(-WORLD_LIM, Math.min(WORLD_LIM, x)),
       Number.isFinite(Number(p.y)) ? Number(p.y) : 0,
-      Math.max(-5210, Math.min(5210, z))
+      Math.max(-WORLD_LIM, Math.min(WORLD_LIM, z))
     );
     if (Number.isFinite(Number(p.rotationY))) player.rotation.y = Number(p.rotationY);
     updateStreamedChunks(true);
@@ -3086,6 +3093,7 @@ function walkerPenetration(x, z) {
   forEachSolidCar(x, z, VEHICLE_HALF_L + 3, activeVehicle, v => { const p = circleVsObb(x, z, WALKER_R, carObb(v), SKIN); if (p > pen) pen = p; });
   if (busSysRef && !ride) busSysRef.forEachBox(x, z, WALKER_R + 4, q => { const p = circleVsObb(x, z, WALKER_R, q, SKIN); if (p > pen) pen = p; });   // a bus is solid
   if (mp) for (const w of mp.walkers()) { const p = circleVsCircle(x, z, WALKER_R, w.x, w.z, w.r, SKIN); if (p > pen) pen = p; }
+  if (Math.abs(x) > 5000 || Math.abs(z) > 5000 || player.position.y > 0.5 || Math.abs(Math.abs(x) - 1890) < 60 || Math.abs(Math.abs(z) - 1890) < 60) { const p = EXP.walkerPen(x, z, WALKER_R, player.position.y); if (p > pen) pen = p; }   // rivers, sea, bridges, flyovers, new-city buildings
   return pen;
 }
 // Would a car with its centre at (cx, cz) and heading yaw overlap anything?
@@ -3098,6 +3106,7 @@ function carBlockedObb(cx, cz, yaw, skip) {
   if (busSysRef) busSysRef.forEachBox(cx, cz, reach, q => { if (!hit && obbVsObb(o, q, SKIN)) hit = true; });   // a bus is solid
   if (hit) return true;
   if (mp) for (const w of mp.walkers()) if (obbVsCircle(o, w.x, w.z, w.r, SKIN)) return true;
+  if (EXP.carBlocked(cx, cz, yaw, o.hw, o.hl, player.position.y)) return true;
   return false;
 }
 function nearestVehicle() {   // closest parked OR showroom display car within reach
@@ -3617,6 +3626,7 @@ function setDay() {
   renderer.toneMappingExposure = 0.55 + daylight * 0.55 + level * 0.2;
   if (worldTimeEl) worldTimeEl.textContent = LT.dayPart(ms);
   updateStreetLighting(level);
+  EXP.setNight(level);
 }
 
 // ============================================================================
@@ -3684,7 +3694,7 @@ on('#menuBtn', () => modal('THIS IS LAGOS', 'Mobile-optimized Lagos city prototy
 // Shows the lagoon, avenues (named), junctions with zebra crossings + stop lines, bus stops and shelters,
 // sports grounds / market / car park, and every building with its real footprint, setback tiers and entrance.
 // ============================================================================
-const MAP_MIN_SCALE = 0.04, MAP_MAX_SCALE = 8, MAP_DEFAULT_SCALE = 0.9;
+const MAP_MIN_SCALE = 0.02, MAP_MAX_SCALE = 8, MAP_DEFAULT_SCALE = 0.9;
 const mapStyleEl = document.createElement('style');
 mapStyleEl.textContent = `
 #cityMapPanel{position:fixed;left:50%;top:84px;bottom:20px;width:min(1100px,calc(100vw - 24px));transform:translateX(-50%);z-index:11999;border-radius:18px;overflow:hidden;background:#dfe3e8;box-shadow:0 18px 60px rgba(0,0,0,.45);display:none;font:13px/1.35 "DM Sans",system-ui,sans-serif;color:#202124;user-select:none;-webkit-user-select:none}
@@ -3849,6 +3859,7 @@ function navSnaps(x, z) {
 }
 const navSnap = (x, z) => navSnaps(x, z)[0];
 function navFree(x, z) {   // a walkable point: if (x,z) is inside a building, use the nearest road point instead
+  if (Math.abs(x) > 5200 || Math.abs(z) > 5200) return EXP.freePoint(x, z);   // a point in the new city (not in a river or the sea)
   x = Math.max(-5200, Math.min(5200, x)); z = Math.max(-5200, Math.min(5200, z));
   // A Grand Garage destination = its forecourt, just outside the wide glass entrance (not the middle of the showroom).
   for (const d of dealerShops) if (Math.abs(x - d.x) < GARAGE_W / 2 + 2 && Math.abs(z - d.z) < GARAGE_D / 2 + 2) return [d.x, d.z - GARAGE_D / 2 - 14];
@@ -4366,6 +4377,7 @@ function drawCityMap() {
   ctx.fillStyle = '#f2efe9'; ctx.fillRect(X(-CITY_HALF), Y(-CITY_HALF), CITY_HALF * 2 * S, CITY_HALF * 2 * S);
   ctx.fillStyle = '#f3e6c0'; ctx.fillRect(X(590 - 360), Y(805 - 17), 720 * S, 34 * S);
   ctx.fillStyle = '#aadaff'; ctx.fillRect(X(610 - 345), Y(930 - 115), 690 * S, 230 * S);
+  { const ev = { X, Y, S, wx0, wx1, wz0, wz1, vis, label, halo }; EXP.drawMapGround(ctx, ev); EXP.drawMapRoads(ctx, ev); }   // the 7 new blocks: land, sea, rivers, roads, bridges, flyovers, trams, names
 
   // 2. parks / sports grounds / market / car park (ground fills)
   for (const f of cityMapFacilities) {
@@ -4755,6 +4767,8 @@ function mapSearchBuild() {
   for (const d of districtDefs) mapSearchIndex.push({ type: 'place', name: d[0], sub: 'District', x: d[1], z: d[2], s: 0.3 });
   for (const f of cityMapFacilities) if (f.label) mapSearchIndex.push({ type: 'place', name: f.label, alias: f.type === 'dealer' ? 'car dealership grand garage cars vehicle dealer' : '', sub: MAP_FACILITY_LABEL[f.type] || 'Place', x: f.x, z: f.z, s: 1.4 });
   mapSearchIndex.push({ type: 'place', name: 'Lagos Lagoon', alias: 'river water creek sea waterfront', sub: 'Lagoon · river', x: 610, z: 930, s: 0.4 });
+  for (const p of EXP.places()) mapSearchIndex.push({ type: 'place', ...p });
+  for (const st of EXP.streetIndex()) mapSearchIndex.push({ type: 'place', name: st.name, sub: st.hwy ? 'Expressway \u00b7 New Lagos' : 'Street \u00b7 New Lagos', x: st.x, z: st.z, s: st.hwy ? 0.12 : 0.6 });
   mapSearchIndex.push({ type: 'place', name: 'Lagoon Beach', alias: 'sand shore waterfront river', sub: 'Beach', x: 590, z: 805, s: 0.9 });
   for (const axis of ['x', 'z']) for (let idx = -24; idx <= 24; idx++) for (let part = 0; part < 2; part++)
     mapSearchIndex.push({ type: 'street', name: streetName(axis, idx, part), sub: 'Street', axis, idx, part });
@@ -4886,7 +4900,7 @@ const mapPointerEnd = e => {
   mapPtrs.delete(e.pointerId); cityMapCanvas.classList.remove('grabbing');
   if (mapGesture && mapGesture.type === 'pan' && e.type === 'pointerup' && mapGesture.moved < 6 && performance.now() - mapGesture.t0 < 600)
   { const wx = mapView.cx + (p.x - mapW / 2) / mapView.scale, wz = mapView.cz + (p.y - mapH / 2) / mapView.scale;
-    mapShowCard(mapPick(wx, wz) || (Math.abs(wx) < CITY_HALF && Math.abs(wz) < CITY_HALF ? { pin: [wx, wz] } : null)); }
+    mapShowCard(mapPick(wx, wz) || (Math.abs(wx) < WORLD_LIM && Math.abs(wz) < WORLD_LIM && !EXP.isWater(wx, wz) ? { pin: [wx, wz] } : null)); }
   const rest = [...mapPtrs.values()];
   mapGesture = rest.length === 1 ? { type: 'pan', x0: rest[0].x, y0: rest[0].y, cx0: mapView.cx, cz0: mapView.cz, moved: 99, t0: 0 } : null;
 };
@@ -5046,6 +5060,7 @@ function animate() {
   }
 
   worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)
+  EXP.update(uiDt, player.position.x, player.position.z);   // rivers, signals, trams
   uiUpdateElapsed += uiDt;
   if (nav.active) updateNav(uiDt);
   if (cityMapOpen) updateCityMap(uiDt);
@@ -5054,7 +5069,8 @@ function animate() {
     if (clockEl) { clockEl.textContent = LT.fmt24(LT.nowMs(), true); clockEl.title = 'Lagos time (WAT)'; }
     if (districtEl) {
       const n = nearestDistrictFor(player.position.x, player.position.z);
-      districtEl.textContent = n[0];
+      const ed = (Math.abs(player.position.x) > CITY_HALF || Math.abs(player.position.z) > CITY_HALF) ? EXP.districtAt(player.position.x, player.position.z) : null;
+      districtEl.textContent = ed || n[0];
     }
     updateEntranceWindow();
     updateDealerWindow();
@@ -5133,8 +5149,8 @@ function animate() {
       // rear axle centre of the car, advance it along the path, then place the body centre ahead of it again
       const rearX = player.position.x - Math.sin(yawNow) * REAR_OFF, rearZ = player.position.z - Math.cos(yawNow) * REAR_OFF;
       const nrx = rearX + Math.sin(mid) * ds, nrz = rearZ + Math.cos(mid) * ds;
-      const nx = Math.max(-5210, Math.min(5210, nrx + Math.sin(yawN) * REAR_OFF));
-      const nz = Math.max(-5210, Math.min(5210, nrz + Math.cos(yawN) * REAR_OFF));
+      const nx = Math.max(-WORLD_LIM, Math.min(WORLD_LIM, nrx + Math.sin(yawN) * REAR_OFF));
+      const nz = Math.max(-WORLD_LIM, Math.min(WORLD_LIM, nrz + Math.cos(yawN) * REAR_OFF));
       if (activeVehicle.escaping || !carBlockedAt(nx, nz, yawN)) { player.position.x = nx; player.position.z = nz; yawNow = yawN; }
       else if (!carBlockedAt(nx, player.position.z, yawN)) { player.position.x = nx; yawNow = yawN; }
       else if (!carBlockedAt(player.position.x, nz, yawN)) { player.position.z = nz; yawNow = yawN; }
@@ -5177,7 +5193,8 @@ function animate() {
         L.intensity = headlightsOn ? 1400 : 0;
       });
     }
-    activeVehicle.root.position.set(player.position.x,0.3,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
+    player.position.y = EXP.heightAt(player.position.x, player.position.z, player.position.y);   // up the ramps of flyovers and bridges
+    activeVehicle.root.position.set(player.position.x,0.3 + player.position.y,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
   } else if (ride) {
     rideStep(frameDt, forward, side, moving, running);   // walking about inside a bus: the player lives in the bus's own frame
   } else if (moving) {
@@ -5192,14 +5209,15 @@ function animate() {
     const steps = Math.max(1, Math.ceil(distance / 0.2));
     let pen = walkerPenetration(player.position.x, player.position.z);   // > 0 only if something already overlaps (e.g. just spawned inside it): then only moves that do not go deeper are allowed
     for (let i = 0; i < steps; i++) {
-      const nextX = Math.max(-5210, Math.min(5210, player.position.x + dx / steps));
-      const nextZ = Math.max(-5210, Math.min(5210, player.position.z + dz / steps));
+      const nextX = Math.max(-WORLD_LIM, Math.min(WORLD_LIM, player.position.x + dx / steps));
+      const nextZ = Math.max(-WORLD_LIM, Math.min(WORLD_LIM, player.position.z + dz / steps));
       const penX = walkerPenetration(nextX, player.position.z);
       if (penX <= 0 || penX <= pen) { player.position.x = nextX; pen = penX; }
       const penZ = walkerPenetration(player.position.x, nextZ);
       if (penZ <= 0 || penZ <= pen) { player.position.z = nextZ; pen = penZ; }
     }
     player.rotation.y = Math.atan2(dx, dz);
+    player.position.y = EXP.heightAt(player.position.x, player.position.z, player.position.y);
     if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
   }
   pushFromBuses();   // a bus that drives into a walker / a driven car shoves it clear at once (never the other way round: every screen shows the same bus)

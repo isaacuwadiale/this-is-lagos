@@ -1,0 +1,658 @@
+// This Is Lagos - EXPANSION data layer (pure maths, no THREE, nothing stored per building).
+// The original city (+-5250) is untouched. Seven extra city-sized blocks surround it (3x3 blocks, the south-middle block is the Atlantic).
+// Everything here is deterministic from hashes, so every browser sees the same city and nothing is downloaded or stored.
+import { HIGHWAY_NAMES, buildNamePool } from './expansion-names.js';
+
+export const OLD_HALF = 5250, OLD_GATE = 5180, WORLD_HALF = 15750, BLOCK = 10500, CS = 300;
+export const LANE_W = 12, WALK = 14, HW_WALK = 10;
+export const ANG = 70 * Math.PI / 180, COT = 1 / Math.tan(ANG), VNORM = 1 / Math.sin(ANG);
+export const DZ = 420, SHIFT = DZ * COT, SX = 300 / Math.sin(ANG), HW_STEP = 1680;   // 300 perpendicular spacing: ~60% of the old city's road density
+export const BEACH = 150, RIVER_BANK = 26, RIVER_BLOCK = 16;
+export const SEA_WATER = { x0: -OLD_HALF + BEACH, x1: OLD_HALF - BEACH, z0: OLD_HALF + BEACH };
+const mod = (a, n) => ((a % n) + n) % n;
+// ------------------------------------------------------------------ tram lines: 2 north-south + 2 east-west corridors, each a PAIR of tracks (one per direction).
+// They sit on old-city avenues (x or z = +-1890, avenue lines are multiples of 210) so they run straight through the original city and on across the whole expansion.
+export const TRAM = { HALF: 10, TRACK: 5.5, BALLAST: 11.5, CLEAR: 30, SPEED: 60, DWELL: 9, LINES: [] };
+{
+  const E = 5330;   // north-south lines end at the beach terminus
+  TRAM.LINES = [
+    { id: 'T0', n: 0, ax: 'z', c: -1890, a0: -WORLD_HALF + 60, a1: E, name: 'Tram Line 1 (North-South West)', col: 0x2e9e5b },
+    { id: 'T1', n: 1, ax: 'z', c: 1890, a0: -WORLD_HALF + 60, a1: E, name: 'Tram Line 2 (North-South East)', col: 0xd9483b },
+    { id: 'T2', n: 2, ax: 'x', c: -1890, a0: -WORLD_HALF + 60, a1: WORLD_HALF - 60, name: 'Tram Line 3 (East-West North)', col: 0x2f6fd0 },
+    { id: 'T3', n: 3, ax: 'x', c: 1890, a0: -WORLD_HALF + 60, a1: WORLD_HALF - 60, name: 'Tram Line 4 (East-West South)', col: 0xe0a21b },
+  ];
+  for (const L of TRAM.LINES) { L.len = L.a1 - L.a0; L.dx = L.ax === 'x' ? 1 : 0; L.dz = L.ax === 'z' ? 1 : 0; L.nst = Math.round(L.len / 1500); L.gap = L.len / L.nst; }
+}
+export const tramPoint = (L, u) => L.ax === 'z' ? [L.c, u] : [u, L.c];
+export function tramDist(x, z) {   // distance to the nearest tram corridor centre line (1e9 if none)
+  let d = 1e9;
+  for (const L of TRAM.LINES) { const u = L.ax === 'z' ? z : x, c = L.ax === 'z' ? x : z; if (u > L.a0 - 30 && u < L.a1 + 30) d = Math.min(d, Math.abs(c - L.c)); }
+  return d;
+}
+export function tramHitsRect(x0, x1, z0, z1, m) {
+  for (const L of TRAM.LINES) {
+    const lo = L.ax === 'z' ? x0 : z0, hi = L.ax === 'z' ? x1 : z1, ulo = L.ax === 'z' ? z0 : x0, uhi = L.ax === 'z' ? z1 : x1;
+    if (hi > L.c - m && lo < L.c + m && uhi > L.a0 - 30 && ulo < L.a1 + 30) return true;
+  }
+  return false;
+}
+export function tramPointAt(L, s) { const u = L.a0 + s; return tramPoint(L, u); }
+
+
+// ------------------------------------------------------------------ hashing / noise
+export function hash(a, b = 0, c = 0, d = 0) {
+  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x85ebca6b) ^ Math.imul(d | 0, 0xc2b2ae35);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+export function rng(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+export const hashRng = seed => rng(seed);
+export function vnoise(x, z, seed = 0) {
+  const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi, u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+  const a = hash(xi, zi, seed), b = hash(xi + 1, zi, seed), c = hash(xi, zi + 1, seed), d = hash(xi + 1, zi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+// ------------------------------------------------------------------ land / sea
+export const onMap = (x, z) => Math.abs(x) <= WORLD_HALF && Math.abs(z) <= WORLD_HALF;
+export const inOld = (x, z) => Math.abs(x) <= OLD_HALF && Math.abs(z) <= OLD_HALF;
+export const inSeaBlock = (x, z) => Math.abs(x) < OLD_HALF && z > OLD_HALF;
+export const inSeaWater = (x, z) => x > SEA_WATER.x0 && x < SEA_WATER.x1 && z > SEA_WATER.z0;
+export const isLand = (x, z) => onMap(x, z) && !inOld(x, z) && !inSeaBlock(x, z);
+export function seaDepth(x, z) { return inSeaWater(x, z) ? Math.min(x - SEA_WATER.x0, SEA_WATER.x1 - x, z - SEA_WATER.z0) : 0; }
+
+// ------------------------------------------------------------------ road lines
+// H lines run east-west at z = k * 420; V lines meet them at 70/110 degrees; X lines are the north-south highways at x = m * 1680.
+// Every 4th H line (z = h * 1680) and every X line is a HIGHWAY (4 / 6 / 10 lanes) and lines up with an old-city avenue, so they join the old city.
+const lineCache = new Map();
+export const hwLanes = n => mod(n, 3) === 0 ? 10 : mod(n, 2) === 0 ? 6 : 4;
+export function lineInfo(t, idx) {
+  const key = t + idx; let L = lineCache.get(key); if (L) return L;
+  let hwy = false, lanes;
+  if (t === 'X') { hwy = true; lanes = hwLanes(idx); }
+  else if (t === 'H' && mod(idx, 4) === 0) { hwy = true; lanes = hwLanes(idx / 4); }
+  else lanes = hash(t === 'H' ? 11 : 13, idx, 5) < 0.30 ? 2 : 4;   // 30% of the new development roads are 2-lane
+  const med = hwy ? 8 : 0, hw = lanes * LANE_W / 2 + med / 2;
+  L = { id: key, t, idx, lanes, hwy, med, hw, walk: hwy ? HW_WALK : WALK, speed: hwy ? (lanes >= 10 ? 100 : lanes >= 6 ? 80 : 70) : (lanes >= 4 ? 50 : 30) };
+  lineCache.set(key, L); return L;
+}
+export const nodeXZ = (i, k) => [i * SX + k * SHIFT, k * DZ];
+export function linePoint(t, idx, u) { return t === 'H' ? [u, idx * DZ] : t === 'V' ? [idx * SX + u * COT, u] : [idx * HW_STEP, u]; }
+export const lineDir = t => t === 'H' ? [1, 0] : t === 'V' ? [COT / VNORM, 1 / VNORM] : [0, 1];
+export const lineStation = (t, du) => t === 'V' ? du * VNORM : du;
+export function lineParamOf(t, idx, x, z) { return t === 'H' ? x : z; }
+
+// ------------------------------------------------------------------ names
+let NAMES = null, HWN = HIGHWAY_NAMES;
+export function initNames(used) { NAMES = buildNamePool(used); }
+export function roadName(lineId, part = 0) {
+  if (!NAMES) initNames([]);
+  const t = lineId[0], idx = +lineId.slice(1);
+  if (t === 'X') return HWN[mod(idx + 20, HWN.length)];
+  if (t === 'H' && mod(idx, 4) === 0) return HWN[mod(idx / 4 + 10 + 23, HWN.length)];
+  if (t === 'H') return NAMES[mod((idx + 40) * 9 + part, 1100)];
+  return NAMES[1100 + mod((idx + 80) * 6 + part, 1400)];
+}
+export function namePart(t, idx, u) {   // a long road changes name after a few km, like the old city
+  if (t === 'H') return Math.floor((u + WORLD_HALF) / 4200);
+  if (t === 'V') return Math.floor((u + WORLD_HALF) / 5200);
+  return 0;
+}
+
+// ------------------------------------------------------------------ rivers
+export const RIVERS = [];
+const riverBuckets = new Map();
+const bk = (a, b) => a + ',' + b;
+function genRivers(seed) {
+  RIVERS.length = 0; riverBuckets.clear();
+  const R = rng(seed), blocks = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]], starts = [];
+  for (let n = 0; n < 20; n++) {
+    const [bx, bz] = blocks[n % 7], south = bz === 1;
+    let sx = 0, sz = 0, tries = 0;
+    do { sx = bx * BLOCK + (R() - 0.5) * 7600; sz = bz * BLOCK + (R() - 0.5) * 7600; tries++; }
+    while (tries < 80 && (!isLand(sx, sz) || Math.max(Math.abs(sx), Math.abs(sz)) < 6300 || starts.some(p => Math.hypot(p[0] - sx, p[1] - sz) < 2200)));
+    starts.push([sx, sz]);
+    let th = south ? Math.atan2(9800 - sz, -sx) + (R() - 0.5) * 0.5 : R() * Math.PI * 2;
+    const steps = 22 + Math.floor(R() * 14), w1 = 30 + R() * 26, pts = [], ph = R() * 6.28, amp = 0.16 + R() * 0.2;
+    let x = sx, z = sz, sea = false;
+    for (let s = 0; s <= steps; s++) {
+      const f = s / steps, w = 18 + (w1 - 18) * Math.pow(f, 0.7);
+      pts.push({ x, z, w });
+      th += amp * Math.sin(s * 0.33 + ph) * 0.9 + (R() - 0.5) * 0.25;
+      x += Math.cos(th) * 92; z += Math.sin(th) * 92;
+      if (!isLand(x, z) || (Math.abs(x) < OLD_HALF + 380 && Math.abs(z) < OLD_HALF + 380 && !south)) { sea = inSeaBlock(x, z); break; }
+    }
+    if (pts.length < 8) { n--; continue; }
+    const last = pts[pts.length - 1];
+    if (sea) last.w = Math.max(last.w, 56);   // estuary into the Atlantic
+    else { const L2 = { x: last.x + Math.cos(th) * 70, z: last.z + Math.sin(th) * 70, w: last.w * 2.1 }; pts.push(L2, { x: L2.x + Math.cos(th) * 60, z: L2.z + Math.sin(th) * 60, w: last.w * 1.5 }); }   // ends in a pond
+    RIVERS.push({ id: n, pts, sea });
+  }
+  RIVERS.forEach((r, ri) => {
+    r.segs = [];
+    for (let s = 0; s < r.pts.length - 1; s++) {
+      const a = r.pts[s], b = r.pts[s + 1], pad = Math.max(a.w, b.w) + RIVER_BANK + 70;
+      const seg = { ri, s, ax: a.x, az: a.z, bx: b.x, bz: b.z, wa: a.w, wb: b.w };
+      r.segs.push(seg);
+      for (let cx = Math.floor((Math.min(a.x, b.x) - pad) / CS); cx <= Math.floor((Math.max(a.x, b.x) + pad) / CS); cx++)
+        for (let cz = Math.floor((Math.min(a.z, b.z) - pad) / CS); cz <= Math.floor((Math.max(a.z, b.z) + pad) / CS); cz++) {
+          const k = bk(cx, cz); let l = riverBuckets.get(k); if (!l) riverBuckets.set(k, l = []); l.push(seg);
+        }
+    }
+  });
+}
+// signed distance to the nearest water EDGE (negative = in the water) and the river it belongs to
+export function riverQuery(x, z) {
+  const l = riverBuckets.get(bk(Math.floor(x / CS), Math.floor(z / CS)));
+  if (!l) return null;
+  let best = 1e9, bs = null, bt = 0;
+  for (const g of l) {
+    const dx = g.bx - g.ax, dz = g.bz - g.az, L2 = dx * dx + dz * dz, t = Math.max(0, Math.min(1, ((x - g.ax) * dx + (z - g.az) * dz) / L2));
+    const d = Math.hypot(x - g.ax - dx * t, z - g.az - dz * t) - (g.wa + (g.wb - g.wa) * t);
+    if (d < best) { best = d; bs = g; bt = t; }
+  }
+  return bs && { sd: best, ri: bs.ri, w: bs.wa + (bs.wb - bs.wa) * bt, seg: bs };
+}
+export const riverBucket = (cx, cz) => riverBuckets.get(bk(cx, cz)) || null;
+export const waterNear = (x, z) => { const q = riverQuery(x, z); return q ? q.sd : 1e9; };
+
+// ------------------------------------------------------------------ edges
+const edgeCache = new Map();
+const cut = new Set();
+export const isPresent = e => e.base && !cut.has(e.key);
+function interval(ax, az, bx, bz, x0, x1, z0, z1) {   // Liang-Barsky: parameter range of the segment inside the box (or null)
+  let t0 = 0, t1 = 1; const dx = bx - ax, dz = bz - az;
+  for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dz, az - z0], [dz, z1 - az]]) {
+    if (p === 0) { if (q < 0) return null; } else { const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; } }
+  }
+  return t0 < t1 ? [t0, t1] : null;
+}
+function makeEdge(t, i, k) {
+  const key = t + i + ':' + k;
+  let e = edgeCache.get(key); if (e) return e;
+  let a, b, lineIdx;
+  if (t === 'H') { a = nodeXZ(i, k); b = nodeXZ(i + 1, k); lineIdx = k; }
+  else if (t === 'V') { a = nodeXZ(i, k); b = nodeXZ(i, k + 1); lineIdx = i; }
+  else { a = [i * HW_STEP, k * DZ]; b = [i * HW_STEP, (k + 1) * DZ]; lineIdx = i; }
+  const info = lineInfo(t, lineIdx), dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+  e = { key, t, i, k, ax: a[0], az: a[1], bx: b[0], bz: b[1], len, dx: dx / len, dz: dz / len, info, line: info.id, lineT: t, lineIdx,
+        base: info.hwy || hash(t === 'H' ? 21 : 23, i, k) < 0.9, pieces: [] };
+  // clip: stay on the map, stay out of the old city (highways stop at the old avenue ends = gateways) and out of the sea block
+  const og = info.hwy ? OLD_GATE : OLD_HALF;
+  let pcs = [], inMap = interval(a[0], a[1], b[0], b[1], -WORLD_HALF, WORLD_HALF, -WORLD_HALF, WORLD_HALF);
+  if (inMap) {
+    pcs = [inMap.slice()];
+    for (const R of [[-og, og, -og, og, 'old'], [-OLD_HALF, OLD_HALF, OLD_HALF, 1e9, 'sea']]) {
+      const next = [];
+      for (const [p0, p1] of pcs) {
+        const iv = interval(a[0] + dx * p0, a[1] + dz * p0, a[0] + dx * p1, a[1] + dz * p1, R[0], R[1], R[2], R[3]);
+        if (!iv) { next.push([p0, p1]); continue; }
+        const s0 = p0 + (p1 - p0) * iv[0], s1 = p0 + (p1 - p0) * iv[1];
+        if (s0 - p0 > 1e-6) next.push([p0, s0, null, R[4] === 'old' && info.hwy ? 'B' : 'cap']);
+        if (p1 - s1 > 1e-6) next.push([s1, p1, R[4] === 'old' && info.hwy ? 'A' : 'cap', null]);
+      }
+      pcs = next;
+    }
+  }
+  for (const p of pcs) {
+    if ((p[1] - p[0]) * len < 24) continue;
+    const mapA = p[0] > 1e-6 && Math.abs(a[0] + dx * p[0]) > WORLD_HALF - 1 + 0 || p[0] > 1e-6 && Math.abs(a[1] + dz * p[0]) > WORLD_HALF - 1;
+    const mapB = p[1] < 1 - 1e-6 && (Math.abs(a[0] + dx * p[1]) > WORLD_HALF - 1 || Math.abs(a[1] + dz * p[1]) > WORLD_HALF - 1);
+    const sA = p[2] || (p[0] > 1e-6 ? 'cap' : null), sB = p[3] || (p[1] < 1 - 1e-6 ? 'cap' : null);
+    e.pieces.push({ t0: p[0], t1: p[1], endA: sA === 'A' ? 'gate' : sA, endB: sB === 'B' ? 'gate' : sB, mapA, mapB });
+  }
+  edgeCache.set(key, e);
+  if (edgeCache.size > 60000) { const keep = [...edgeCache.entries()].slice(-20000); edgeCache.clear(); for (const [k2, v] of keep) edgeCache.set(k2, v); }
+  return e;
+}
+export function edgesInBox(x0, z0, x1, z1) {
+  const out = [], seen = new Set(), push = e => { if (!seen.has(e.key)) { seen.add(e.key); out.push(e); } };
+  const kLo = Math.floor(z0 / DZ) - 1, kHi = Math.ceil(z1 / DZ) + 1;
+  for (let k = kLo; k <= kHi; k++) {
+    const zk = k * DZ, ofs = k * SHIFT;
+    if (zk >= z0 - 2 && zk <= z1 + 2) for (let i = Math.floor((x0 - ofs) / SX) - 1, e1 = Math.ceil((x1 - ofs) / SX); i <= e1; i++) { const x = i * SX + ofs; if (x + SX >= x0 && x <= x1) push(makeEdge('H', i, k)); }
+    const z2 = zk + DZ; if (z2 < z0 || zk > z1) continue;
+    for (let i = Math.floor((x0 - (k + 1) * SHIFT) / SX) - 1, e1 = Math.ceil((x1 - ofs) / SX) + 1; i <= e1; i++) {
+      const xa = i * SX + ofs, xb = i * SX + ofs + SHIFT; if (Math.max(xa, xb) >= x0 && Math.min(xa, xb) <= x1) push(makeEdge('V', i, k));
+    }
+    for (let m = Math.floor(x0 / HW_STEP); m <= Math.ceil(x1 / HW_STEP); m++) { const x = m * HW_STEP; if (x >= x0 - 2 && x <= x1 + 2) push(makeEdge('X', m, k)); }
+  }
+  return out;
+}
+function segInt(ax, az, bx, bz, cx, cz, dx, dz) {   // segment AB x CD -> [t, u] or null
+  const r1 = bx - ax, r2 = bz - az, s1 = dx - cx, s2 = dz - cz, den = r1 * s2 - r2 * s1;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((cx - ax) * s2 - (cz - az) * s1) / den, u = ((cx - ax) * r2 - (cz - az) * r1) / den;
+  return [t, u];
+}
+
+// ------------------------------------------------------------------ bridges (over rivers) and flyovers (road over road)
+export const SPANS = [];
+const spanBuckets = new Map(), spansByLine = new Map();
+export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 130 }, BRG = { H: 7.5, RL: 90 };
+export function spanProfile(sp, s) {
+  const e = Math.min(s, sp.len - s); if (e <= 0) return 0;
+  const x = Math.min(1, e / sp.rl); return sp.h * x * x * (3 - 2 * x);
+}
+function addSpan(sp) {
+  sp.id = SPANS.length; SPANS.push(sp);
+  let l = spansByLine.get(sp.line); if (!l) spansByLine.set(sp.line, l = []); l.push(sp);
+  const ex = Math.abs(sp.dx) * sp.len / 2 + Math.abs(sp.dz) * sp.hwid, ez = Math.abs(sp.dz) * sp.len / 2 + Math.abs(sp.dx) * sp.hwid;
+  for (let cx = Math.floor((sp.cx - ex) / CS); cx <= Math.floor((sp.cx + ex) / CS); cx++) for (let cz = Math.floor((sp.cz - ez) / CS); cz <= Math.floor((sp.cz + ez) / CS); cz++) {
+    const k = bk(cx, cz); let l2 = spanBuckets.get(k); if (!l2) spanBuckets.set(k, l2 = []); l2.push(sp);
+  }
+}
+export const spansNearChunk = (cx, cz) => spanBuckets.get(bk(cx, cz)) || [];
+export const spansOnLine = line => spansByLine.get(line) || [];
+function makeSpan(kind, t, idx, u0, u1, extra) {   // u0..u1 = parameter range along the line
+  const info = lineInfo(t, idx), [px, pz] = linePoint(t, idx, u0), [dx, dz] = lineDir(t), len = lineStation(t, u1 - u0);
+  const sp = { kind, line: info.id, t, idx, u0, u1, px, pz, dx, dz, len, cx: px + dx * len / 2, cz: pz + dz * len / 2,
+               hwid: info.hw + info.walk + 2, info, h: kind === 'flyover' ? FLY.H : BRG.H, rl: kind === 'flyover' ? FLY.RL : BRG.RL, ...extra };
+  return sp;
+}
+export function spanLocal(sp, x, z) { const rx = x - sp.px, rz = z - sp.pz; return { s: rx * sp.dx + rz * sp.dz, o: -rx * sp.dz + rz * sp.dx }; }
+export function decksAt(x, z) {   // deck heights over (x,z): [{y, sp, s, o}]
+  const l = spanBuckets.get(bk(Math.floor(x / CS), Math.floor(z / CS))); if (!l) return null;
+  let out = null;
+  for (const sp of l) { const q = spanLocal(sp, x, z); if (q.s < 0 || q.s > sp.len || Math.abs(q.o) > sp.hwid) continue; (out || (out = [])).push({ y: spanProfile(sp, q.s), sp, s: q.s, o: q.o }); }
+  return out;
+}
+export const elevOnLine = (line, x, z) => {
+  const l = spansByLine.get(line); if (!l) return 0;
+  for (const sp of l) { const q = spanLocal(sp, x, z); if (q.s >= 0 && q.s <= sp.len) return spanProfile(sp, q.s); }
+  return 0;
+};
+export const underFlyover = (m, z) => { const l = spansByLine.get('X' + m); if (!l) return false; for (const sp of l) if (sp.kind === 'flyover') { const s = z - sp.pz; if (Math.abs(s - sp.len / 2) <= FLY.UNDER) return true; } return false; };
+
+let ready = false;
+export const STATS = { bridges: 0, flyovers: 0, hwBridges: 0, cutEdges: 0 };
+export function initExpansion(usedNames, seed = 4242) {
+  if (ready) return; ready = true;
+  initNames(usedNames || []);
+  genRivers(seed);
+  // 1. every edge touching a river corridor
+  const near = new Map();   // edgeKey -> {e, samples:[{t, sd}]}
+  for (const r of RIVERS) for (const g of r.segs) {
+    const pad = Math.max(g.wa, g.wb) + RIVER_BANK + 40;
+    for (const e of edgesInBox(Math.min(g.ax, g.bx) - pad, Math.min(g.az, g.bz) - pad, Math.max(g.ax, g.bx) + pad, Math.max(g.az, g.bz) + pad)) {
+      if (!e.pieces.length || near.has(e.key)) continue;
+      let hit = false;
+      for (let s = 0; s <= e.len; s += 8) { const q = riverQuery(e.ax + e.dx * s, e.az + e.dz * s); if (q && q.sd < RIVER_BANK) { hit = true; break; } }
+      if (hit) near.set(e.key, e);
+    }
+  }
+  // 2. group river-touching edges by road line. Highways MUST bridge; ordinary roads bridge only at chosen places.
+  const lines = new Map();
+  for (const e of near.values()) { let l = lines.get(e.line); if (!l) lines.set(e.line, l = { e0: e, edges: [] }); l.edges.push(e); }
+  const crossingsOn = (t, idx, uLo, uHi) => {   // river corridor intervals along a whole line
+    const out = []; let cur = null;
+    for (let u = uLo; u <= uHi; u += 8) {
+      const [x, z] = linePoint(t, idx, u), q = riverQuery(x, z);
+      if (q && q.sd < RIVER_BANK) { if (!cur) cur = { a: u, b: u, w: q.w }; cur.b = u; cur.w = Math.max(cur.w, q.w); } else if (cur) { out.push(cur); cur = null; }
+    }
+    if (cur) out.push(cur); return out;
+  };
+  const rangeOfEdges = (t, edges) => { let lo = 1e9, hi = -1e9; for (const e of edges) for (const [x, z] of [[e.ax, e.az], [e.bx, e.bz]]) { const u = t === 'H' ? x : z; lo = Math.min(lo, u); hi = Math.max(hi, u); } return [lo - 60, hi + 60]; };
+  const cand = [], mand = [];
+  for (const [line, g] of lines) {
+    const t = g.e0.lineT, idx = g.e0.lineIdx, [lo, hi] = rangeOfEdges(t, g.edges);
+    for (const iv of crossingsOn(t, idx, lo, hi)) {
+      const sp = makeSpan('bridge', t, idx, iv.a - BRG.RL / (t === 'V' ? VNORM : 1) , iv.b + BRG.RL / (t === 'V' ? VNORM : 1), { river: true, wMax: iv.w });
+      if (g.e0.info.hwy) mand.push(sp);
+      else if (iv.b - iv.a < 260) cand.push(sp);
+    }
+  }
+  const spans = [];
+  const overlaps = sp => spans.some(o => o.line === sp.line && Math.min(o.u1, sp.u1) > Math.max(o.u0, sp.u0) - 40);
+  for (const sp of mand) if (!overlaps(sp)) spans.push(sp);
+  STATS.hwBridges = spans.length;
+  const ordered = cand.map(sp => [hash(sp.idx, Math.round(sp.u0), 77), sp]).sort((a, b) => a[0] - b[0]);
+  for (const [, sp] of ordered) {
+    if (spans.length >= 60) break;
+    if (overlaps(sp)) continue;
+    // an ordinary road may only bridge when the whole span lies on real, present, unclipped road and does not cross a highway
+    let ok = true;
+    const n = Math.ceil((sp.u1 - sp.u0) / 20);
+    for (let s = 0; s <= n && ok; s++) {
+      const u = sp.u0 + (sp.u1 - sp.u0) * s / n, [x, z] = linePoint(sp.t, sp.idx, u);
+      if (!isLand(x, z) || Math.abs(x) > WORLD_HALF - 200 || Math.abs(z) > WORLD_HALF - 200) { ok = false; break; }
+      const m = Math.round(x / HW_STEP); if (Math.abs(x - m * HW_STEP) < 130) ok = false;
+      const k = Math.round(z / DZ); if (sp.t === 'V' && mod(k, 4) === 0 && Math.abs(z - k * DZ) < 140) ok = false;
+      const kk = Math.floor(z / DZ), ii = sp.t === 'H' ? Math.floor((x - kk * SHIFT) / SX) : sp.idx;
+      const e = sp.t === 'H' ? makeEdge('H', ii, sp.idx) : makeEdge('V', sp.idx, kk);
+      if (!isPresent(e) || !e.pieces.length) ok = false;
+    }
+    if (ok) spans.push(sp);
+  }
+  // spans of the road lines that were chosen get registered; every other river-touching edge is closed at the river
+  const bridged = new Set();
+  for (const sp of spans) { addSpan(sp); for (let u = sp.u0; u <= sp.u1; u += 10) { const [x, z] = linePoint(sp.t, sp.idx, u); const kk = Math.floor(z / DZ); bridged.add(sp.t === 'H' ? 'H' + Math.floor((x - sp.idx * SHIFT) / SX) + ':' + sp.idx : sp.t === 'V' ? 'V' + sp.idx + ':' + kk : 'X' + sp.idx + ':' + kk); } }
+  STATS.bridges = spans.length;
+  for (const e of near.values()) if (!bridged.has(e.key) && e.t !== 'X' && !e.info.hwy) cut.add(e.key);
+  // 2b. tram bridges: every time a tram corridor meets a river it rides a low bridge (60-unit ramps, deck 3.6 above the ground)
+  STATS.tramBridges = 0;
+  const tramSpans = [];
+  for (const L of TRAM.LINES) {
+    let cur = null; const ivs = [];
+    for (let u = L.a0; u <= L.a1; u += 8) {
+      const [x, z] = tramPoint(L, u), q = riverQuery(x, z);
+      if (q && q.sd < RIVER_BANK + 10) { if (!cur) cur = { a: u, b: u }; cur.b = u; } else if (cur) { ivs.push(cur); cur = null; }
+    }
+    if (cur) ivs.push(cur);
+    for (const iv of ivs) {
+      const u0 = iv.a - 64, u1 = iv.b + 64, [px, pz] = tramPoint(L, u0), len = u1 - u0;
+      const sp = { kind: 'bridge', tram: true, river: true, line: L.id, t: 'T', idx: L.n, u0, u1, px, pz, dx: L.dx, dz: L.dz, len, cx: px + L.dx * len / 2, cz: pz + L.dz * len / 2,
+                   hwid: TRAM.HALF + 4, info: { id: L.id, t: 'T', idx: L.n, hw: TRAM.HALF, walk: 3, hwy: false }, h: 3.6, rl: 64 };
+      addSpan(sp); tramSpans.push(sp); STATS.tramBridges++;
+    }
+  }
+  // 3. flyovers: a north-south highway rises over a crossing road; roads that would meet the ramps are closed
+  const fly = [], flyCand = [];
+  for (let m = -9; m <= 9; m++) {
+    const x = m * HW_STEP;
+    for (let k = -37; k <= 36; k++) {
+      for (const e of edgesInBox(x - 400, k * DZ - 5, x + 400, (k + 1) * DZ + 5)) {
+        if (e.t === 'X' || !e.pieces.length || !isPresent(e)) continue;
+        const r = segInt(x, -1e5, x, 1e5, e.ax, e.az, e.bx, e.bz); if (!r || r[1] < 0.02 || r[1] > 0.98) continue;
+        const z = -1e5 + r[0] * 2e5; if (Math.abs(z) > WORLD_HALF - 1400) continue;
+        flyCand.push({ m, z, key: e.key });
+      }
+    }
+  }
+  const order = flyCand.map(c => [hash(c.m, Math.round(c.z), 91), c]).sort((a, b) => a[0] - b[0]).map(a => a[1]);
+  const placed = [];
+  for (const minD of [900, 650, 450]) {
+    for (const c of order) {
+      if (fly.length >= 100) break;
+      if (placed.includes(c)) continue;
+      const half = FLY.FLAT + FLY.RL, x = c.m * HW_STEP;
+      if (placed.some(p => Math.hypot(p.m * HW_STEP - x, p.z - c.z) < minD)) continue;
+      let ok = !tramHitsRect(x - 140, x + 140, c.z - half - 60, c.z + half + 60, TRAM.CLEAR + 20);
+      for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
+        const zz = c.z + s;
+        if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300) ) ok = false;
+        const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
+        if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60)) ok = false;
+      }
+      if (!ok) continue;
+      // crossing edges inside the ramps get closed; another highway inside the ramps rules the site out
+      const ramps = [];
+      for (const e of edgesInBox(x - 400, c.z - half - 10, x + 400, c.z + half + 10)) {
+        if (!e.pieces.length || !isPresent(e)) continue;
+        const r = segInt(x, c.z - half - 10, x, c.z + half + 10, e.ax, e.az, e.bx, e.bz); if (!r || r[1] < -0.001 || r[1] > 1.001 || r[0] < 0 || r[0] > 1) continue;
+        const d = Math.abs(c.z - half - 10 + r[0] * (2 * half + 20) - c.z);
+        if (e.t === 'X') continue;
+        if (d > FLY.UNDER) { if (e.info.hwy) { ok = false; break; } ramps.push(e.key); }
+      }
+      if (!ok) continue;
+      placed.push(c);
+      const sp = makeSpan('flyover', 'X', c.m, c.z - half, c.z + half, { crossKey: c.key });
+      fly.push(sp); for (const k of ramps) cut.add(k);
+    }
+    if (fly.length >= 100) break;
+  }
+  for (const sp of fly) addSpan(sp);
+  STATS.flyovers = fly.length;
+  // 4. roads that would meet a bridge ramp are closed too
+  for (const sp of spans.concat(tramSpans)) {
+    const ex = Math.abs(sp.dx) * sp.len / 2 + sp.hwid, ez = Math.abs(sp.dz) * sp.len / 2 + sp.hwid;
+    for (const e of edgesInBox(sp.cx - ex, sp.cz - ez, sp.cx + ex, sp.cz + ez)) {
+      if (e.line === sp.line || e.t === 'X' || !e.pieces.length) continue;
+      const r = segInt(sp.px, sp.pz, sp.px + sp.dx * sp.len, sp.pz + sp.dz * sp.len, e.ax, e.az, e.bx, e.bz);
+      if (r && r[0] > -0.02 && r[0] < 1.02 && r[1] > -0.02 && r[1] < 1.02) cut.add(e.key);
+    }
+  }
+  STATS.cutEdges = cut.size;
+}
+
+// ------------------------------------------------------------------ road network of one chunk (segments, junctions with 70/110 degree fillets, dead ends)
+const TAU = Math.PI * 2;
+function solveCorner(a, b) {   // arms a (CCW side) and b (CW side): kerb-line corner P and station of P along each arm
+  const rx = -(-a.dz * a.hw) - (-b.dz * b.hw), rz = -(a.dx * a.hw) - (b.dx * b.hw);   // -(n_a*hw_a) - (n_b*hw_b) with n = (-dz, dx)
+  const det = -a.dx * b.dz + b.dx * a.dz; if (Math.abs(det) < 1e-6) return null;
+  const s = (rx * -b.dz + b.dx * rz) / det, t = (a.dx * rz - a.dz * rx) / det;
+  return { s, t };
+}
+export function network(cx, cz) {
+  const x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS, M = 700;
+  const edges = edgesInBox(x0 - M, z0 - M, x1 + M, z1 + M).filter(e => e.pieces.length && isPresent(e));
+  const xs = edges.filter(e => e.t === 'X'), lat = edges.filter(e => e.t !== 'X');
+  const coveredBy = (e, t, tol = 1e-6) => e.pieces.some(p => t >= p.t0 - tol && t <= p.t1 + tol);
+  const J = new Map(), stations = new Map();   // junction key -> junction ; edge key -> [{t, jk}]
+  const addSt = (e, t, jk) => { let l = stations.get(e.key); if (!l) stations.set(e.key, l = []); if (!l.some(s => s.jk === jk)) l.push({ t, jk }); };
+  const junc = (key, x, z) => { let j = J.get(key); if (!j) J.set(key, j = { key, x, z, arms: [] }); return j; };
+  // crossings of the north-south highways with ordinary roads
+  for (const xe of xs) for (const le of lat) {
+    if (Math.max(le.ax, le.bx) < xe.ax - 2 || Math.min(le.ax, le.bx) > xe.ax + 2) continue;
+    const r = segInt(xe.ax, xe.az, xe.bx, xe.bz, le.ax, le.az, le.bx, le.bz); if (!r) continue;
+    if (r[0] < -1e-6 || r[0] > 1 + 1e-6 || r[1] < 1e-4 || r[1] > 1 - 1e-4) continue;
+    if (!coveredBy(xe, r[0]) || !coveredBy(le, r[1])) continue;
+    const px = xe.ax, pz = xe.az + (xe.bz - xe.az) * r[0];
+    if (underFlyover(xe.i, pz)) continue;
+    const jk = 'C' + xe.i + ':' + le.key; junc(jk, px, pz); addSt(xe, r[0], jk); addSt(le, r[1], jk);
+  }
+  // sub-segments
+  const segs = [];
+  for (const e of edges) {
+    const st = (stations.get(e.key) || []).sort((a, b) => a.t - b.t);
+    for (const p of e.pieces) {
+      const pts = [{ t: p.t0, end: p.t0 <= 1e-6 ? 'node' : p.endA }];
+      for (const s of st) if (s.t > p.t0 + 1e-5 && s.t < p.t1 - 1e-5) pts.push({ t: s.t, jk: s.jk });
+      pts.push({ t: p.t1, end: p.t1 >= 1 - 1e-6 ? 'node' : p.endB });
+      for (let n = 0; n < pts.length - 1; n++) {
+        const A = pts[n], B = pts[n + 1], ax = e.ax + (e.bx - e.ax) * A.t, az = e.az + (e.bz - e.az) * A.t, bx = e.ax + (e.bx - e.ax) * B.t, bz = e.az + (e.bz - e.az) * B.t;
+        const len = (B.t - A.t) * e.len; if (len < 6) continue;
+        const seg = { e, line: e.line, info: e.info, ax, az, bx, bz, dx: e.dx, dz: e.dz, len, ta: A.t, tb: B.t, A: {}, B: {}, trimA: { l: 0, r: 0 }, trimB: { l: 0, r: 0 }, mx: (ax + bx) / 2, mz: (az + bz) / 2 };
+        const endRef = (pt, node, which) => {
+          if (pt.jk) return { j: pt.jk };
+          if (pt.end === 'node') {
+            if (e.t === 'X') { const jk = 'C' + e.i + ':' + 'H'; const here = which === 'A' ? e.az : e.bz; /* slab boundary: junction exists only if a crossing was registered there */
+              for (const [k2, j] of J) if (k2[0] === 'C' && Math.abs(j.x - (which === 'A' ? ax : bx)) < 0.5 && Math.abs(j.z - (which === 'A' ? az : bz)) < 0.5) return { j: k2 };
+              return { through: true }; }
+            const i2 = which === 'A' ? e.i : (e.t === 'H' ? e.i + 1 : e.i), k2 = which === 'A' ? e.k : (e.t === 'V' ? e.k + 1 : e.k);
+            const [nx, nz] = nodeXZ(i2, k2); if (!isLand(nx, nz) || (!e.info.hwy && (inOld(nx, nz) || false))) return { cap: true };
+            return { j: 'N' + i2 + ':' + k2, nx, nz };
+          }
+          return { cap: pt.end || true, gate: pt.end === 'gate' };
+        };
+        seg.A = endRef(A, null, 'A'); seg.B = endRef(B, null, 'B');
+        segs.push(seg);
+      }
+    }
+  }
+  // junction arms
+  for (const s of segs) {
+    for (const [end, other] of [['A', 'B'], ['B', 'A']]) {
+      const r = s[end]; if (!r.j) continue;
+      const px = end === 'A' ? s.ax : s.bx, pz = end === 'A' ? s.az : s.bz, sg = end === 'A' ? 1 : -1;
+      const j = junc(r.j, r.nx !== undefined ? r.nx : px, r.nz !== undefined ? r.nz : pz);
+      j.arms.push({ seg: s, end, dx: s.dx * sg, dz: s.dz * sg, hw: s.info.hw, hwy: s.info.hwy, lanes: s.info.lanes, line: s.line, info: s.info });
+    }
+  }
+  const outJ = [];
+  for (const j of J.values()) {
+    const owned = j.x >= x0 && j.x < x1 && j.z >= z0 && j.z < z1;
+    for (const a of j.arms) a.ang = Math.atan2(a.dz, a.dx);
+    j.arms.sort((p, q) => p.ang - q.ang);
+    j.corners = []; j.fans = []; j.caps = [];
+    const n = j.arms.length;
+    if (n === 1) { const a = j.arms[0]; a.seg[a.end].cap = 'dead'; j.caps.push(a); }
+    for (let q = 0; n >= 2 && q < n; q++) {
+      const a = j.arms[q], b = j.arms[(q + 1) % n]; let th = b.ang - a.ang; if (th <= 1e-6) th += TAU;
+      if (n === 2 && Math.abs(th - Math.PI) < 0.02) continue;
+      if (th > 2.9 && th < Math.PI + 0.2) continue;                      // straight side
+      const wA = a.hw + (a.info.walk), wB = b.hw + b.info.walk;
+      if (th > Math.PI + 0.2) {   // outside of a bend: the kerb lines meet BEHIND the node; extend both walkways back to that corner
+        const cr = solveCorner(a, b); if (!cr || cr.s > 0 || cr.t > 0) continue;
+        const ta = a.seg[a.end === 'A' ? 'trimA' : 'trimB'], tb = b.seg[b.end === 'A' ? 'trimA' : 'trimB'];
+        ta.l = Math.min(ta.l, cr.s); tb.r = Math.min(tb.r, cr.t);
+        j.fans.push({ a, b, s: cr.s, t: cr.t }); continue;
+      }
+      const c = solveCorner(a, b); if (!c || c.s < 0 || c.t < 0) continue;
+      const R = 40 + 0.5 * Math.max(a.hw, b.hw), k = R / Math.tan(th / 2), mid = a.ang + th / 2;
+      const P = [j.x + a.dx * c.s - a.dz * a.hw, j.z + a.dz * c.s + a.dx * a.hw];
+      const Cc = [P[0] + Math.cos(mid) * R / Math.sin(th / 2), P[1] + Math.sin(mid) * R / Math.sin(th / 2)];
+      const ta = c.s + k, tb = c.t + k;
+      a.seg[a.end === 'A' ? 'trimA' : 'trimB'].l = Math.max(a.seg[a.end === 'A' ? 'trimA' : 'trimB'].l, ta);
+      b.seg[b.end === 'A' ? 'trimA' : 'trimB'].r = Math.max(b.seg[b.end === 'A' ? 'trimA' : 'trimB'].r, tb);
+      j.corners.push({ P, C: Cc, R, th, a, b, ta, tb });
+    }
+    let maxHW = 0; for (const a of j.arms) maxHW = Math.max(maxHW, a.hw + a.info.walk);
+    for (const a of j.arms) { const tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB']; tr.clear = Math.max(tr.l, tr.r, maxHW * 1.05 + 10); }
+    if (owned) outJ.push(j);
+  }
+  // an arm whose junction is a dead end: mark; segments whose end is a cap keep it
+  const own = segs.filter(s => s.mx >= x0 && s.mx < x1 && s.mz >= z0 && s.mz < z1);
+  // side lanes: arms of a junction that also need to know their trim on the inbound side are read from seg.trimA/B
+  return { segs: own, junctions: outJ };
+}
+
+// ------------------------------------------------------------------ zones, districts, lots
+export const BUSH_AREAS = [];
+function genBush() {
+  if (BUSH_AREAS.length) return;
+  const R = rng(9001);
+  while (BUSH_AREAS.length < 50) {
+    const x = (R() - 0.5) * 2 * (WORLD_HALF - 900), z = (R() - 0.5) * 2 * (WORLD_HALF - 900);
+    if (!isLand(x, z) || Math.max(Math.abs(x), Math.abs(z)) < OLD_HALF + 700) continue;
+    if (BUSH_AREAS.some(b => Math.hypot(b.x - x, b.z - z) < 1500)) continue;
+    BUSH_AREAS.push({ x, z, r: 380 + R() * 420, id: BUSH_AREAS.length });
+  }
+}
+export function bushAt(x, z) {
+  genBush();
+  for (const b of BUSH_AREAS) { const d = Math.hypot(x - b.x, z - z * 0 - b.z); if (d < b.r * (0.78 + 0.3 * vnoise(x / 120, z / 120, 5))) return b; }
+  return null;
+}
+const centres = [];
+function genCentres() {
+  if (centres.length) return;
+  const R = rng(515);
+  for (const [bx, bz] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]]) {
+    centres.push({ x: bx * BLOCK + (R() - 0.5) * 3000, z: bz * BLOCK + (R() - 0.5) * 3000, r: 1500 + R() * 700, p: 1 });   // downtown of the block
+    for (let n = 0; n < 3; n++) centres.push({ x: bx * BLOCK + (R() - 0.5) * 8000, z: bz * BLOCK + (R() - 0.5) * 8000, r: 800 + R() * 700, p: 0.55 + R() * 0.3 });
+  }
+}
+export function urban(x, z) {
+  genCentres();
+  let u = 0.1 + 0.32 * vnoise(x / 2600, z / 2600, 3) + 0.2 * vnoise(x / 900, z / 900, 4);
+  for (const c of centres) { const d = Math.hypot(x - c.x, z - c.z) / c.r; if (d < 1.6) u += c.p * 0.75 * Math.exp(-d * d * 1.7); }
+  return Math.max(0, Math.min(1, u));
+}
+const BLOCK_NAMES = { '-1,-1': 'Ikeja Heights', '0,-1': 'Ogun Gateway', '1,-1': 'Ikorodu Ridge', '-1,0': 'Badagry Corridor', '1,0': 'Lekki-Epe Corridor', '-1,1': 'Amuwo Waterside', '1,1': 'Ibeju Coast' };
+export function districtAt(x, z) {
+  if (inOld(x, z)) return null;
+  const bx = Math.round(x / BLOCK), bz = Math.round(z / BLOCK), nm = BLOCK_NAMES[bx + ',' + bz];
+  if (!nm) return z > OLD_HALF ? 'Atlantic Ocean' : 'Outer Lagos';
+  const u = urban(x, z), q = riverQuery(x, z);
+  const part = bushAt(x, z) ? 'Bushland' : q && q.sd < 160 ? 'Creek Side' : u > 0.78 ? 'Central' : u > 0.5 ? 'Business District' : u > 0.28 ? 'Estates' : 'Outskirts';
+  return nm + ' - ' + part;
+}
+
+export function lotsInChunk(cx, cz) {
+  const x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS, out = [];
+  genBush();
+  const kLo = Math.floor(z0 / DZ) - 1, kHi = Math.floor(z1 / DZ) + 1;
+  for (let k = kLo; k <= kHi; k++) {
+    const zA = k * DZ, zB = zA + DZ, lA = lineInfo('H', k), lB = lineInfo('H', k + 1);
+    if (zB < z0 - 200 || zA > z1 + 200) continue;
+    const mA = lA.hw + lA.walk + 18, mB = lB.hw + lB.walk + 18;
+    for (let i = Math.floor((x0 - (k + 1) * SHIFT) / SX) - 1, e1 = Math.ceil((x1 - k * SHIFT) / SX) + 1; i <= e1; i++) {
+      const lv0 = lineInfo('V', i), lv1 = lineInfo('V', i + 1), mL = (lv0.hw + lv0.walk + 18) * VNORM, mR = (lv1.hw + lv1.walk + 18) * VNORM;
+      const xl = z => i * SX + z * COT, xr = z => (i + 1) * SX + z * COT;
+      const H = DZ - mA - mB; if (H < 70) continue;
+      const nb = H > 300 ? 1 + Math.floor(hash(i, k, 31) * 3) : H > 190 ? 1 + Math.floor(hash(i, k, 31) * 2) : 1;
+      let zc = zA + mA;
+      for (let b = 0; b < nb; b++) {
+        const bh = b === nb - 1 ? zA + DZ - mB - zc : Math.max(66, H / nb * (0.7 + 0.6 * hash(i, k, 32, b)));
+        const za = zc, zb = Math.min(zc + bh, zB - mB); zc = zb + 8;
+        if (zb - za < 56) continue;
+        const L = xl(zb) + mL, Rr = xr(za) - mR, W = Rr - L; if (W < 56) continue;
+        const nl = W > 250 ? 1 + Math.floor(hash(i, k, 33, b) * 3) : W > 150 ? 1 + Math.floor(hash(i, k, 33, b) * 2) : 1;
+        const lw = (W - (nl - 1) * 8) / nl;
+        for (let l = 0; l < nl; l++) {
+          const a0 = L + l * (lw + 8), a1 = a0 + lw, seed = Math.floor(hash(i, k, b * 7 + l, 5) * 4294967295);
+          const cxl = (a0 + a1) / 2, czl = (za + zb) / 2;
+          if (cxl < x0 || cxl >= x1 || czl < z0 || czl >= z1) continue;
+          if (!isLand(a0, za) || !isLand(a1, zb) || !isLand(a0, zb) || !isLand(a1, za)) continue;
+          if (Math.abs(a0) < OLD_HALF + 5 && Math.abs(a1) < OLD_HALF + 5 && Math.abs(za) < OLD_HALF + 5 && Math.abs(zb) < OLD_HALF + 5) continue;
+          // clear of the north-south highways, rivers, ramps
+          let bad = false;
+          const mm = Math.round(((a0 + a1) / 2) / HW_STEP);
+          for (let q = mm - 1; q <= mm + 1; q++) { const xi = lineInfo('X', q), cl = xi.hw + xi.walk + 12, hx = q * HW_STEP; if (a1 > hx - cl && a0 < hx + cl) bad = true; }
+          if (bad || tramHitsRect(a0, a1, za, zb, TRAM.CLEAR)) continue;
+          for (const [px, pz] of [[a0, za], [a1, za], [a0, zb], [a1, zb], [cxl, czl]]) { const q = riverQuery(px, pz); if (q && q.sd < RIVER_BANK + 14) bad = true; }
+          if (bad) continue;
+          const sl = spansNearChunk(Math.floor(cxl / CS), Math.floor(czl / CS));
+          for (const sp of sl) { const qa = spanLocal(sp, cxl, czl); if (qa.s > -80 && qa.s < sp.len + 80 && Math.abs(qa.o) < sp.hwid + Math.max(lw, zb - za) * 0.75 + 20) bad = true; }
+          if (bad) continue;
+          out.push(lotSpec(a0, a1, za, zb, seed));
+        }
+      }
+    }
+  }
+  return out;
+}
+function lotSpec(x0, x1, z0, z1, seed) {
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, u = urban(cx, cz), r = hash(seed, 1), r2 = hash(seed, 2), r3 = hash(seed, 3);
+  const w = x1 - x0, d = z1 - z0;
+  let type, floors = 1;
+  const bush = bushAt(cx, cz), green = vnoise(cx / 1100, cz / 1100, 8);
+  if (bush) type = r < 0.08 ? 'house' : 'bush';
+  else if (green > 0.7 && r < 0.8) type = 'park';
+  else if (r < 0.03 + 0.07 * (1 - u)) type = 'park';
+  else if (r2 < 0.5 * Math.pow(1 - u, 2.2) + 0.03) type = 'bush';
+  else if (u > 0.8) { type = r < 0.12 ? 'highrise' : r < 0.2 ? 'hotel' : 'tower'; floors = type === 'tower' ? (u > 0.9 && r3 > 0.6 ? 96 + Math.floor(r2 * 28) : 40 + Math.floor(r2 * 56)) : 18 + Math.floor(r2 * 22); }
+  else if (u > 0.62) { type = r < 0.28 ? 'tower' : r < 0.45 ? 'hotel' : r < 0.55 ? 'hospital' : r < 0.62 ? 'mall' : 'highrise'; floors = type === 'tower' ? 36 + Math.floor(r2 * 28) : type === 'mall' ? 3 + Math.floor(r2 * 3) : 14 + Math.floor(r2 * 24); }
+  else if (u > 0.42) { type = r < 0.14 ? 'school' : r < 0.22 ? 'church' : r < 0.3 ? 'mosque' : r < 0.4 ? 'market' : r < 0.47 ? 'fuel' : r < 0.55 ? 'warehouse' : r < 0.62 ? 'hotel' : 'mid'; floors = 4 + Math.floor(r2 * 13); }
+  else if (u > 0.22) { type = r < 0.1 ? 'school' : r < 0.17 ? 'church' : r < 0.23 ? 'mosque' : r < 0.32 ? 'shop' : r < 0.4 ? 'market' : r < 0.46 ? 'warehouse' : r < 0.52 ? 'mid' : r < 0.62 ? 'compound' : 'house'; floors = type === 'mid' ? 4 + Math.floor(r2 * 5) : 1 + Math.floor(r2 * 3); }
+  else { type = r < 0.35 ? 'house' : r < 0.5 ? 'compound' : r < 0.58 ? 'shop' : r < 0.64 ? 'church' : r < 0.7 ? 'warehouse' : 'bush'; floors = 1 + Math.floor(r2 * 2); }
+  return { x0, x1, z0, z1, cx, cz, w, d, type, floors, seed, u };
+}
+
+// ------------------------------------------------------------------ map helpers
+export function roadsForMap(x0, z0, x1, z1, hwyOnly) {
+  const out = [];
+  for (const e of edgesInBox(x0, z0, x1, z1)) {
+    if (!e.pieces.length || !isPresent(e) || (hwyOnly && !e.info.hwy)) continue;
+    for (const p of e.pieces) out.push({ ax: e.ax + (e.bx - e.ax) * p.t0, az: e.az + (e.bz - e.az) * p.t0, bx: e.ax + (e.bx - e.ax) * p.t1, bz: e.az + (e.bz - e.az) * p.t1, info: e.info, e });
+  }
+  return out;
+}
+let searchIdx = null;
+export const RIVER_NAMES = ['Ogun River', 'Badagry Creek', 'Ikorodu Creek', 'Majidun Creek', 'Epe Lagoon Channel', 'Lekki Creek', 'Ologe Creek', 'Osun Creek', 'Ado Creek', 'Kuramo Water',
+  'Five Cowrie Creek', 'Ogbe Creek', 'Mile 12 Creek', 'Agboyi Creek', 'Ibeshe Creek', 'Itoikin Creek', 'Ayetoro Creek', 'Yewa River', 'Oshun River', 'Ofin Creek'];
+export function streetIndex() { searchStreets('zz'); return searchIdx || []; }
+export function searchStreets(q) {
+  if (!ready) return [];
+  q = q.trim().toLowerCase(); if (q.length < 2) return [];
+  if (!searchIdx) {
+    searchIdx = [];
+    const add = (t, idx, u0, u1) => {
+      for (let u = u0; u < u1; u += t === 'V' ? 5200 : 4200) {
+        const um = Math.min(u + 2100, u1 - 50), [x, z] = linePoint(t, idx, um); if (!isLand(x, z)) continue;
+        const info = lineInfo(t, idx); searchIdx.push({ name: roadName(info.id, namePart(t, idx, um)), x, z, hwy: info.hwy });
+      }
+    };
+    for (let k = -37; k <= 37; k++) add('H', k, -WORLD_HALF, WORLD_HALF);
+    for (let i = -60; i <= 60; i++) add('V', i, -WORLD_HALF, WORLD_HALF);
+    for (let m = -9; m <= 9; m++) add('X', m, -WORLD_HALF, WORLD_HALF);
+  }
+  const res = [], seen = new Set();
+  for (const s of searchIdx) { if (s.name.toLowerCase().includes(q) && !seen.has(s.name)) { seen.add(s.name); res.push(s); if (res.length >= 8) break; } }
+  return res;
+}
+export function streetAt(x, z) {   // name of the nearest expansion road (for the HUD)
+  let best = null, bd = 90;
+  for (const e of edgesInBox(x - 90, z - 90, x + 90, z + 90)) {
+    if (!e.pieces.length || !isPresent(e)) continue;
+    const t = Math.max(0, Math.min(1, ((x - e.ax) * (e.bx - e.ax) + (z - e.az) * (e.bz - e.az)) / (e.len * e.len)));
+    const d = Math.hypot(x - e.ax - (e.bx - e.ax) * t, z - e.az - (e.bz - e.az) * t) - e.info.hw;
+    if (d < bd) { bd = d; best = e; }
+  }
+  if (!best) return null;
+  const u = best.lineT === 'H' ? x : z; return roadName(best.line, namePart(best.lineT, best.lineIdx, u));
+}
