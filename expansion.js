@@ -136,6 +136,17 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
     }
   }
 
+  // Two-lane service lane between stacked blocks: asphalt from road edge to road edge, a dashed yellow centre line, white edge lines.
+  function serviceLane(st, ln) {
+    const [a, b, c, d] = ln.pts, Y = 0.05;
+    st.A.quad([a[0], Y, a[1]], [b[0], Y, b[1]], [c[0], Y, c[1]], [d[0], Y, d[1]], [0, 1, 0], ASPH);
+    const west = (z) => (z === ln.z0 ? a[0] : d[0]), east = (z) => (z === ln.z0 ? b[0] : c[0]), zm = (ln.z0 + ln.z1) / 2;
+    const wx = (west(ln.z0) + west(ln.z1)) / 2, ex = (east(ln.z0) + east(ln.z1)) / 2;
+    const stripe = (xa, xb, zc, w, col) => st.P.quad([xa, 0.13, zc - w / 2], [xb, 0.13, zc - w / 2], [xb, 0.13, zc + w / 2], [xa, 0.13, zc + w / 2], [0, 1, 0], col);
+    for (let x = wx + 12; x + 8 < ex - 8; x += 16) stripe(x, x + 8, zm, 0.55, YEL);
+    stripe(wx + 6, ex - 6, ln.z0 + 1.2, 0.5, WHITE); stripe(wx + 6, ex - 6, ln.z1 - 1.2, 0.5, WHITE);
+  }
+
   EXP.buildChunk = (cx, cz, entry, job) => {
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
@@ -151,6 +162,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
     job(() => spans(st, entry));
     job(() => rivers(st, entry));
     job(() => buildTram(st, net));
+    job(() => { for (const ln of D.lanesInChunk(cx, cz)) serviceLane(st, ln); });
     job(() => { for (const lot of D.lotsInChunk(cx, cz)) emitLot(st, lot); });
     job(() => finish(st, entry, group));
   };

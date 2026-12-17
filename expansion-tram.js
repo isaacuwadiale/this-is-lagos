@@ -21,7 +21,7 @@ export function buildTram(st, net) {
     const along = L.ax === 'z', c = L.c;
     if (along ? (c < x0 - 20 || c > x1 + 20) : (c < z0 - 20 || c > z1 + 20)) continue;
     const u0 = Math.max(along ? z0 : x0, L.a0), u1 = Math.min(along ? z1 : x1, L.a1); if (u1 - u0 < 1) continue;
-    const dx = L.dx, dz = L.dz, nx = -dz, nz = dx;   // n = (-dz, dx); travel +d uses the -n track, travel -d the +n track
+    const dx = L.dx, dz = L.dz, nx = -dz, nz = dx;   // n = (-dz, dx) points to the right of +d: right-hand running, +d uses the +n track, -d the -n track
     const pt = (u, o, y) => along ? [c + nx * o, y, u] : [u, y, c + nz * o];
     const spans = D.spansOnLine(L.id), elev = u => { if (!spans.length) return 0; const p = L.ax === 'z' ? [c, u] : [u, c]; return D.elevOnLine(L.id, p[0], p[1]); };
     const elevated = spans.length && spans.some(sp => { const a = sp.u0, b = sp.u1; return b > u0 && a < u1; });
@@ -119,8 +119,8 @@ export function createTrains(scene) {
     for (const tr of trains) {
       const Ln = tr.Ln, Tm = Ln.gap / T.SPEED, Tf = Ln.nst * (Tm + T.DWELL), cyc = 2 * (Tf + 12), tt = ((now + tr.phase * cyc) % cyc);
       let dist, dir; if (tt < Tf + 12) { dist = runPos(Ln, Math.min(tt, Tf - 0.001)); dir = 1; } else { dist = Ln.len - runPos(Ln, Math.min(tt - Tf - 12, Tf - 0.001)); dir = -1; }
-      // forward trains use the -n track, returning trains the +n track
-      const side = dir > 0 ? -1 : 1, nx = -Ln.dz, nz = Ln.dx;
+      // right-hand running: forward trains use the +n track (right of +d), returning trains the -n track
+      const side = dir > 0 ? 1 : -1, nx = -Ln.dz, nz = Ln.dx;
       const head = Ln.a0 + dist;
       for (let car = 0; car < 3; car++) {
         const idx = tr.idx * 3 + car, u = head - dir * (car * 31.5 + 15);

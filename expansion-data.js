@@ -465,6 +465,17 @@ export function network(cx, cz) {
       }
     }
   }
+  // A stub that ends in a dead end (barrier posts + round cap) INSIDE another road's carriageway would put posts in that road's lanes.
+  // Such stubs (a side road that crosses a highway at a shallow angle next to a missing cross street) are dropped before junctions are built.
+  {
+    const cnt = new Map(); for (const s of segs) for (const end of ['A', 'B']) { const r = s[end]; if (r.j) cnt.set(r.j, (cnt.get(r.j) || 0) + 1); }
+    for (const s of segs) for (const end of ['A', 'B']) {
+      const r = s[end]; if (!r.j || cnt.get(r.j) !== 1) continue;
+      const px = r.nx !== undefined ? r.nx : (end === 'A' ? s.ax : s.bx), pz = r.nz !== undefined ? r.nz : (end === 'A' ? s.az : s.bz);
+      if (onRoad(px, pz, s.info.hw + 4, s.line)) s.drop = true;
+    }
+    for (let q = segs.length - 1; q >= 0; q--) if (segs[q].drop) segs.splice(q, 1);
+  }
   // junction arms
   for (const s of segs) {
     for (const [end, other] of [['A', 'B'], ['B', 'A']]) {
@@ -503,7 +514,11 @@ export function network(cx, cz) {
       j.corners.push({ P, C: Cc, R, th, a, b, ta, tb });
     }
     let maxHW = 0; for (const a of j.arms) maxHW = Math.max(maxHW, a.hw + a.info.walk);
-    for (const a of j.arms) { const tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB']; tr.clear = Math.max(tr.l, tr.r, maxHW * 1.05 + 10); }
+    for (const a of j.arms) {
+      const tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB'], L = a.seg.len;
+      // the clear zone (zebra, stop line, signal gantry) must fit on the segment: fillets at shallow merge angles can be hundreds of units long
+      tr.clear = Math.min(Math.max(tr.l, tr.r, maxHW * 1.05 + 10), Math.max(8, (L - 24) / 2 + 8));
+    }
     if (owned) outJ.push(j);
   }
   // an arm whose junction is a dead end: mark; segments whose end is a cap keep it
@@ -555,24 +570,112 @@ export function districtAt(x, z) {
 }
 
 const D_exists = (t, i) => lineExists(t, i);
-export function lotsInChunk(cx, cz) {
-  const x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS, out = [];
+
+// ------------------------------------------------------------------ keep-clear helpers (what may stand where)
+// The perimeter collector (a square ring at +-5350, 24 half-width) and the old-city feeder roads that join it.
+export const RING = 5350, RING_HALF = 24, FEED_STEP = 210;
+export function rectHitsRing(x0, x1, z0, z1, m = 0) {
+  const hw = RING_HALF + m, R = RING + hw;
+  const bx = (x1 > RING - hw && x0 < RING + hw) || (x1 > -RING - hw && x0 < -RING + hw);
+  const bz = (z1 > RING - hw && z0 < RING + hw) || (z1 > -RING - hw && z0 < -RING + hw);
+  return (bx && z1 > -R && z0 < R) || (bz && x1 > -R && x0 < R);
+}
+export function rectHitsFeeder(x0, x1, z0, z1, m = 0) {   // old-city avenues (multiples of 210) running from the old gate to the ring
+  const w = RING_HALF + m;
+  for (const [a, b] of [[OLD_GATE, RING - RING_HALF], [-RING + RING_HALF, -OLD_GATE]]) {
+    if (x1 > a && x0 < b) for (let j = Math.ceil((z0 - w) / FEED_STEP); j <= Math.floor((z1 + w) / FEED_STEP); j++) if (Math.abs(j * FEED_STEP) <= 5040) return true;
+    if (z1 > a && z0 < b) for (let j = Math.ceil((x0 - w) / FEED_STEP); j <= Math.floor((x1 + w) / FEED_STEP); j++) if (Math.abs(j * FEED_STEP) <= 5040) return true;
+  }
+  return false;
+}
+// Is (x, z) on (or within `margin` of) the carriageway of any road, or on the perimeter collector? `skipLine` = the road the caller belongs to.
+export function onRoad(x, z, margin = 0, skipLine = null) {
+  const m = Math.max(Math.abs(x), Math.abs(z));
+  if (Math.abs(m - RING) < RING_HALF + margin && m < RING + RING_HALF + margin + 1) return true;
+  for (const e of edgesInBox(x - 150, z - 150, x + 150, z + 150)) {
+    if (!e.pieces.length || !isPresent(e) || e.line === skipLine) continue;
+    for (const p of e.pieces) {
+      const ax = e.ax + (e.bx - e.ax) * p.t0, az = e.az + (e.bz - e.az) * p.t0, bx = e.ax + (e.bx - e.ax) * p.t1, bz = e.az + (e.bz - e.az) * p.t1;
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < e.info.hw + margin) return true;
+    }
+  }
+  return false;
+}
+// Is the stretch xa..xb of east-west road line k really there (not cut at a river / flyover / map edge)?
+function hRoadPresent(k, xa, xb) {
+  for (const x of [xa, (xa + xb) / 2, xb]) {
+    const i = Math.floor((x - k * SHIFT) / SX), e = makeEdge('H', i, k);
+    if (!isPresent(e) || !e.pieces.length) return false;
+    const t = (x - e.ax) / (e.bx - e.ax);
+    if (!e.pieces.some(p => t >= p.t0 - 1e-6 && t <= p.t1 + 1e-6)) return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ lots and service lanes
+// A row of lots lies between two east-west roads. Blocks stacked inside one row are separated by a two-lane SERVICE LANE that joins the
+// north-south roads at both ends, so every lot front (and its car park) always faces either a road or a service lane: nothing is walled in.
+export const LANE_GAP = 28, LANE_ASPH = 24, LANE_EDGE = (LANE_GAP - LANE_ASPH) / 2;
+function layoutRows(cx, cz) {
+  const x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS, out = [], lanes = [];
   genBush();
   const kLo = Math.floor(z0 / DZ) - 1, kHi = Math.floor(z1 / DZ) + 1;
   for (let k = kLo; k <= kHi; k++) {
     const zA = k * DZ, zB = zA + DZ, lA = lineInfo('H', k), lB = lineInfo('H', k + 1);
     if (zB < z0 - 200 || zA > z1 + 200) continue;
-    const mA = D_exists('H', k) ? lA.hw + lA.walk + 18 : 20, mB = D_exists('H', k + 1) ? lB.hw + lB.walk + 18 : 20;
+    const exA = D_exists('H', k), exB = D_exists('H', k + 1);
+    const mA = exA ? lA.hw + lA.walk + 18 : 20, mB = exB ? lB.hw + lB.walk + 18 : 20;
     for (let i = Math.floor((x0 - (k + 1) * SHIFT) / SX) - 1, e1 = Math.ceil((x1 - k * SHIFT) / SX) + 1; i <= e1; i++) {
       const lv0 = lineInfo('V', i), lv1 = lineInfo('V', i + 1), mL = (lv0.hw + lv0.walk + 18) * VNORM, mR = (lv1.hw + lv1.walk + 18) * VNORM;
       const xl = z => i * SX + z * COT, xr = z => (i + 1) * SX + z * COT;
       const H = DZ - mA - mB; if (H < 70) continue;
-      const nb = H > 300 ? 1 + Math.floor(hash(i, k, 31) * 3) : H > 190 ? 1 + Math.floor(hash(i, k, 31) * 2) : 1;
-      let zc = zA + mA;
+      let nb = H > 300 ? 1 + Math.floor(hash(i, k, 31) * 3) : H > 190 ? 1 + Math.floor(hash(i, k, 31) * 2) : 1;
+      while (nb > 1 && (H - (nb - 1) * LANE_GAP) / nb < 70) nb--;
+      const Hn = H - (nb - 1) * LANE_GAP;
+      let zc = zA + mA; const blocks = [];
       for (let b = 0; b < nb; b++) {
-        const bh = b === nb - 1 ? zA + DZ - mB - zc : Math.max(66, H / nb * (0.7 + 0.6 * hash(i, k, 32, b)));
-        const za = zc, zb = Math.min(zc + bh, zB - mB); zc = zb + 8;
-        if (zb - za < 56) continue;
+        const bh = b === nb - 1 ? zA + DZ - mB - zc : Math.max(66, Hn / nb * (0.7 + 0.6 * hash(i, k, 32, b)));
+        const za = zc, zb = Math.min(zc + bh, zB - mB); zc = zb + LANE_GAP;
+        blocks.push({ za, zb, ok: zb - za >= 56, lane: null });
+      }
+      // ---- service lanes between consecutive blocks: asphalt from one north-south road edge to the other, cut at highways, tram corridors, rivers, bridges
+      for (let b = 0; b < nb - 1; b++) {
+        const A0 = blocks[b], A1 = blocks[b + 1]; if (!A0.ok || !A1.ok) continue;
+        const zl0 = A0.zb + LANE_EDGE, zl1 = zl0 + LANE_ASPH, zm = (zl0 + zl1) / 2;
+        let tramRow = false; for (const L of TRAM.LINES) if (L.ax === 'x' && zl1 > L.c - TRAM.CLEAR && zl0 < L.c + TRAM.CLEAR) tramRow = true;
+        if (tramRow) continue;
+        const xs = xl(zm) + lv0.hw * VNORM - 0.3, xe = xr(zm) - lv1.hw * VNORM + 0.3;
+        // cut intervals: north-south highways + tram corridors
+        let iv = [[xs, xe, 'V', 'V']];
+        const cutBand = (c0, c1, kind) => { const nx2 = []; for (const [a, bb, ka, kb] of iv) { if (c1 <= a || c0 >= bb) { nx2.push([a, bb, ka, kb]); continue; } if (c0 > a) nx2.push([a, c0, ka, kind]); if (c1 < bb) nx2.push([c1, bb, kind, kb]); } iv = nx2; };
+        for (let q = Math.floor((xs - 200) / HW_STEP); q <= Math.ceil((xe + 200) / HW_STEP); q++) { if (!lineExists('X', q)) continue; const xi = lineInfo('X', q); cutBand(q * HW_STEP - xi.hw, q * HW_STEP + xi.hw, 'X'); }
+        for (const L of TRAM.LINES) if (L.ax === 'z') cutBand(L.c - TRAM.CLEAR, L.c + TRAM.CLEAR, 'C');
+        // split further where the lane would run into water, off the land or under a bridge / flyover
+        const good = x => { if (!isLand(x, zm)) return false; const q = riverQuery(x, zm); if (q && q.sd < RIVER_BANK + 14) return false;
+          for (const sp of spansNearChunk(Math.floor(x / CS), Math.floor(zm / CS))) { const qa = spanLocal(sp, x, zm); if (qa.s > -60 && qa.s < sp.len + 60 && Math.abs(qa.o) < sp.hwid + 40) return false; } return true; };
+        const pcs = [];
+        for (const [a, bb, ka, kb] of iv) {
+          let cur = null;
+          for (let x = a; ; x += 20) { const xx = Math.min(x, bb), ok = good(xx);
+            if (ok && !cur) cur = { a: xx === a ? a : xx, ka: xx === a ? ka : 'C' };
+            if (!ok && cur) { pcs.push([cur.a, xx, cur.ka, 'C']); cur = null; }
+            if (xx >= bb) break; }
+          if (cur) pcs.push([cur.a, bb, cur.ka, kb]);
+        }
+        const keep = pcs.filter(p => p[1] - p[0] >= 40);
+        A0.lane = keep;                                  // x-intervals (at the lane's middle) the lots on both sides can use
+        A1.laneAbove = keep;
+        for (const [a, bb, ka, kb] of keep) {
+          // exact corners: the north-south road edges are slanted (70 degrees), every other end is a plain vertical cut
+          const xa = (z) => ka === 'V' ? xl(z) + lv0.hw * VNORM - 0.3 : a, xb = (z) => kb === 'V' ? xr(z) - lv1.hw * VNORM + 0.3 : bb;
+          const ccx = (a + bb) / 2; if (ccx < x0 || ccx >= x1 || zm < z0 || zm >= z1) continue;
+          lanes.push({ pts: [[xa(zl0), zl0], [xb(zl0), zl0], [xb(zl1), zl1], [xa(zl1), zl1]], cx: ccx, cz: zm, xa: Math.min(xa(zl0), xa(zl1)), xb: Math.max(xb(zl0), xb(zl1)), z0: zl0, z1: zl1 });
+        }
+      }
+      // ---- lots
+      for (let b = 0; b < nb; b++) {
+        const { za, zb, ok } = blocks[b]; if (!ok) continue;
         const L = xl(zb) + mL, Rr = xr(za) - mR, W = Rr - L; if (W < 56) continue;
         const nl = W > 250 ? 1 + Math.floor(hash(i, k, 33, b) * 3) : W > 150 ? 1 + Math.floor(hash(i, k, 33, b) * 2) : 1;
         const lw = (W - (nl - 1) * 8) / nl;
@@ -582,23 +685,31 @@ export function lotsInChunk(cx, cz) {
           if (cxl < x0 || cxl >= x1 || czl < z0 || czl >= z1) continue;
           if (!isLand(a0, za) || !isLand(a1, zb) || !isLand(a0, zb) || !isLand(a1, za)) continue;
           if (Math.abs(a0) < OLD_HALF + 5 && Math.abs(a1) < OLD_HALF + 5 && Math.abs(za) < OLD_HALF + 5 && Math.abs(zb) < OLD_HALF + 5) continue;
-          // clear of the north-south highways, rivers, ramps
+          // clear of the north-south highways, rivers, ramps, the perimeter collector and its feeder roads
           let bad = false;
           const mm = Math.round(((a0 + a1) / 2) / HW_STEP);
           for (let q = mm - 1; q <= mm + 1; q++) { if (!lineExists('X', q)) continue; const xi = lineInfo('X', q), cl = xi.hw + xi.walk + 12, hx = q * HW_STEP; if (a1 > hx - cl && a0 < hx + cl) bad = true; }
           if (bad || tramHitsRect(a0, a1, za, zb, TRAM.CLEAR)) continue;
+          if (rectHitsRing(a0, a1, za, zb, 16) || rectHitsFeeder(a0, a1, za, zb, 16)) continue;
           for (const [px, pz] of [[a0, za], [a1, za], [a0, zb], [a1, zb], [cxl, czl]]) { const q = riverQuery(px, pz); if (q && q.sd < RIVER_BANK + 14) bad = true; }
           if (bad) continue;
           const sl = spansNearChunk(Math.floor(cxl / CS), Math.floor(czl / CS));
           for (const sp of sl) { const qa = spanLocal(sp, cxl, czl); if (qa.s > -80 && qa.s < sp.len + 80 && Math.abs(qa.o) < sp.hwid + Math.max(lw, zb - za) * 0.75 + 20) bad = true; }
           if (bad) continue;
-          out.push(lotSpec(a0, a1, za, zb, seed));
+          // how far is the lot's north / south edge from drivable surface (0 = no way out on that side)
+          const inLane = (ivs) => !!ivs && ivs.some(p => a0 >= p[0] - 0.5 && a1 <= p[1] + 0.5);
+          const acc0 = b === 0 ? (exA && hRoadPresent(k, a0, a1) ? mA - lA.hw : 0) : (inLane(blocks[b - 1].lane) ? LANE_EDGE : 0);
+          const acc1 = b === nb - 1 ? (exB && hRoadPresent(k + 1, a0, a1) ? mB - lB.hw : 0) : (inLane(blocks[b].lane) ? LANE_EDGE : 0);
+          if (!acc0 && !acc1) continue;                       // a lot that could not be reached by car is not built
+          const spec = lotSpec(a0, a1, za, zb, seed); spec.acc0 = acc0; spec.acc1 = acc1; out.push(spec);
         }
       }
     }
   }
-  return out;
+  return { lots: out, lanes };
 }
+export const lotsInChunk = (cx, cz) => layoutRows(cx, cz).lots;
+export const lanesInChunk = (cx, cz) => layoutRows(cx, cz).lanes;
 function lotSpec(x0, x1, z0, z1, seed) {
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, u = urban(cx, cz), r = hash(seed, 1), r2 = hash(seed, 2), r3 = hash(seed, 3);
   const w = x1 - x0, d = z1 - z0;

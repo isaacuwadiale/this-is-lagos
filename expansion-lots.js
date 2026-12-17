@@ -53,11 +53,10 @@ function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy
   const pz0 = zf, pz1 = zf + dir * 16.6;
   const q = (mb, xa, xb, za, zb, y, col) => mb.quad([xa, y, za], [xb, y, za], [xb, y, zb], [xa, y, zb], [0, 1, 0], col);
   q(st.A, exc - 18.5, exc + 18.5, Math.min(pz0, pz1), Math.max(pz0, pz1) + 0.0, 0.05, APRON);
-  // Vehicle driveway continues from the parking apron out to the road edge. This
-  // asphalt cut-through covers the roadside walkway at the entrance so it cannot
-  // form a raised pedestrian barrier across the car-park access.
-  const roadEnd = zf + fz * 60;
-  q(st.A, exc - 7, exc + 7, Math.min(zf, roadEnd), Math.max(zf, roadEnd), 0.245, APRON);
+  // Two-lane driveway (24 wide) from the car park straight out to the road edge / service lane, flush with the road surface.
+  // There are no raised walkways or kerbs on the expansion roads, so nothing stands between the carriageway and the bays.
+  const reach = (fz < 0 ? lot.acc0 : lot.acc1);
+  if (reach > 0) { const roadEnd = zf + fz * (reach + 0.4); q(st.A, exc - 12, exc + 12, Math.min(zf, roadEnd), Math.max(zf, roadEnd), 0.05, APRON); }
   for (let i = 0; i <= 4; i++) { const x = exc - 16.8 + i * 8.4; q(st.P, x - 0.27, x + 0.27, Math.min(pz0, pz1), Math.max(pz0, pz1), 0.14, WHITE); }
   q(st.P, exc - 16.8, exc + 16.8, pz1 - 0.27 * (dir > 0 ? 1 : -1), pz1 + 0.27 * (dir > 0 ? 1 : -1), 0.14, WHITE);
   // path from the bays to the door
@@ -68,6 +67,7 @@ function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy
   const cc = canopy || tint(hsl(R(), 0.5, 0.45), 1);
   st.S.box(exc - 5.5, exc + 5.5, 7.6, 8.1, Math.min(zFace, zFace + out * 5), Math.max(zFace, zFace + out * 5), cc);
   st.entrances = (st.entrances || 0) + 1;
+  (st.drives || (st.drives = [])).push({ x: exc, zf, fz, reach });   // driveway record (used by the access test)
   return exc;
 }
 // footprint of the building inside the lot, leaving room (18) at the front for the bays
@@ -78,7 +78,8 @@ function footprint(lot, R, fz, frac = 1) {
   if (frac < 1) { const w = (x1 - x0) * frac, cx = (x0 + x1) / 2 + (R() - 0.5) * ((x1 - x0) - w) * 0.8; x0 = cx - w / 2; x1 = cx + w / 2; const d = (z1 - z0) * Math.max(frac, 0.6), cz = (z0 + z1) / 2; z0 = cz - d / 2; z1 = cz + d / 2; }
   return { x0, x1, z0, z1, w: x1 - x0, d: z1 - z0 };
 }
-const frontOf = (lot, R) => (D.hash(lot.seed, 9) < 0.5 ? -1 : 1);
+// The front always faces a side with a way out: a road, or a service lane. (-1 = north edge z0, +1 = south edge z1)
+const frontOf = (lot, R) => lot.acc0 && !lot.acc1 ? -1 : lot.acc1 && !lot.acc0 ? 1 : (D.hash(lot.seed, 9) < 0.5 ? -1 : 1);
 function bodyTint(R, base = 0.82) { const h = R(); return hsl(h, 0.12 + R() * 0.25, base + R() * 0.16); }
 
 // ---------------------------------------------------------------- crowns
@@ -138,7 +139,9 @@ function house(st, lot, R, n) {
   const fz = frontOf(lot, R), fp = footprint(lot, R, fz, 1);
   const wallC = hsl(R(), 0.25 + R() * 0.3, 0.72 + R() * 0.2), roofC = pick(R, ROOFC), style = pick(R, STY.low), uo = R() * 4;
   // compound wall with a gate gap where the bays are
-  const wc = [0.78, 0.76, 0.7], zf = fz < 0 ? lot.z0 : lot.z1, zb = fz < 0 ? lot.z1 : lot.z0, exc = (fp.x0 + fp.x1) / 2 + (R() - 0.5) * fp.w * 0.2, gate = Math.max(lot.x0 + 21, Math.min(lot.x1 - 21, exc));
+  // The gate gap in the front wall sits exactly where the car park (and the door) is, so the bays are never walled in.
+  const wc = [0.78, 0.76, 0.7], zf = fz < 0 ? lot.z0 : lot.z1, zb = fz < 0 ? lot.z1 : lot.z0;
+  const cols0 = Math.min(n, Math.max(1, Math.floor(fp.w / 34))), gate = Math.max(lot.x0 + 21, Math.min(lot.x1 - 21, fp.x0 + fp.w / cols0 / 2));
   const wz = (z0, z1) => [Math.min(z0, z1), Math.max(z0, z1)];
   const [fa, fb] = wz(zf - 0.4, zf + 0.4);
   solid(st, lot.x0 + 1, gate - 20, 0, 4.2, fa, fb, wc); solid(st, gate + 20, lot.x1 - 1, 0, 4.2, fa, fb, wc);
@@ -160,9 +163,9 @@ function house(st, lot, R, n) {
     if (pitched) st.S.gable(hx - w / 2 - 1, hx + w / 2 + 1, hz - d / 2 - 1, hz + d / 2 + 1, h, 4 + R() * 3, roofC, R() < 0.5, tint(roofC, 0.85));
     else { st.S.quad([hx - w / 2, h, hz - d / 2], [hx + w / 2, h, hz - d / 2], [hx + w / 2, h, hz + d / 2], [hx - w / 2, h, hz + d / 2], [0, 1, 0], [0.55, 0.55, 0.57]); solid(st, hx - 2, hx + 2, h, h + 2.5, hz - 2, hz + 2, [0.45, 0.45, 0.5]); }
     collide(st, hx - w / 2, hx + w / 2, hz - d / 2, hz + d / 2);
-    if (placed === 0) entrance(st, lot, R, fz, hx, fz < 0 ? hz - d / 2 : hz + d / 2, [0.35, 0.22, 0.12], tint(roofC, 1.1));
+    if (placed === 0) entrance(st, lot, R, fz, gate, fz < 0 ? hz - d / 2 : hz + d / 2, [0.35, 0.22, 0.12], tint(roofC, 1.1));
   }
-  if (placed === 0) entrance(st, lot, R, fz, (lot.x0 + lot.x1) / 2, fz < 0 ? lot.z0 + 22 : lot.z1 - 22);
+  if (placed === 0) entrance(st, lot, R, fz, gate, fz < 0 ? lot.z0 + 22 : lot.z1 - 22);
   for (let q = 0, k = 1 + Math.floor(R() * 4); q < k; q++) plant(st, lot.x0 + 4 + R() * (lot.w - 8), (zb + (zf - zb) * (0.1 + R() * 0.3)), R);
 }
 
