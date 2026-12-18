@@ -6,7 +6,7 @@ import { orientedBox } from './expansion-roads.js';
 
 const PLAYER_H = 8.2;   // the character as it appears on screen (measured from a game screenshot) - change this one number to rescale every floor and door
 const FH = 1.4 * PLAYER_H, DOOR_H = 1.25 * PLAYER_H, DOOR_HW = 3.6, T = [36, FH * 4], PODIUM = FH * 2;   // floor = 1.4 x the player, door = 1.25 x the player
-const WHITE = [0.96, 0.95, 0.9], APRON = [0.235, 0.245, 0.255], GROUND = [0.55, 0.62, 0.45];
+const WHITE = [0.96, 0.95, 0.9], APRON = [0.03, 0.038, 0.036], GROUND = [0.55, 0.62, 0.45];
 const ROOFC = [[0.6, 0.3, 0.22], [0.5, 0.52, 0.5], [0.35, 0.45, 0.35], [0.62, 0.42, 0.3], [0.7, 0.66, 0.58], [0.4, 0.42, 0.52]];
 const pick = (R, a) => a[Math.floor(R() * a.length) % a.length];
 const STY = { tower: [0, 1, 2, 10, 1, 0], highrise: [0, 2, 3, 10, 7], mid: [3, 4, 5, 6, 7, 0], low: [4, 5, 6, 8, 11], shop: [8, 6, 4, 11], ind: [9, 9, 3] };

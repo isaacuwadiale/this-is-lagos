@@ -42,6 +42,19 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xcfcab0 });
   const signMat = new THREE.MeshBasicMaterial({ map: signAtlas, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+  // ---- old-city bus stop parts: glass, round BUS STOP sign, BUS road legend
+  const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.1, transparent: true, opacity: IS_MOBILE ? 0.42 : 0.3, depthWrite: false });
+  const busPoleGeo = new THREE.CylinderGeometry(0.14, 0.14, 1, 8); busPoleGeo.translate(0, 0.5, 0);
+  const busDiscGeo = new THREE.CylinderGeometry(1.96, 1.96, 0.4, 28); busDiscGeo.rotateX(Math.PI / 2);
+  const busDiscMat = new THREE.MeshStandardMaterial({ color: 0x0b4fc4, roughness: 0.45, metalness: 0.1 });
+  const planeXZ = new THREE.PlaneGeometry(1, 1); planeXZ.rotateX(-Math.PI / 2);
+  const canvasTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const busFaceMat = new THREE.MeshBasicMaterial({ alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, map: canvasTex(256, 256, c => {
+    c.strokeStyle = c.fillStyle = '#ffffff'; c.lineWidth = 9; c.beginPath(); c.arc(128, 128, 116, 0, Math.PI * 2); c.stroke(); c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = '900 92px "Arial Black", Arial, sans-serif'; c.fillText('BUS', 128, 94); c.font = '900 66px "Arial Black", Arial, sans-serif'; c.fillText('STOP', 128, 168); }) });
+  const busMarkMat = new THREE.MeshBasicMaterial({ alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, map: canvasTex(256, 128, c => {
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '900 100px "Arial Black", Arial, sans-serif'; const w = c.measureText('BUS').width; if (w > 0) c.font = '900 ' + Math.floor(100 * 226 / w) + 'px "Arial Black", Arial, sans-serif';
+    c.fillStyle = c.strokeStyle = '#f4f2df'; c.lineJoin = 'round'; c.lineWidth = 7; c.strokeText('BUS', 128, 66); c.fillText('BUS', 128, 66); }) });
   const BOXB = boxBase(), treeGeos = makeTreeGeos();
   const signGeos = {}; for (const c of Object.values(SIGN_CELLS)) signGeos[c] = signCellGeo(c, 6.4, 6.4);
   const boardGeo = new THREE.PlaneGeometry(1, 1);
@@ -160,7 +173,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
       colliders: [], sig: [], boards: [], poleRecs: [],
-      inst: { pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
+      GL: new MB(), inst: { busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
     st.inst.pole = st.poleRecs;
     entry.exp = st; states.set(k, st); collGrid.set(k, st.colliders);
     let net = null;
@@ -297,7 +310,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   // ------------------------------------------------------------ finish: turn the builders into meshes
   function finish(st, entry, group) {
     const add = (mb, mat) => { const m = mb.mesh(mat); if (m) { group.add(m); entry.disposables.push(m.userData.geo); } };
-    add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
+    add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
     const I = st.inst;
     inst(BOXB, poleMat, I.pole, group); inst(BOXB, poleMat, I.arm, group); inst(BOXB, lampHeadMat, I.head, group); inst(BOXB, poleMat, I.beam, group); inst(BOXB, headBodyMat, I.hanger, group);
@@ -310,6 +323,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
       inst(signGeos[cell], signMat, recs, group);
       inst(BOXB, poleMat, recs.map(r => ({ x: r.x, y: 0, z: r.z, sx: 0.5, sy: r.y - 3, sz: 0.5 })), group);
     }
+    inst(busPoleGeo, poleMat, I.busPole, group); inst(busDiscGeo, busDiscMat, I.busDisc, group); inst(boardGeo, busFaceMat, I.busFace, group); inst(planeXZ, busMarkMat, I.busMark, group);
     inst(treeGeos.broad, treeMat, I.tree, group, true); inst(treeGeos.palm, treeMat, I.palm, group, true); inst(treeGeos.bush, treeMat, I.bush, group, true);
     for (const b of st.boards) {
       const mesh = new THREE.Mesh(boardGeo, boardMat(b.text, b.kind, entry)); const w = b.w || 26, h = b.h || 4.6;

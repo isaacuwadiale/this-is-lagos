@@ -2,7 +2,7 @@
 import * as D from './expansion-data.js';
 import { SIGN_CELLS } from './expansion-gfx.js';
 
-export const ASPH = [0.19, 0.2, 0.215], WALKC = [0.62, 0.635, 0.65], KERBC = [0.83, 0.83, 0.81], MEDC = [0.27, 0.42, 0.23], APRON = [0.235, 0.245, 0.255];
+export const ASPH = [0.03, 0.038, 0.036], WALKC = [0.62, 0.635, 0.65], KERBC = [0.83, 0.83, 0.81], MEDC = [0.27, 0.42, 0.23], APRON = [0.03, 0.038, 0.036];
 export const WHITE = [0.96, 0.95, 0.9], YEL = [0.95, 0.78, 0.2], CONC = [0.6, 0.61, 0.62], DARK = [0.12, 0.13, 0.15];
 const CAR_W = 7.4, ART_L = 58, GAPS = 3;   // bus-stop bay sizes
 const Y0 = 0.04, YA = 0.07, YP = 0.13, YW = 0.22, YK = 0.3, YM = 0.34;
@@ -118,14 +118,16 @@ export function buildRoads(st, net) {
     // ------------------------------------------------------------ bus stop decision (made first so furniture keeps out of its bays)
     const usable = len - Math.max(cA, 0) - Math.max(cB, 0) - 30;
     const tramFree = () => { for (let a = 0; a < len; a += 30) { if (D.tramDist(s.ax + s.dx * a, s.az + s.dz * a) < D.TRAM.CLEAR + 30) return false; } return true; };
-    let stop = null;
-    if (!anyElev && !taper && usable >= 255 && D.hash(s.e.i, s.e.k, s.ta * 100 | 0, 55) < 0.62 && tramFree()) {
-      const s0 = Math.max(cA, 6) + 20, z = busZoneOf(s0);
-      let clear = true;   // the whole bay apron must lie on free ground (no other road, no tram)
-      for (const sd of [1, -1]) for (const a of [z.s0, (z.s0 + z.s1) / 2, z.s1]) for (const o of [hw + 1, hw + 18]) { const x = s.ax + s.dx * a + nx * sd * o, zz = s.az + s.dz * a + nz * sd * o; if (D.onRoad(x, zz, 2, s.line)) clear = false; }
-      if (clear) { stop = z; st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 }); }
+    const stops = [];
+    if (!anyElev && !taper && usable >= 120 && tramFree()) {
+      const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 45, hi = len - Math.max(cB, 10) - 45;
+      for (let a = 315 + Math.ceil((lo + g0 - 315) / 630) * 630 - g0; a <= hi; a += 630) {
+        let clear = true;
+        for (const sd of [1, -1]) for (const e of [-12, 0, 12]) for (const o of [hw + 1, hw + 12]) { const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o; if (D.onRoad(x, zz, 2, s.line)) clear = false; }
+        if (clear) { const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z); st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 }); }
+      }
     }
-    const inStop = a => stop && a > stop.s0 - 6 && a < stop.s1 + 6;
+    const inStop = a => stops.some(z => a > z.s0 - 6 && a < z.s1 + 6);
 
     // ------------------------------------------------------------ furniture along the road (right-hand traffic)
     const lo = Math.max(cA, 10) + 12, hi = len - Math.max(cB, 10) - 12;
@@ -174,7 +176,7 @@ export function buildRoads(st, net) {
       if (s.A.j && hi - lo > 80) signAt(lo + 46, -1, SIGN_CELLS.ped, s.dx, s.dz);
       if (info.hwy && D.hash(s.e.i, s.e.k, 43) < 0.6 && hi - lo > 140) gantry(st, s, (lo + hi) / 2, elev(0));
     }
-    if (stop) busStop(st, s, stop, hw, walk, pt);
+    for (const z of stops) busStop(st, s, z, hw, walk, pt);
   }
 
   // ---------------------------------------------------------------- junctions: rounded corners (articulated-vehicle friendly), signals, name signs
@@ -268,34 +270,28 @@ function nameBoards(st, j) {
 // articulated bays, 5 units off the road. A yellow BUS box marks the kerb lane (the right-hand lane of the traffic that uses this side).
 // Collision is a thin wall + bench + posts that follow the shelter's real footprint (it used to be an invisible 24 x 24 box reaching into the road).
 function busStop(st, s, z, hw, walk, pt) {
-  const { A, P, S, inst, colliders } = st, nx = -s.dz, nz = s.dx, dx = s.dx, dz = s.dz;
-  const CAR_D = 16, ART_W = 10, { s0, carEnd, shel, artStart } = z;
-  const base = hw, W = (sv, o) => [s.ax + dx * sv + nx * o, s.az + dz * sv + nz * o];
-  const q4 = (mb, a, b, o0, o1, y, col) => { const p0 = W(a, o0), p1 = W(b, o0), p2 = W(b, o1), p3 = W(a, o1); mb.quad([p0[0], y, p0[1]], [p1[0], y, p1[1]], [p2[0], y, p2[1]], [p3[0], y, p3[1]], [0, 1, 0], col); };
-  // an oriented box becomes a short chain of small axis-aligned colliders that hug its footprint
-  const wall = (cx, cz, hl, hwid, tag) => { const r = Math.max(hwid, 0.9) + 0.2; for (let e = -hl; e <= hl + 0.01; e += r * 1.4) { const x = cx + dx * e, zz = cz + dz * e; colliders.push({ minX: x - r, maxX: x + r, minZ: zz - r, maxZ: zz + r, sh: tag || 1 }); } };
-  for (const sd of [1, -1]) {
-    const o0 = sd * base, o1 = sd * (base + CAR_D);
-    q4(A, s0 - 2, z.end + 2, o0, o1, YA, APRON);                                   // apron asphalt, flush with the road edge
-    for (let i = 0; i <= 5; i++) { const a = s0 + i * CAR_W; q4(P, a - 0.25, a + 0.25, o0, o1, YP + 0.02, WHITE); }
-    q4(P, s0, carEnd, sd * (base + CAR_D - 0.5), sd * (base + CAR_D), YP + 0.02, WHITE);
-    for (let i = 0; i < 3; i++) {                                                   // articulated bays: 58 x 10 outlines
-      const a = artStart + i * (ART_L + GAPS), b = a + ART_L, oa = base + 3, ob = base + 3 + ART_W;
-      q4(P, a, b, sd * oa, sd * (oa + 0.5), YP + 0.02, YEL); q4(P, a, b, sd * (ob - 0.5), sd * ob, YP + 0.02, YEL);
-      q4(P, a, a + 0.5, sd * oa, sd * ob, YP + 0.02, YEL); q4(P, b - 0.5, b, sd * oa, sd * ob, YP + 0.02, YEL);
-    }
-    const bb0 = shel - 17, bb1 = shel + 17, bo = hw - 8.5;                          // yellow bus box on the kerb lane
-    q4(P, bb0, bb1, sd * bo, sd * (bo + 0.5), YP + 0.02, YEL); q4(P, bb0, bb1, sd * (hw - 0.9), sd * (hw - 0.4), YP + 0.02, YEL);
-    q4(P, bb0, bb0 + 0.5, sd * bo, sd * (hw - 0.4), YP + 0.02, YEL); q4(P, bb1 - 0.5, bb1, sd * bo, sd * (hw - 0.4), YP + 0.02, YEL);
-    const so = hw + walk * 0.37, cx = s.ax + dx * shel + nx * sd * so, cz = s.az + dz * shel + nz * sd * so;   // shelter centre: 5.2 off the road edge
-    orientedBox(S, cx, cz, dx, dz, 11.3, 3.8, 17.88, 18.33, [0.18, 0.5, 0.78]);                         // roof (high above everything: no collision)
-    orientedBox(S, cx + nx * sd * 2.6, cz + nz * sd * 2.6, dx, dz, 11.3, 0.25, 0.3, 17.88, [0.55, 0.75, 0.85]);   // glass back (on the far side from the road)
-    for (const e of [-10.8, 10.8]) orientedBox(S, cx + dx * e, cz + dz * e, dx, dz, 0.25, 3.8, 0.3, 17.88, [0.3, 0.32, 0.35]);   // end posts
-    orientedBox(S, cx + nx * sd * 1.2, cz + nz * sd * 1.2, dx, dz, 3.5, 0.9, 0.3, 2.3, [0.45, 0.3, 0.18]);   // bench
-    wall(cx + nx * sd * 2.6, cz + nz * sd * 2.6, 11.3, 0.25);                       // glass back wall
-    wall(cx + nx * sd * 1.2, cz + nz * sd * 1.2, 3.5, 0.9);                          // bench
-    for (const e of [-10.8, 10.8]) for (const o of [-3.5, 3.5]) { const x = cx + dx * e + nx * sd * o, zz = cz + dz * e + nz * sd * o; colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: zz - 0.6, maxZ: zz + 0.6, sh: 1 }); }   // posts
-    // stop sign at the UPSTREAM end of the shelter, facing the traffic of this side (+n side serves +d traffic, -n side serves -d traffic)
-    inst.sign[SIGN_CELLS.bus].push({ x: cx - sd * dx * 10, y: 16.8, z: cz - sd * dz * 10, ry: Math.atan2(-sd * dx, -sd * dz), pole: true });
+  const { S, GL, inst, colliders } = st, nx = -s.dz, nz = s.dx, dx = s.dx, dz = s.dz, shel = z.shel;
+  const ROOF = [0.012, 0.114, 0.637], BENCH = [0.041, 0.056, 0.078], FRAME = [0.485, 0.54, 0.59], GLASS = [0.35, 0.64, 0.82];
+  const H = 18.33, SEAT_TOP = H * 0.2, LEN = 21.6, DEPTH = 6.8;
+  const wall = (cx, cz, hl, hwid) => { const r = Math.max(hwid, 0.9) + 0.2; for (let e = -hl; e <= hl + 0.01; e += r * 1.4) { const x = cx + dx * e, zz = cz + dz * e; colliders.push({ minX: x - r, maxX: x + r, minZ: zz - r, maxZ: zz + r, sh: 1 }); } };
+  for (const sd of [1, -1]) {   // one glass shelter on each side of the road, directly opposite each other (same parts and sizes as the old city)
+    const so = hw + 5.2, cx = s.ax + dx * shel + nx * sd * so, cz = s.az + dz * shel + nz * sd * so;
+    const box = (mb, al, la, hl, hwid, y0, y1, col) => orientedBox(mb, cx + dx * al + nx * sd * la, cz + dz * al + nz * sd * la, dx, dz, hl, hwid, y0, y1, col);
+    box(S, 0, 0, (LEN + 1) / 2, (DEPTH + 0.8) / 2, H - 0.45, H, ROOF);                                    // blue roof slab
+    box(GL, 0, DEPTH / 2 - 0.1, LEN / 2, 0.07, 0.5, H - 0.45, GLASS);                                     // glass back
+    for (const e of [-1, 1]) box(GL, e * (LEN / 2 - 0.07), 1.7, 0.07, DEPTH / 4, 0.5, H - 0.45, GLASS);   // glass ends
+    for (const al of [-10.5, -3.5, 3.5, 10.5]) box(S, al, DEPTH / 2 - 0.1, 0.15, 0.15, 0, H - 0.45, FRAME);        // back posts
+    for (const al of [-10.5, 10.5]) box(S, al, -(DEPTH / 2 - 0.15), 0.15, 0.15, 0, H - 0.45, FRAME);               // front posts
+    for (const al of [-5.4, 5.4]) { box(S, al, DEPTH / 2 - 0.1 - 0.7, 3.5, 0.55, SEAT_TOP - 0.22, SEAT_TOP, BENCH); box(S, al, DEPTH / 2 - 0.1 - 0.3, 3.5, 0.15, SEAT_TOP - 0.52, SEAT_TOP - 0.22, FRAME); }
+    wall(cx + nx * sd * 3.2, cz + nz * sd * 3.2, 10.8, 0.14); wall(cx + nx * sd * 2.6, cz + nz * sd * 2.6, 3.5, 0.9);
+    for (const e of [-10.5, 10.5]) for (const o of [-3.25, 3.3]) { const x = cx + dx * e + nx * sd * o, zz = cz + dz * e + nz * sd * o; colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: zz - 0.6, maxZ: zz + 0.6, sh: 1 }); }
+    // round blue BUS STOP sign on a bar at the approach end of the shelter (faces the oncoming traffic, lettering on both faces)
+    const R = 1.96, SY = H - R, along = shel - sd * (LEN / 2 + 1.5), lat = sd * (hw + 3.3), px = s.ax + dx * along + nx * lat, pz = s.az + dz * along + nz * lat, ry = Math.atan2(dx, dz);
+    inst.busPole.push({ x: px, y: 0, z: pz, sx: 1, sy: SY, sz: 1 }); inst.busDisc.push({ x: px, y: SY, z: pz, ry });
+    for (const f of [1, -1]) inst.busFace.push({ x: px + dx * f * 0.22, y: SY, z: pz + dz * f * 0.22, ry: f > 0 ? ry : ry + Math.PI, sx: R * 2, sy: R * 2, sz: 1 });
+    colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4, sh: 1 });
+    // BUS legend painted in the kerb lane in front of the shelter, upright for the driver
+    const mo = sd * (hw - 6);
+    inst.busMark.push({ x: s.ax + dx * shel + nx * mo, y: 0.17, z: s.az + dz * shel + nz * mo, ry: sd > 0 ? Math.atan2(-dx, -dz) : Math.atan2(dx, dz), sx: 4, sy: 1, sz: 9 });
   }
 }
