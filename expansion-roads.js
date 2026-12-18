@@ -53,7 +53,7 @@ export function buildRoads(st, net) {
       }
     }
     const endClear = (r, tr) => r.j ? (tr.clear || 60) : r.gate ? 6 : r.cap ? 10 : 0;
-    const cA = endClear(s.A, s.trimA), cB = endClear(s.B, s.trimB);
+    const cA = endClear(s.A, s.trimA), cB = endClear(s.B, s.trimB), tiny = len < 80;   // tiny links stay as plain asphalt (no paint, signs, lamps, stops): the gap is closed, nothing overlaps
     // raised median (highways)
     if (info.med) {
       const m0 = s.A.j ? cA + 6 : 0, m1 = len - (s.B.j ? cB + 6 : 0);
@@ -82,7 +82,7 @@ export function buildRoads(st, net) {
       for (let q = 0; q < ss.length - 1; q++) { const a = ss[q], b = ss[q + 1]; P.quad(pt(a, o - w / 2, YP + elev(a)), pt(b, o - w / 2, YP + elev(b)), pt(b, o + w / 2, YP + elev(b)), pt(a, o + w / 2, YP + elev(a)), [0, 1, 0], col); }
     };
     const dashes = (o, a0, a1, col, w = 0.5, dl = 6, gap = 8) => { for (let a = a0 + 2; a + dl <= a1; a += dl + gap) line(o, a, a + dl, col, w); };
-    if (mB - mA > 20) {
+    if (!tiny && mB - mA > 20) {
       for (const sg of [1, -1]) line(sg * (hwAt(len / 2) - 1.1), mA, mB, WHITE, 0.6);          // edge lines
       if (info.hwy) { for (const sg of [1, -1]) { line(sg * (medH + 0.7), mA, mB, YEL, 0.6); for (let j = 1; j < half; j++) dashes(sg * (medH + j * 12), mA, mB, WHITE); } }
       else if (info.lanes >= 4) { line(-0.8, mA, mB, YEL, 0.55); line(0.8, mA, mB, YEL, 0.55); for (const sg of [1, -1]) dashes(sg * 12, mA, mB, WHITE); }
@@ -106,7 +106,7 @@ export function buildRoads(st, net) {
     }
     // zebra + stop line at each signalised end
     for (const end of ['A', 'B']) {
-      const r = s[end]; if (!r.j) continue;
+      const r = s[end]; if (!r.j || tiny || cA + cB + 26 > len) continue;   // short links: the two ends' crossings would overlap
       const c = end === 'A' ? cA : cB, sg = end === 'A' ? 1 : -1;   // station direction away from the junction
       const at = d => end === 'A' ? c + d : len - (c + d);
       const inb = end === 'A' ? -1 : 1;   // right-hand traffic: inbound lanes lie on this side of the segment normal
@@ -119,7 +119,7 @@ export function buildRoads(st, net) {
     const usable = len - Math.max(cA, 0) - Math.max(cB, 0) - 30;
     const tramFree = () => { for (let a = 0; a < len; a += 30) { if (D.tramDist(s.ax + s.dx * a, s.az + s.dz * a) < D.TRAM.CLEAR + 30) return false; } return true; };
     const stops = [];
-    if (!anyElev && !taper && tramFree()) {
+    if (!tiny && !anyElev && !taper && tramFree()) {
       // old-city spacing: one shelter pair every 630 units along each road. A target that lands in a junction slides along its road piece
       // to the nearest legal spot, so far more roads get their shelters than before.
       const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;
@@ -134,7 +134,7 @@ export function buildRoads(st, net) {
 
     // ------------------------------------------------------------ furniture along the road (right-hand traffic)
     const lo = Math.max(cA, 10) + 12, hi = len - Math.max(cB, 10) - 12;
-    if (hi - lo > 30 && !anyElev) {
+    if (!tiny && hi - lo > 30 && !anyElev) {
       // street lamps: both verge edges (staggered); highways: double-arm lamps on the median. Nothing is placed on another road.
       const spacing = 64, off = hw + walk - 2.6;
       let flip = 0;
@@ -163,11 +163,11 @@ export function buildRoads(st, net) {
       // Signs stand on the RIGHT-hand kerb of the traffic they speak to and face it.
       //   +d traffic keeps to the +n side and drives toward end B; -d traffic keeps to the -n side and drives toward end A.
       // Speed limits come just after a junction; junction / pedestrian warnings come just before the junction the traffic approaches.
-      const cell = SIGN_CELLS['s' + info.speed], so = hw + walk - 3.4;
+      const cell = SIGN_CELLS['s' + info.speed], so = hw + walk - 1.2;
       const signAt = (a, sd, c, fdx, fdz) => {
         if (inStop(a)) return;
         const x = s.ax + s.dx * a + nx * sd * so, z = s.az + s.dz * a + nz * sd * so;
-        if (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 2, s.line)) return;
+        if (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 5, s.line)) return;
         inst.sign[c].push({ x, y: 8.4, z, ry: Math.atan2(fdx, fdz), pole: true });
         colliders.push({ minX: x - 0.5, maxX: x + 0.5, minZ: z - 0.5, maxZ: z + 0.5 });
       };
@@ -208,8 +208,8 @@ export function buildRoads(st, net) {
 // ---------------------------------------------------------------- overhead lane-control gantry on highways: a green lamp hangs above EVERY lane
 function gantry(st, s, a, base) {
   const info = s.info, nx = -s.dz, nz = s.dx, x = s.ax + s.dx * a, z = s.az + s.dz * a, hwd = info.hw + 4, half = info.lanes / 2, medH = info.med / 2;
-  for (const sd of [-1, 1]) st.inst.pole.push({ x: x + nx * sd * hwd, y: 0, z: z + nz * sd * hwd, sx: 1.2, sy: 20, sz: 1.2 });
-  st.inst.beam.push({ x, y: 19, z, ry: Math.atan2(-nz, nx), sx: hwd * 2, sy: 1.1, sz: 1.1 });
+  for (const sd of [-1, 1]) st.inst.pole.push({ x: x + nx * sd * hwd, y: 0, z: z + nz * sd * hwd, sx: 1.2, sy: 29.4, sz: 1.2 });
+  st.inst.beam.push({ x, y: 28.5, z, ry: Math.atan2(-nz, nx), sx: hwd * 2, sy: 1.1, sz: 1.1 });
   st.colliders.push({ minX: x + nx * hwd - 0.8, maxX: x + nx * hwd + 0.8, minZ: z + nz * hwd - 0.8, maxZ: z + nz * hwd + 0.8 }, { minX: x - nx * hwd - 0.8, maxX: x - nx * hwd + 0.8, minZ: z - nz * hwd - 0.8, maxZ: z - nz * hwd + 0.8 });
   for (const sd of [-1, 1]) for (let l = 0; l < half; l++) {
     const o = sd * (medH + (l + 0.5) * 12), hx = x + nx * o, hz = z + nz * o, fx = -sd * s.dx, fz = -sd * s.dz;   // right-hand traffic: lanes on the +n side travel +d, and look at a head that faces -d

@@ -9,7 +9,7 @@ import { buildTram, createTrains, drawTramMap, stationName } from './expansion-t
 import { obbVsAabb, circleVsAabb } from './collision.js';
 
 const CS = D.CS, CONC = [0.6, 0.61, 0.62], PAR = [0.74, 0.75, 0.76], key = (a, b) => a + ',' + b;
-const RED_ON = [1, 0.12, 0.08], RED_OFF = [0.22, 0.04, 0.03], YEL_ON = [1, 0.8, 0.1], YEL_OFF = [0.22, 0.18, 0.03], GRN_ON = [0.1, 1, 0.4], GRN_OFF = [0.03, 0.2, 0.09];
+const RED_ON = [2.2, 0, 0], RED_OFF = [0.5, 0, 0], YEL_ON = [2.2, 1.5, 0], YEL_OFF = [0.5, 0.33, 0], GRN_ON = [0, 2.0, 0.35], GRN_OFF = [0, 0.42, 0.07];   // saturated colours; ON is pushed above 1 so it glows brighter than OFF
 
 export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldRoadLive = () => false, oldRoadSpacing = 210, oldRoadHalf = 24 }) {
   D.initExpansion(usedNames);
@@ -39,6 +39,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 });
   const headBodyMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.7 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const lampDiscGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24); lampDiscGeo.rotateX(Math.PI / 2); lampDiscGeo.translate(0, 0.5, 0);   // round signal lamp
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xcfcab0 });
   const signMat = new THREE.MeshBasicMaterial({ map: signAtlas, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
@@ -316,7 +317,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
     inst(BOXB, poleMat, I.pole, group); inst(BOXB, poleMat, I.arm, group); inst(BOXB, lampHeadMat, I.head, group); inst(BOXB, poleMat, I.beam, group); inst(BOXB, headBodyMat, I.hanger, group);
     inst(BOXB, headBodyMat, I.sigHead, group);
     for (let i = 0; i < I.sigLamp.length; i++) { const r = I.sigLamp[i], q = r.q; if (r.fixed) continue; if (r.grp === -1) { const c = q === 2 ? GRN_ON : q === 0 ? RED_OFF : YEL_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } else { const c = q === 0 ? RED_ON : q === 1 ? YEL_OFF : GRN_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } }
-    st.lampMesh = inst(BOXB, lampMat, I.sigLamp, group, true);
+    st.lampMesh = inst(lampDiscGeo, lampMat, I.sigLamp, group, true);
     for (const jr of st.sig) jr.last = [-1, -1];
     for (const [cell, recs] of Object.entries(I.sign)) {
       if (!recs.length) continue;

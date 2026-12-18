@@ -162,7 +162,11 @@ export function makeSignAtlas() {
   const tri = (i, glyph) => { const [ox, oy] = cell(i); x.fillStyle = '#fff'; x.strokeStyle = '#d4202a'; x.lineWidth = 6; x.beginPath(); x.moveTo(ox + 32, oy + 6); x.lineTo(ox + 58, oy + 54); x.lineTo(ox + 6, oy + 54); x.closePath(); x.fill(); x.stroke(); x.fillStyle = '#111'; x.font = 'bold 26px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(glyph, ox + 32, oy + 40); };
   tri(SIGN_CELLS.warn, '!'); tri(SIGN_CELLS.junction, '+'); tri(SIGN_CELLS.merge, 'Y');
   const sq = (i, bg, fg, glyph, size = 30) => { const [ox, oy] = cell(i); x.fillStyle = bg; x.fillRect(ox + 4, oy + 4, 56, 56); x.strokeStyle = '#fff'; x.lineWidth = 3; x.strokeRect(ox + 6, oy + 6, 52, 52); x.fillStyle = fg; x.font = `bold ${size}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(glyph, ox + 32, oy + 34); };
-  sq(SIGN_CELLS.ped, '#1c5fb8', '#fff', '\u{1F6B6}', 30); sq(SIGN_CELLS.bus, '#1c5fb8', '#fff', 'BUS', 20); sq(SIGN_CELLS.hospital, '#1c5fb8', '#fff', 'H', 34);
+  sq(SIGN_CELLS.ped, '#1c5fb8', '#fff', '', 30);
+  { const [ox, oy] = cell(SIGN_CELLS.ped); x.fillStyle = x.strokeStyle = '#fff'; x.lineCap = x.lineJoin = 'round'; x.lineWidth = 5;   // white pedestrian pictogram on blue (no emoji colours)
+    x.beginPath(); x.arc(ox + 34, oy + 16, 5.5, 0, 6.3); x.fill();
+    x.beginPath(); x.moveTo(ox + 34, oy + 24); x.lineTo(ox + 30, oy + 40); x.moveTo(ox + 34, oy + 26); x.lineTo(ox + 42, oy + 34); x.moveTo(ox + 33, oy + 28); x.lineTo(ox + 25, oy + 35);
+    x.moveTo(ox + 30, oy + 40); x.lineTo(ox + 38, oy + 49); x.lineTo(ox + 40, oy + 55); x.moveTo(ox + 30, oy + 40); x.lineTo(ox + 24, oy + 49); x.lineTo(ox + 20, oy + 55); x.stroke(); } sq(SIGN_CELLS.bus, '#1c5fb8', '#fff', 'BUS', 20); sq(SIGN_CELLS.hospital, '#1c5fb8', '#fff', 'H', 34);
   { const [ox, oy] = cell(SIGN_CELLS.noentry); x.fillStyle = '#d4202a'; x.beginPath(); x.arc(ox + 32, oy + 32, 29, 0, 6.3); x.fill(); x.fillStyle = '#fff'; x.fillRect(ox + 12, oy + 26, 40, 12); }
   { const [ox, oy] = cell(SIGN_CELLS.stop); x.fillStyle = '#d4202a'; x.beginPath(); for (let q = 0; q < 8; q++) { const a = Math.PI / 8 + q * Math.PI / 4; x.lineTo(ox + 32 + Math.cos(a) * 30, oy + 32 + Math.sin(a) * 30); } x.closePath(); x.fill(); x.fillStyle = '#fff'; x.font = 'bold 17px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('STOP', ox + 32, oy + 34); }
   const t = tex(c, false); t.colorSpace = THREE.SRGBColorSpace; return t;
