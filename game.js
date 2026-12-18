@@ -10,7 +10,7 @@ import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';
 import * as TR from './transit.js';   // journey planner on the real bus timetable
 import * as LT from './lagos-time.js';   // real Lagos time: game time IS Lagos time (see lagos-time.js)
 import { createExpansion } from './expansion.js';   // 7x bigger city: new blocks, rivers, bridges, flyovers, trams (see expansion*.js)
-import { DEALER_SITES } from './expansion-data.js';
+import { DEALER_SITES, lotsInChunk as expLots, cellsOf as expCells, isBuilt as expBuilt } from './expansion-data.js';
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
@@ -626,7 +626,7 @@ function facadeMats(pi, tint) {
 
 // Everything about one building is decided here, deterministically from its position: material, height, setbacks,
 // rooftop kit, entrance side/style/canopy, so no two towers come out alike.
-function designBuilding(x, z, w, d, kind, seedIn) {
+function designBuilding(x, z, w, d, kind, seedIn, faceForce) {
   const R = rngFrom(Math.imul(Math.round(x * 10) + 77777, 73856093) ^ Math.imul(Math.round(z * 10) + 99991, 19349663) ^ Math.imul(seedIn + 17, 83492791));
   const [f0, f1] = HEIGHT_FLOORS[kind] || [8, 30];
   const floors = Math.max(2, Math.round(f0 + Math.pow(R(), 1.2) * (f1 - f0)));
@@ -649,8 +649,8 @@ function designBuilding(x, z, w, d, kind, seedIn) {
   const toAve = [[bz, 1], [ROAD_SPACING - bz, 0], [bx, 3], [ROAD_SPACING - bx, 2]].sort((a, b) => a[0] - b[0]);   // faces: 0 +z, 1 -z, 2 +x, 3 -x
   const bI = Math.floor(x / ROAD_SPACING), bJ = Math.floor(z / ROAD_SPACING);
   const faceOpen = f => f === 1 ? segOpen('z', bJ, bI) : f === 0 ? segOpen('z', bJ + 1, bI) : f === 3 ? segOpen('x', bI, bJ) : segOpen('x', bI + 1, bJ);
-  const usable = toAve.filter(e => faceOpen(e[1])), faceList = usable.length ? usable : toAve;   // entrance faces a road that exists
-  const face = R() < 0.25 ? faceList[Math.min(1, faceList.length - 1)][1] : faceList[0][1];
+  const usable = faceForce !== undefined ? [] : toAve.filter(e => faceOpen(e[1])), faceList = usable.length ? usable : toAve;   // entrance faces a road that exists
+  const face = faceForce !== undefined ? (R(), faceForce) : R() < 0.25 ? faceList[Math.min(1, faceList.length - 1)][1] : faceList[0][1];
   const faceW = (face < 2 ? w : d) + 4;
   return {
     x, z, w, d, kind, floors, preset, tint, tiers, h: PODIUM_H + floors * FLOOR_H,
@@ -1293,6 +1293,22 @@ DEALER_SITES.forEach(([sx, sz], i) => {
     amenityColliders.push({ minX: sx + a, maxX: sx + b, minZ: sz + c, maxZ: sz + d });
   recordCityFacility('dealer', sx, sz, shop.w, shop.d, shop.name);
 });
+// The new city is filled with the SAME buildings as the old city (designBuilding + emitBuilding: size, height, colours, entrance).
+function emitNewCityBuildings(cx, cz, entry, job) {
+  if (EXP.chunkMode(cx, cz) !== 'full') return;
+  for (const lot of expLots(cx, cz)) {
+    if (!expBuilt(lot.type)) continue;
+    job(() => {
+      const boxes = [];
+      for (const c of expCells(lot)) {
+        const spec = designBuilding(c.x, c.z, c.w, c.d, c.kind, c.seed, c.face);
+        emitBuilding(spec, entry.group, entry, boxes);
+        entry.exp?.colliders.push({ minX: spec.minX, maxX: spec.maxX, minZ: spec.minZ, maxZ: spec.maxZ, bld: 1 });
+      }
+      batch(boxes, UNIT_BOX, instMat, entry.group, true);
+    });
+  }
+}
 function emitNewCityShowrooms(cx, cz, entry, job) {
   for (const shop of dealerShops) {
     if (!shop.newCity || Math.floor(shop.x / CHUNK_SIZE) !== cx || Math.floor(shop.z / CHUNK_SIZE) !== cz) continue;
@@ -2130,14 +2146,14 @@ function buildChunkContent(cx, cz) {
   loadedChunks.set(key, entry);
   const xMin = cx * CHUNK_SIZE, zMin = cz * CHUNK_SIZE;
   if (xMin + CHUNK_SIZE < -CITY_HALF || xMin > CITY_HALF || zMin + CHUNK_SIZE < -CITY_HALF || zMin > CITY_HALF) {   // outside the original city: the expansion builds it (same streaming, same budget)
-    if (EXP.wantsChunk(cx, cz)) { scene.add(entry.group); EXP.buildChunk(cx, cz, entry, fn => taskQueue.push({ entry, fn })); emitNewCityShowrooms(cx, cz, entry, fn => taskQueue.push({ entry, fn })); }
+    if (EXP.wantsChunk(cx, cz)) { scene.add(entry.group); EXP.buildChunk(cx, cz, entry, fn => taskQueue.push({ entry, fn })); emitNewCityShowrooms(cx, cz, entry, fn => taskQueue.push({ entry, fn })); emitNewCityBuildings(cx, cz, entry, fn => taskQueue.push({ entry, fn })); }
     return;
   }
   scene.add(entry.group);
   const group = entry.group, bp = chunkBlueprints.get(key), boxes = [], asphalt = [];
   const box = (w, h, d, color, x, y, z) => boxes.push({ x, y: y + h / 2, z, sx: w, sy: h, sz: d, color });
   const job = fn => taskQueue.push({ entry, fn });
-  if (EXP.wantsChunk(cx, cz)) EXP.buildChunk(cx, cz, entry, job);   // chunks that straddle the old edge, and old chunks a tram line crosses, also get expansion content
+  if (EXP.wantsChunk(cx, cz)) { EXP.buildChunk(cx, cz, entry, job); emitNewCityBuildings(cx, cz, entry, job); }   // chunks that straddle the old edge, and old chunks a tram line crosses, also get expansion content
 
   job(() => {   // 1. collect every coloured box (buildings, roofs, windows, facilities)
     const towers = [];

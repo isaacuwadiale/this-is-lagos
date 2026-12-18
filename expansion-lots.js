@@ -4,7 +4,8 @@ import * as D from './expansion-data.js';
 import { rgb, hsl, tint } from './expansion-gfx.js';
 import { orientedBox } from './expansion-roads.js';
 
-const FH = 1.4 * 2.35, T = [18, FH * 4], PODIUM = FH * 2;   // one floor = 1.4 x the player model's height
+const PLAYER_H = 8.2;   // the character as it appears on screen (measured from a game screenshot) - change this one number to rescale every floor and door
+const FH = 1.4 * PLAYER_H, DOOR_H = 1.25 * PLAYER_H, DOOR_HW = 3.6, T = [36, FH * 4], PODIUM = FH * 2;   // floor = 1.4 x the player, door = 1.25 x the player
 const WHITE = [0.96, 0.95, 0.9], APRON = [0.235, 0.245, 0.255], GROUND = [0.55, 0.62, 0.45];
 const ROOFC = [[0.6, 0.3, 0.22], [0.5, 0.52, 0.5], [0.35, 0.45, 0.35], [0.62, 0.42, 0.3], [0.7, 0.66, 0.58], [0.4, 0.42, 0.52]];
 const pick = (R, a) => a[Math.floor(R() * a.length) % a.length];
@@ -13,7 +14,7 @@ const STY = { tower: [0, 1, 2, 10, 1, 0], highrise: [0, 2, 3, 10, 7], mid: [3, 4
 export function emitLot(st, lot) {
   const R = D.hashRng(lot.seed);
   if (lot.type === 'dealer') { if (lot.acc0) st.A.quad([lot.cx - 13, 0.05, lot.z0 - lot.acc0], [lot.cx + 13, 0.05, lot.z0 - lot.acc0], [lot.cx + 13, 0.05, lot.z0 + 1], [lot.cx - 13, 0.05, lot.z0 + 1], [0, 1, 0], APRON); return; }
-  if (D.DENSE.has(lot.type)) return dense(st, lot, R);
+  if (D.isBuilt(lot.type)) return paved(st, lot, R);   // buildings come from the old-city generator in game.js
   switch (lot.type) {
     case 'park': return park(st, lot, R);
     case 'bush': return bushland(st, lot, R);
@@ -66,9 +67,9 @@ function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy
   // door and canopy on the building face
   const out = fz;   // direction from the building face towards the road
   if (doorCol !== null) {
-  st.S.box(exc - 1.6, exc + 1.6, 0, 3, zFace - 0.2 + (out > 0 ? 0 : -0.4), zFace + 0.2 + (out > 0 ? 0.4 : 0), doorCol);
+  st.S.box(exc - DOOR_HW, exc + DOOR_HW, 0, DOOR_H, zFace - 0.2 + (out > 0 ? 0 : -0.4), zFace + 0.2 + (out > 0 ? 0.4 : 0), doorCol);
   const cc = canopy || tint(hsl(R(), 0.5, 0.45), 1);
-  st.S.box(exc - 3, exc + 3, 3.1, 3.4, Math.min(zFace, zFace + out * 2), Math.max(zFace, zFace + out * 2), cc);
+  st.S.box(exc - 6, exc + 6, DOOR_H + 0.4, DOOR_H + 1.1, Math.min(zFace, zFace + out * 5), Math.max(zFace, zFace + out * 5), cc);
   }
   st.entrances = (st.entrances || 0) + 1;
   (st.drives || (st.drives = [])).push({ x: exc, zf, fz, reach });   // driveway record (used by the access test)
@@ -86,6 +87,14 @@ function footprint(lot, R, fz, frac = 1) {
 const frontOf = (lot, R) => lot.acc0 && !lot.acc1 ? -1 : lot.acc1 && !lot.acc0 ? 1 : (D.hash(lot.seed, 9) < 0.5 ? -1 : 1);
 function bodyTint(R, base = 0.82) { const h = R(); return hsl(h, 0.12 + R() * 0.25, base + R() * 0.16); }
 
+// ---------------------------------------------------------------- red brick walkways round the lot (same colour as the old city) + the car park; the driveway is laid over the walkway
+const BRICK = [0.392, 0.06, 0.028];
+function paved(st, lot, R) {
+  const fz = D.frontOfLot(lot), y = -0.15, n = lot.acc0 || 14, s = lot.acc1 || 14, E = 34;
+  st.G.quad([lot.x0 - E, y, lot.z0 - n], [lot.x1 + E, y, lot.z0 - n], [lot.x1 + E, y, lot.z1 + s], [lot.x0 - E, y, lot.z1 + s], [0, 1, 0], BRICK);
+  entrance(st, lot, R, fz, lot.cx, fz < 0 ? lot.z0 + 21 : lot.z1 - 21, null);
+}
+// (previous procedural tower grid, no longer used)
 // ---------------------------------------------------------------- dense high-rise blocks
 const MUTED = [[0.86, 0.86, 0.85], [0.8, 0.77, 0.72], [0.74, 0.76, 0.79], [0.9, 0.87, 0.82], [0.72, 0.68, 0.64], [0.95, 0.95, 0.94]];
 function dense(st, lot, R) {
@@ -103,8 +112,8 @@ function dense(st, lot, R) {
     // glazed double door with frame and canopy on the side facing the road
     const zf = fz < 0 ? b.z0 : z1, n = [0, 0, fz];
     const panel = (hw, h, out, c) => st.S.quad([cx - hw, 0, zf + fz * out], [cx + hw, 0, zf + fz * out], [cx + hw, h, zf + fz * out], [cx - hw, h, zf + fz * out], n, c);
-    panel(1.6, 2.95, 0.04, [0.7, 0.7, 0.68]); panel(1.35, 2.75, 0.07, [0.07, 0.1, 0.13]); panel(0.05, 2.75, 0.1, [0.7, 0.7, 0.68]);
-    solid(st, cx - 2.4, cx + 2.4, 3.05, 3.3, Math.min(zf, zf + fz * 1.6), Math.max(zf, zf + fz * 1.6), [0.2, 0.21, 0.23]);
+    panel(DOOR_HW, DOOR_H, 0.04, [0.7, 0.7, 0.68]); panel(DOOR_HW - 0.35, DOOR_H - 0.5, 0.07, [0.07, 0.1, 0.13]); panel(0.1, DOOR_H - 0.5, 0.1, [0.7, 0.7, 0.68]);
+    solid(st, cx - 5, cx + 5, DOOR_H + 0.3, DOOR_H + 1.1, Math.min(zf, zf + fz * 4), Math.max(zf, zf + fz * 4), [0.2, 0.21, 0.23]);
     collide(st, b.x0, x1, b.z0, z1);
   }
 }

@@ -492,7 +492,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
         const byCol = new Map();
         for (let cx = c0; cx <= c1; cx++) for (let cz = r0; cz <= r1; cz++) {
           if (!EXP.wantsChunk(cx, cz) || EXP.chunkMode(cx, cz) !== 'full') continue;
-          for (const l of D.lotsInChunk(cx, cz)) { const col = FOOT[l.type] || '#e3dfd6'; let a = byCol.get(col); if (!a) byCol.set(col, a = []); if (S >= 0.4 && D.DENSE.has(l.type)) for (const b of D.towersOf(l)) a.push({ x0: b.x0 - 1, z0: b.z0 - 1, w: b.w + 2, d: b.d + 2 }); else a.push(l); }
+          for (const l of D.lotsInChunk(cx, cz)) { const col = FOOT[l.type] || '#e3dfd6'; let a = byCol.get(col); if (!a) byCol.set(col, a = []); if (S >= 0.4 && D.isBuilt(l.type)) for (const b of D.cellsOf(l)) a.push({ x0: b.x0, z0: b.z0, w: b.w, d: b.d }); else a.push(l); }
         }
         const inset = S >= 0.5 ? 3 : 1;
         for (const [col, list] of byCol) { c.fillStyle = col; c.beginPath(); for (const l of list) c.rect(X(l.x0 + inset), Y(l.z0 + inset), Math.max(1, (l.w - 2 * inset) * S), Math.max(1, (l.d - 2 * inset) * S)); c.fill(); }

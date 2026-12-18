@@ -708,6 +708,22 @@ function layoutRows(cx, cz) {
   }
   return { lots: out, lanes };
 }
+export const isBuilt = t => t !== 'park' && t !== 'bush' && t !== 'dealer';
+export const frontOfLot = l => l.acc0 && !l.acc1 ? -1 : l.acc1 && !l.acc0 ? 1 : (hash(l.seed, 9) < 0.5 ? -1 : 1);   // -1 = north edge, +1 = south edge
+// Old-city style buildings (up to 134 x 134) fill every built lot. The front 21 units keep the car park; bigger lots hold several buildings.
+export function cellsOf(l) {
+  const fz = frontOfLot(l), X0 = l.x0 + 2, X1 = l.x1 - 2, Z0 = l.z0 + (fz < 0 ? 21 : 3), Z1 = l.z1 - (fz < 0 ? 3 : 21), W = X1 - X0, Dd = Z1 - Z0;
+  if (W < 40 || Dd < 40) return [];
+  const nx = Math.ceil(W / 140), nz = Math.ceil(Dd / 140), cw = W / nx, cd = Dd / nz, out = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const g = hash(l.seed, i, j, 51), f = 0.82 + 0.18 * hash(l.seed, i, j, 52);
+    const w = Math.min(134, (cw - (nx > 1 ? 8 : 0)) * f), d = Math.min(134, (cd - (nz > 1 ? 8 : 0)) * f);
+    const u = l.u, k = u > 0.8 ? (g < 0.65 ? 'office' : 'apartment') : u > 0.62 ? (g < 0.4 ? 'office' : g < 0.8 ? 'apartment' : 'mixed') : u > 0.42 ? (g < 0.4 ? 'apartment' : g < 0.75 ? 'mixed' : 'residential') : u > 0.22 ? (g < 0.35 ? 'mixed' : g < 0.7 ? 'residential' : g < 0.88 ? 'tenement' : 'shop') : (g < 0.4 ? 'residential' : g < 0.7 ? 'tenement' : g < 0.88 ? 'shop' : 'duplex');
+    const north = fz < 0 ? j < nz / 2 : j >= nz / 2 || nz === 1;   // rows face the nearer side with a way out
+    out.push({ x: X0 + (i + 0.5) * cw, z: Z0 + (j + 0.5) * cd, w, d, x0: X0 + (i + 0.5) * cw - w / 2, z0: Z0 + (j + 0.5) * cd - d / 2, kind: k, seed: Math.floor(hash(l.seed, i, j, 53) * 1e6), face: nz === 1 ? (fz < 0 ? 1 : 0) : (north ? 1 : 0) });
+  }
+  return out;
+}
 export const DENSE = new Set(['tower', 'highrise', 'hotel', 'mid', 'mall', 'hospital', 'house', 'compound', 'shop', 'warehouse', 'market']);
 export const DEALER_SITES = [[13033,-3220],[-11977,3500],[-10958,-6863],[-8819,-1005],[3997,-7864],[14735,13733],[-8748,10616],[-7891,-12472],[5633,14170],[-6894,14828],[10609,8528],[-12635,-14956],[5860,-14152],[-6038,-4750],[646,-13570],[-5924,4328],[-14147,8936],[13845,-9754],[-14698,-2261],[-2373,-8692],[9203,-9356],[14645,5588],[9647,12914],[6344,9082],[8875,1138],[-15487,13136],[-15575,-7304],[6404,-3928],[-3803,-15297],[14654,-15412]];
 // Dense blocks: each built-up lot is split into a grid of separate high-rises; the front 19 units stay free for the car bays.
