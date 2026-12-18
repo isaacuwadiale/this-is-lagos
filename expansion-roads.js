@@ -120,10 +120,11 @@ export function buildRoads(st, net) {
     const tramFree = () => { for (let a = 0; a < len; a += 30) { if (D.tramDist(s.ax + s.dx * a, s.az + s.dz * a) < D.TRAM.CLEAR + 30) return false; } return true; };
     const stops = [];
     if (!anyElev && !taper && tramFree()) {
-      const lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;   // a shelter pair every <= 66 units (30 s of walking at 2.3 u/s)
-      const n = hi > lo ? Math.max(1, Math.ceil((hi - lo) / 66)) : 0;
-      for (let i = 0; i < n; i++) {
-        const a = n === 1 ? (lo + hi) / 2 : lo + (hi - lo) * i / (n - 1 || 1);
+      // old-city spacing: one shelter pair every 630 units along each road. A target that lands in a junction slides along its road piece
+      // to the nearest legal spot, so far more roads get their shelters than before.
+      const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;
+      if (hi > lo) for (let T = 315 + Math.ceil((g0 - 70 - 315) / 630) * 630; T < g0 + len + 70; T += 630) {
+        const a = Math.max(lo, Math.min(hi, T - g0));
         let clear = true;
         for (const sd of [1, -1]) for (const e of [-12, 0, 12]) for (const o of [hw + 1, hw + 12]) { const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o; if (D.onRoad(x, zz, 2, s.line)) clear = false; }
         if (clear) { const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z); st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 }); }
