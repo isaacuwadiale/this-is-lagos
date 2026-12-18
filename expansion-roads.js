@@ -3,6 +3,7 @@ import * as D from './expansion-data.js';
 import { SIGN_CELLS } from './expansion-gfx.js';
 
 export const ASPH = [0.03, 0.038, 0.036], WALKC = [0.62, 0.635, 0.65], KERBC = [0.83, 0.83, 0.81], MEDC = [0.27, 0.42, 0.23], APRON = [0.03, 0.038, 0.036];
+export const BRICK = [0.392, 0.06, 0.028];
 export const WHITE = [0.96, 0.95, 0.9], YEL = [0.95, 0.78, 0.2], CONC = [0.6, 0.61, 0.62], DARK = [0.12, 0.13, 0.15];
 const CAR_W = 7.4, ART_L = 58, GAPS = 3;   // bus-stop bay sizes
 const Y0 = 0.04, YA = 0.07, YP = 0.13, YW = 0.22, YK = 0.3, YM = 0.34;
@@ -27,7 +28,33 @@ export function buildRoads(st, net) {
 
   // geometry of one bus stop along a segment: car bays, shelter, articulated-vehicle bays (stations along the segment)
   const busZoneOf = s0 => { const carEnd = s0 + 5 * CAR_W, shel = carEnd + 14, artStart = shel + 14, end = artStart + 3 * (ART_L + GAPS); return { s0, carEnd, shel, artStart, end, s1: end }; };
-  // ---------------------------------------------------------------- one road segment
+  function ln(P, x0, z0, x1, z1, w, col) { const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz) || 1, nx = -dz / L * w / 2, nz = dx / L * w / 2; P.quad([x0 - nx, YP, z0 - nz], [x1 - nx, YP, z1 - nz], [x1 + nx, YP, z1 + nz], [x0 + nx, YP, z0 + nz], [0, 1, 0], col); }
+// Lane guidance through a junction: the road's centre line and lane dashes carry straight on between the stop lines, and a yellow box marks real crossroads.
+function junctionPaint(P, j) {
+  const clr = a => (a.seg['trim' + a.end] && a.seg['trim' + a.end].clear) || 60, arms = j.arms, pairs = [];
+  for (let i = 0; i < arms.length; i++) for (let k = i + 1; k < arms.length; k++) {
+    const a = arms[i], b = arms[k];
+    if (a.dx * b.dx + a.dz * b.dz > -0.94) continue;
+    pairs.push([a, b]);
+    const ci = clr(a), ck = clr(b), x0 = j.x + a.dx * ci, z0 = j.z + a.dz * ci, x1 = j.x + b.dx * ck, z1 = j.z + b.dz * ck, L = Math.hypot(x1 - x0, z1 - z0);
+    if (L < 4) continue;
+    const ux = (x1 - x0) / L, uz = (z1 - z0) / L, nx = -uz, nz = ux, hw = Math.min(a.hw, b.hw), lanes = Math.min((a.info && a.info.lanes) || 2, (b.info && b.info.lanes) || 2);
+    const off = (o, c0, c1, w, col) => ln(P, x0 + nx * o + ux * c0, z0 + nz * o + uz * c0, x0 + nx * o + ux * c1, z0 + nz * o + uz * c1, w, col);
+    if (lanes >= 4) { off(-0.8, 0, L, 0.55, YEL); off(0.8, 0, L, 0.55, YEL); for (const sg of [1, -1]) for (let q = 2; q + 4 <= L; q += 14) off(sg * 12, q, q + 4, 0.5, WHITE); }
+    else for (let q = 2; q + 8 <= L; q += 16) off(0, q, q + 8, 0.55, YEL);
+  }
+  if (arms.length === 4 && pairs.length >= 2) {   // yellow box on a real crossroads (roads crossing near a right angle)
+    const [p1, p2] = pairs, u = p1[0], v = p2[0];
+    if (Math.abs(u.dx * v.dx + u.dz * v.dz) < 0.35) {
+      const ex = Math.min(p2[0].hw, p2[1].hw) - 1, ez = Math.min(p1[0].hw, p1[1].hw) - 1, t = 0.3, nx = -u.dz, nz = u.dx;
+      const c = (a, b) => [j.x + u.dx * a + nx * b, j.z + u.dz * a + nz * b];
+      const k = [c(-ex, -ez), c(ex, -ez), c(ex, ez), c(-ex, ez)];
+      for (let i = 0; i < 4; i++) ln(P, k[i][0], k[i][1], k[(i + 1) % 4][0], k[(i + 1) % 4][1], t, YEL);
+      ln(P, k[0][0], k[0][1], k[2][0], k[2][1], t, YEL); ln(P, k[1][0], k[1][1], k[3][0], k[3][1], t, YEL);
+    }
+  }
+}
+// ---------------------------------------------------------------- one road segment
   for (const s of net.segs) {
     const info = s.info, hw = info.hw, len = s.len, nx = -s.dz, nz = s.dx, walk = info.walk;
     const spans = D.spansOnLine(s.line);
@@ -106,7 +133,8 @@ export function buildRoads(st, net) {
     }
     // zebra + stop line at each signalised end
     for (const end of ['A', 'B']) {
-      const r = s[end]; if (!r.j || tiny || cA + cB + 26 > len) continue;   // short links: the two ends' crossings would overlap
+      const r = s[end]; if (!r.j || tiny || cA + cB + 26 > len) continue;
+      { const arms = r.j.arms || [], me = arms.findIndex(q => q.seg === s && q.end === end); if (me >= 0 && arms.some((q, i) => i < me && q.dx * arms[me].dx + q.dz * arms[me].dz > 0.57)) continue; }   // arms closer than 55 degrees would paint over each other   // short links: the two ends' crossings would overlap
       const c = end === 'A' ? cA : cB, sg = end === 'A' ? 1 : -1;   // station direction away from the junction
       const at = d => end === 'A' ? c + d : len - (c + d);
       const inb = end === 'A' ? -1 : 1;   // right-hand traffic: inbound lanes lie on this side of the segment normal
@@ -135,6 +163,16 @@ export function buildRoads(st, net) {
     // ------------------------------------------------------------ furniture along the road (right-hand traffic)
     const lo = Math.max(cA, 10) + 12, hi = len - Math.max(cB, 10) - 12;
     if (!tiny && hi - lo > 30 && !anyElev) {
+      // palms copied from the old city: one every 10 units on both sides, house side of the road edge, clear of lamps, shelters and other roads
+      for (const sd of [1, -1]) for (let a = lo + 5; a < hi; a += 10) {
+        if (inStop(a)) continue;
+        const ph = ((a - (lo + 6)) % 64 + 64) % 64; if (ph < 4 || ph > 60) continue;
+        const x = s.ax + s.dx * a + nx * sd * (hw + 8.9), z = s.az + s.dz * a + nz * sd * (hw + 8.9);
+        if (D.onRoad(x, z, 9, s.line)) continue;
+        const h1 = D.hash(Math.round(x), Math.round(z), 71), h2 = D.hash(Math.round(x), Math.round(z), 72), h3 = D.hash(Math.round(x), Math.round(z), 73), sc = (0.8 + h2 * 0.35) * (0.88 + h3 * 0.28) * 1.6;
+        (h1 < 0.5 ? inst.palmOld0 : inst.palmOld1).push({ x, y: 0, z, ry: h3 * 6.283, sx: sc, sy: sc, sz: sc, r: 0.9 + h1 * 0.14, g: 0.92 + h2 * 0.14, b: 0.88 + h3 * 0.16 });
+        colliders.push({ minX: x - 0.7, maxX: x + 0.7, minZ: z - 0.7, maxZ: z + 0.7, sh: 1 });
+      }
       // street lamps: both verge edges (staggered); highways: double-arm lamps on the median. Nothing is placed on another road.
       const spacing = 64, off = hw + walk - 2.6;
       let flip = 0;
@@ -185,6 +223,7 @@ export function buildRoads(st, net) {
   // ---------------------------------------------------------------- junctions: rounded corners (articulated-vehicle friendly), signals, name signs
   for (const j of net.junctions) {
     const maxHW = Math.max(...j.arms.map(a => a.hw));
+    junctionPaint(P, j);
     for (const c of j.corners) {
       const { C, R, a, b, P: PP } = c;
       const Ta = [j.x + a.dx * c.ta - a.dz * a.hw, j.z + a.dz * c.ta + a.dx * a.hw], Tb = [j.x + b.dx * c.tb + b.dz * b.hw, j.z + b.dz * c.tb - b.dx * b.hw];
@@ -280,6 +319,7 @@ function busStop(st, s, z, hw, walk, pt) {
   for (const sd of [1, -1]) {   // one glass shelter on each side of the road, directly opposite each other (same parts and sizes as the old city)
     const so = hw + 5.2, cx = s.ax + dx * shel + nx * sd * so, cz = s.az + dz * shel + nz * sd * so;
     const box = (mb, al, la, hl, hwid, y0, y1, col) => orientedBox(mb, cx + dx * al + nx * sd * la, cz + dz * al + nz * sd * la, dx, dz, hl, hwid, y0, y1, col);
+    box(st.G, 0, 0, LEN / 2 + 0.6, DEPTH / 2 + 0.4, -0.15, -0.08, BRICK);                              // paved floor (no grass inside the shelter)
     box(S, 0, 0, (LEN + 1) / 2, (DEPTH + 0.8) / 2, H - 0.45, H, ROOF);                                    // blue roof slab
     box(GL, 0, DEPTH / 2 - 0.1, LEN / 2, 0.07, 0.5, H - 0.45, GLASS);                                     // glass back
     for (const e of [-1, 1]) box(GL, e * (LEN / 2 - 0.07), 1.7, 0.07, DEPTH / 4, 0.5, H - 0.45, GLASS);   // glass ends

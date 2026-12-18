@@ -53,6 +53,9 @@ function groundPatch(st, x0, x1, z0, z1, col, y = -0.16) { st.G.quad([x0, y, z0]
 function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy) {
   const zf = fz < 0 ? lot.z0 : lot.z1, dir = -fz;                       // dir points from the road edge into the lot
   const exc = Math.max(lot.x0 + 19, Math.min(lot.x1 - 19, ex));
+  { const ac = (fz < 0 ? lot.acc0 : lot.acc1) || 40, za = Math.min(zf, zf - dir * ac) - 2, zb = Math.max(zf, zf - dir * ac) + 2;   // palms never stand in a car-park driveway
+    for (const arr of [st.inst.palmOld0, st.inst.palmOld1]) if (arr) for (let i = arr.length - 1; i >= 0; i--) { const p = arr[i]; if (Math.abs(p.x - exc) < 15 && p.z > za && p.z < zb) arr.splice(i, 1); }
+    for (let i = st.colliders.length - 1; i >= 0; i--) { const c = st.colliders[i]; if (c.sh && c.maxX - c.minX < 1.5 && Math.abs((c.minX + c.maxX) / 2 - exc) < 15 && (c.minZ + c.maxZ) / 2 > za && (c.minZ + c.maxZ) / 2 < zb) st.colliders.splice(i, 1); } }
   const pz0 = zf, pz1 = zf + dir * 16.6;
   const q = (mb, xa, xb, za, zb, y, col) => mb.quad([xa, y, za], [xb, y, za], [xb, y, zb], [xa, y, zb], [0, 1, 0], col);
   q(st.A, exc - 18.5, exc + 18.5, Math.min(pz0, pz1), Math.max(pz0, pz1) + 0.0, 0.05, APRON);

@@ -9,9 +9,9 @@ import { buildTram, createTrains, drawTramMap, stationName } from './expansion-t
 import { obbVsAabb, circleVsAabb } from './collision.js';
 
 const CS = D.CS, CONC = [0.6, 0.61, 0.62], PAR = [0.74, 0.75, 0.76], key = (a, b) => a + ',' + b;
-const RED_ON = [2.2, 0, 0], RED_OFF = [0.5, 0, 0], YEL_ON = [2.2, 1.5, 0], YEL_OFF = [0.5, 0.33, 0], GRN_ON = [0, 2.0, 0.35], GRN_OFF = [0, 0.42, 0.07];   // saturated colours; ON is pushed above 1 so it glows brighter than OFF
+const RED_ON = new THREE.Color(0xff2a1a).toArray(), RED_OFF = new THREE.Color(0x3a0c08).toArray(), YEL_ON = new THREE.Color(0xffc21a).toArray(), YEL_OFF = new THREE.Color(0x3a2c06).toArray(), GRN_ON = new THREE.Color(0x27e870).toArray(), GRN_OFF = new THREE.Color(0x06301a).toArray();   // exactly the old city's lit / dim lamp colours
 
-export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldRoadLive = () => false, oldRoadSpacing = 210, oldRoadHalf = 24 }) {
+export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, usedNames = [], oldRoadLive = () => false, oldRoadSpacing = 210, oldRoadHalf = 24 }) {
   D.initExpansion(usedNames);
   const EXP = { WORLD_HALF: D.WORLD_HALF, stats: D.STATS };
 
@@ -38,7 +38,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9c797, roughness: 1 });
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 });
   const headBodyMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.7 });
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const lampDiscGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24); lampDiscGeo.rotateX(Math.PI / 2); lampDiscGeo.translate(0, 0.5, 0);   // round signal lamp
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xcfcab0 });
   const signMat = new THREE.MeshBasicMaterial({ map: signAtlas, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
@@ -174,7 +174,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
       colliders: [], sig: [], boards: [], poleRecs: [],
-      GL: new MB(), inst: { busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
+      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
     st.inst.pole = st.poleRecs;
     entry.exp = st; states.set(k, st); collGrid.set(k, st.colliders);
     let net = null;
@@ -201,9 +201,8 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
       const x = x0 + i * step, z = z0 + j * step; let y = -0.2, c;
       const u = D.urban(x, z), nz = D.vnoise(x / 70, z / 70, 12), nz2 = D.vnoise(x / 17, z / 17, 13);
       const bush = D.bushAt(x, z);
-      const g = bush ? [0.3, 0.46, 0.25] : [0.46 + 0.06 * nz, 0.62 - 0.06 * nz, 0.38];
-      const dust = [0.6, 0.58, 0.5];
-      c = [g[0] + (dust[0] - g[0]) * u * 0.55 + 0.03 * nz2, g[1] + (dust[1] - g[1]) * u * 0.55, g[2] + (dust[2] - g[2]) * u * 0.55];
+      const g = bush ? [0.035, 0.16, 0.025] : [0.05 + 0.025 * nz, 0.24 - 0.04 * nz, 0.03];   // deep, saturated, realistic grass everywhere (no cream ground)
+      c = [g[0] + 0.012 * nz2, g[1] + 0.03 * nz2, g[2]];
       if (carved) {
         const q = D.riverQuery(x, z);
         if (q && q.sd < 16) {
@@ -324,6 +323,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
       inst(signGeos[cell], signMat, recs, group);
       inst(BOXB, poleMat, recs.map(r => ({ x: r.x, y: 0, z: r.z, sx: 0.5, sy: r.y - 3, sz: 0.5 })), group);
     }
+    if (palmGeos) { inst(palmGeos[0], treeMat, I.palmOld0, group, true); inst(palmGeos[1], treeMat, I.palmOld1, group, true); }
     inst(busPoleGeo, poleMat, I.busPole, group); inst(busDiscGeo, busDiscMat, I.busDisc, group); inst(boardGeo, busFaceMat, I.busFace, group); inst(planeXZ, busMarkMat, I.busMark, group);
     inst(treeGeos.broad, treeMat, I.tree, group, true); inst(treeGeos.palm, treeMat, I.palm, group, true); inst(treeGeos.bush, treeMat, I.bush, group, true);
     for (const b of st.boards) {

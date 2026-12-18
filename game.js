@@ -2138,7 +2138,7 @@ function buildGrandGarage(f, box, group) {
 
 // A chunk is built in small jobs spread over frames, so no single frame does all the work.
 const taskQueue = [];
-const EXP = createExpansion({ scene, IS_MOBILE, usedNames: [...verticalStreetNames, ...horizontalStreetNames, ...extraStreetNames], oldRoadLive: roadLive, oldRoadSpacing: ROAD_SPACING, oldRoadHalf: AVE_HALF });
+const EXP = createExpansion({ scene, IS_MOBILE, palmGeos: [TREE_TYPES[0].geo, TREE_TYPES[1].geo], usedNames: [...verticalStreetNames, ...horizontalStreetNames, ...extraStreetNames], oldRoadLive: roadLive, oldRoadSpacing: ROAD_SPACING, oldRoadHalf: AVE_HALF });
 function buildChunkContent(cx, cz) {
   const key = chunkKey(cx, cz);
   if (loadedChunks.has(key)) return;
