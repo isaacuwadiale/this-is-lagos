@@ -119,9 +119,11 @@ export function buildRoads(st, net) {
     const usable = len - Math.max(cA, 0) - Math.max(cB, 0) - 30;
     const tramFree = () => { for (let a = 0; a < len; a += 30) { if (D.tramDist(s.ax + s.dx * a, s.az + s.dz * a) < D.TRAM.CLEAR + 30) return false; } return true; };
     const stops = [];
-    if (!anyElev && !taper && usable >= 120 && tramFree()) {
-      const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 45, hi = len - Math.max(cB, 10) - 45;
-      for (let a = 315 + Math.ceil((lo + g0 - 315) / 630) * 630 - g0; a <= hi; a += 630) {
+    if (!anyElev && !taper && tramFree()) {
+      const lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;   // a shelter pair every <= 66 units (30 s of walking at 2.3 u/s)
+      const n = hi > lo ? Math.max(1, Math.ceil((hi - lo) / 66)) : 0;
+      for (let i = 0; i < n; i++) {
+        const a = n === 1 ? (lo + hi) / 2 : lo + (hi - lo) * i / (n - 1 || 1);
         let clear = true;
         for (const sd of [1, -1]) for (const e of [-12, 0, 12]) for (const o of [hw + 1, hw + 12]) { const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o; if (D.onRoad(x, zz, 2, s.line)) clear = false; }
         if (clear) { const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z); st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 }); }
@@ -290,8 +292,6 @@ function busStop(st, s, z, hw, walk, pt) {
     inst.busPole.push({ x: px, y: 0, z: pz, sx: 1, sy: SY, sz: 1 }); inst.busDisc.push({ x: px, y: SY, z: pz, ry });
     for (const f of [1, -1]) inst.busFace.push({ x: px + dx * f * 0.22, y: SY, z: pz + dz * f * 0.22, ry: f > 0 ? ry : ry + Math.PI, sx: R * 2, sy: R * 2, sz: 1 });
     colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4, sh: 1 });
-    // BUS legend painted in the kerb lane in front of the shelter, upright for the driver
-    const mo = sd * (hw - 6);
-    inst.busMark.push({ x: s.ax + dx * shel + nx * mo, y: 0.17, z: s.az + dz * shel + nz * mo, ry: sd > 0 ? Math.atan2(-dx, -dz) : Math.atan2(dx, dz), sx: 4, sy: 1, sz: 9 });
+
   }
 }

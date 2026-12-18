@@ -18,7 +18,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   // ------------------------------------------------------------ shared materials / geometry (created once)
   const facadeTex = makeFacadeTextures(IS_MOBILE), waterTex = makeWaterTexture(), signAtlas = makeSignAtlas();
   const vcStd = (o = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, ...o });
-  const roadMat = vcStd({ roughness: 0.93 }); roadMat.polygonOffset = true; roadMat.polygonOffsetFactor = -1; roadMat.polygonOffsetUnits = -1;
+  const roadMat = vcStd({ roughness: 0.85 }); roadMat.polygonOffset = true; roadMat.polygonOffsetFactor = -1; roadMat.polygonOffsetUnits = -1;
   const paintMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const groundMat = vcStd({ roughness: 0.95 }); groundMat.polygonOffset = true; groundMat.polygonOffsetFactor = 2; groundMat.polygonOffsetUnits = 2;
   const patchMat = vcStd({ roughness: 0.95 }); patchMat.polygonOffset = true; patchMat.polygonOffsetFactor = 1; patchMat.polygonOffsetUnits = 1;
@@ -27,7 +27,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   const grain = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), im = g.createImageData(128, 128);
     for (let i = 0; i < im.data.length; i += 4) { const v = 90 + Math.random() * 165; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
     g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; })();
-  for (const m of [roadMat, groundMat, patchMat, solidMat]) m.onBeforeCompile = sh => {
+  for (const m of [groundMat, patchMat, solidMat]) m.onBeforeCompile = sh => {
     sh.uniforms.grain = { value: grain };
     sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vW = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = 'uniform sampler2D grain; varying vec3 vW;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec2 gp = vec2(vW.x + vW.y, vW.z + vW.y); diffuseColor.rgb *= 0.55 + 0.45 * texture2D(grain, gp / 9.0).r + 0.3 * texture2D(grain, gp / 173.0).r;');
