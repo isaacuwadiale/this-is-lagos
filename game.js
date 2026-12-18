@@ -10,6 +10,7 @@ import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';
 import * as TR from './transit.js';   // journey planner on the real bus timetable
 import * as LT from './lagos-time.js';   // real Lagos time: game time IS Lagos time (see lagos-time.js)
 import { createExpansion } from './expansion.js';   // 7x bigger city: new blocks, rivers, bridges, flyovers, trams (see expansion*.js)
+import { DEALER_SITES } from './expansion-data.js';
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
@@ -342,7 +343,7 @@ const shadeMat = new THREE.MeshBasicMaterial({
 // STREETLIGHT + SIGN SHARED ASSETS
 // ============================================================================
 const BUS_SHELTER_HEIGHT = 18.33;
-const STREETLIGHT_HEIGHT = BUS_SHELTER_HEIGHT * 1.5;
+const STREETLIGHT_HEIGHT = BUS_SHELTER_HEIGHT * 1.5 * 1.5;
 const poleMat = mat(0x59645e, 0.55);
 const lampGlow = newMat({ color: 0xffe7ad, emissive: 0xffc66b, emissiveIntensity: 0.15, roughness: 0.3 });
 // Lightweight bus shelter parts: shared assets, instanced per streamed chunk.
@@ -1283,6 +1284,30 @@ const dealerShops = [];
   }
 }
 
+// 30 new-city showrooms: same building, size, colliders and sign as the original 20.
+DEALER_SITES.forEach(([sx, sz], i) => {
+  const n = 21 + i, hw = GARAGE_W / 2, hd = GARAGE_D / 2, gap = GARAGE_DOOR_W / 2;
+  const shop = { id: `TIL-DEALER-${n}`, name: `Grand Garage ${n}`, x: sx, z: sz, w: GARAGE_W, d: GARAGE_D, newCity: true };
+  dealerShops.push(shop);
+  for (const [a, b, c, d] of [[-hw, -hw + 1.2, -hd, hd], [hw - 1.2, hw, -hd, hd], [-hw, hw, hd - 1.2, hd], [-hw, -gap, -hd, -hd + 1.2], [gap, hw, -hd, -hd + 1.2]])
+    amenityColliders.push({ minX: sx + a, maxX: sx + b, minZ: sz + c, maxZ: sz + d });
+  recordCityFacility('dealer', sx, sz, shop.w, shop.d, shop.name);
+});
+function emitNewCityShowrooms(cx, cz, entry, job) {
+  for (const shop of dealerShops) {
+    if (!shop.newCity || Math.floor(shop.x / CHUNK_SIZE) !== cx || Math.floor(shop.z / CHUNK_SIZE) !== cz) continue;
+    job(() => {
+      const boxes = [], box = (w, h, d, color, x, y, z) => boxes.push({ x, y: y + h / 2, z, sx: w, sy: h, sz: d, color });
+      buildGrandGarage(shop, box, entry.group);
+      batch(boxes, UNIT_BOX, instMat, entry.group, true);
+      const tex = makeCompactSignTexture('GRAND GARAGE', 0x174c86), m = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+      entry.disposables.push(tex, m);
+      const board = new THREE.Mesh(UNIT_PLANE_XY, m);
+      board.scale.set(44, 11, 1); board.rotation.y = Math.PI; board.position.set(shop.x, GARAGE_H - 7.6, shop.z - GARAGE_D / 2 - 0.15); entry.group.add(board);
+    });
+  }
+}
+
 function nearestDistrictFor(x, z) {
   let best = districtDefs[0], bestD = Infinity;
   for (const d of districtDefs) { const q = (x - d[1]) ** 2 + (z - d[2]) ** 2; if (q < bestD) { bestD = q; best = d; } }
@@ -1704,7 +1729,7 @@ for (const e of deadEnds) {           // "DEAD END" board beside the entrance si
 //   road's turns into the stem, then through road 8 s green + 3 s amber.
 // Heads are 30% smaller than before and the masts 30% taller.
 // ============================================================================
-const TL_SIZE = 0.7, TL_TALL = 1.3;
+const TL_SIZE = 0.7, TL_TALL = 1.3 * 1.5;
 const TL_POLE_H = 15.5 * TL_TALL, TL_HEAD_Y = 13.0 * TL_TALL, TL_ARM_LEN = AVE_HALF / 2 + 2.5;   // the arm reaches the middle of the approaching lanes
 const TL_ARM_OUT = 2.5, TL_ZEBRA_MID = 6;                        // pole stands 2.5 beyond the kerb, level with the middle of the zebra
 const TL_HOUSE_H = 6.8 * TL_SIZE, TL_LAMP_R = 0.88 * TL_SIZE, TL_LAMP_DY = [2.2 * TL_SIZE, 0, -2.2 * TL_SIZE];   // red on top, amber, green at the bottom
@@ -2105,7 +2130,7 @@ function buildChunkContent(cx, cz) {
   loadedChunks.set(key, entry);
   const xMin = cx * CHUNK_SIZE, zMin = cz * CHUNK_SIZE;
   if (xMin + CHUNK_SIZE < -CITY_HALF || xMin > CITY_HALF || zMin + CHUNK_SIZE < -CITY_HALF || zMin > CITY_HALF) {   // outside the original city: the expansion builds it (same streaming, same budget)
-    if (EXP.wantsChunk(cx, cz)) { scene.add(entry.group); EXP.buildChunk(cx, cz, entry, fn => taskQueue.push({ entry, fn })); }
+    if (EXP.wantsChunk(cx, cz)) { scene.add(entry.group); EXP.buildChunk(cx, cz, entry, fn => taskQueue.push({ entry, fn })); emitNewCityShowrooms(cx, cz, entry, fn => taskQueue.push({ entry, fn })); }
     return;
   }
   scene.add(entry.group);
@@ -3024,14 +3049,21 @@ window.addEventListener('til-vehicle-transferred', e => {
   scene.remove(pv.root); parkedVehicles.splice(i, 1);
 });
 
-function clearDealerDisplays() { for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; displayVehicles=[]; }
+function clearDealerDisplays() { stockedShops.clear(); stockOnShow = []; for (const g of dealerDisplayGroups) { scene.remove(g); g.traverse(o=>{ if(o.material && o.material!==vehicleGlassMat && o.material!==vehicleWheelMat && o.material!==vehicleLightMat) o.material.dispose?.(); }); } dealerDisplayGroups=[]; displayVehicles=[]; }
 function renderDealerDisplays(catalogue) {
   clearDealerDisplays();
   const display = catalogue.filter(v=>v.active && Number(v.total_stock)>Number(v.sold_count||0));
   if (!display.length) return;
   // One display car per catalogue model (only while stock remains: total_stock > sold_count), same on all 20 branches.
   // 6 cars per row, 2 rows (cars are ~25 long); every display car can be entered with E and test-driven.
-  for (const shop of dealerShops) display.slice(0, 12).forEach((v,i)=>{
+  stockOnShow = display; spawnNearDisplays();
+}
+let stockOnShow = []; const stockedShops = new Set();
+function spawnNearDisplays() {
+  for (const shop of dealerShops) if (!stockedShops.has(shop) && Math.hypot(shop.x - player.position.x, shop.z - player.position.z) < 900) { stockedShops.add(shop); stockShop(shop); }
+}
+function stockShop(shop) {
+  stockOnShow.slice(0, 12).forEach((v,i)=>{
     const col = v.display_color ? colorInt(v.display_color) : [0x234f83,0x8a2028,0x777777,0xddd4bd,0x1d563e,0x282828][i%6];
     const g = makeVehicleVisual(col,1,v.name);
     g.position.set(shop.x + (-50 + (i%6)*20), 0.3, shop.z - 20 + Math.floor(i/6)*34);
@@ -3041,7 +3073,7 @@ function renderDealerDisplays(catalogue) {
   });
 }
 // Showroom cars only exist visually while their showroom is near (otherwise they would hover over empty ground).
-setInterval(() => { const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = !g.userData.remoteTest && (g.userData.driven || (Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420)); } }, 700);
+setInterval(() => { spawnNearDisplays(); const px = player.position.x, pz = player.position.z; for (const g of dealerDisplayGroups) { const s = g.userData.shop; if (s) g.visible = !g.userData.remoteTest && (g.userData.driven || (Math.abs(s.x - px) < 420 && Math.abs(s.z - pz) < 420)); } }, 700);
 function currencyNGN(n) { return '₦'+Number(n||0).toLocaleString('en-NG'); }
 async function fetchDealerCatalogue() {
   const sb=window.tilSupabase; if(!sb || !window.tilGetUserId?.()) throw new Error('Please sign in to view the vehicle catalogue.');
@@ -3298,7 +3330,7 @@ function showDealerCatalogue(shop) {
     const available=list.filter(v=>Number(v.total_stock)>Number(v.sold_count||0));
     const w0=window.tilPlayerData?.wallet,cash=(Number(w0?.deposited_available_kobo||0)+Number(w0?.earned_available_kobo||0))/100;
     const rows=available.length?available.map(v=>`<div style="padding:12px;border:1px solid rgba(255,255,255,.15);border-radius:12px;margin:8px 0"><div style="display:flex;justify-content:space-between;gap:12px"><b>${String(v.name).replace(/[&<>"']/g,'')}</b><b>${currencyNGN(v.price_ngn)}</b></div><div style="font-size:12px;opacity:.72;margin:5px 0">${v.vehicle_type} · ${v.top_speed} km/h · ${v.power_hp} HP · ${Math.max(0,v.total_stock-v.sold_count)} available citywide</div><button data-buy-vehicle="${v.id}">Purchase vehicle</button></div>`).join(''):'<p>No vehicles are currently available. Check back later.</p>';
-    modal(shop.name,`<p>One display vehicle per model. All 20 dealerships share the same stock.</p><p><b>Your game cash:</b> ${currencyNGN(cash)}</p><div style="max-height:48vh;overflow:auto">${rows}</div>`,[['Close',null,true]]);
+    modal(shop.name,`<p>One display vehicle per model. All ${dealerShops.length} dealerships share the same stock.</p><p><b>Your game cash:</b> ${currencyNGN(cash)}</p><div style="max-height:48vh;overflow:auto">${rows}</div>`,[['Close',null,true]]);
     document.querySelectorAll('[data-buy-vehicle]').forEach(btn=>btn.onclick=async()=>{
       const vehicle=list.find(v=>v.id===btn.dataset.buyVehicle);if(!vehicle)return;
       if(!window.tilGetUserId?.()){toast('Sign in before purchasing a vehicle.');return;}
@@ -3316,7 +3348,7 @@ function showDealerCatalogue(shop) {
 // GRAND GARAGE DOOR WINDOW
 // Appears by itself when the player reaches the front door of ANY dealership (or is inside the showroom):
 // dealership number, location, district, every model with the quantity still for sale, browse with < >, and a
-// Purchase button. Stock and prices come from the admin's vehicle catalogue; all 20 dealerships share one stock pool.
+// Purchase button. Stock and prices come from the admin's vehicle catalogue; all ${dealerShops.length} dealerships share one stock pool.
 // The price is deducted from the player's game balance by the server function til_purchase_vehicle (one transaction).
 // ============================================================================
 const DEALER_SHOW = 15, DEALER_HIDE = 22, DEALER_REFRESH_MS = 20000;   // metres from the entrance centre / ms between stock refreshes
@@ -3380,7 +3412,7 @@ function renderDealerWindow() {
     browse = `<div class="dw-card"><div class="dw-row"><button class="dw-nav" data-dw="prev" aria-label="Previous car" ${n < 2 ? 'disabled' : ''}>‹</button>
       <div class="dw-info"><div class="dw-eyebrow">CAR ${dealerIdx + 1} OF ${n}</div><div class="dw-name">${dEsc(v.name)}</div>
       <div class="dw-sub">${dEsc(v.vehicle_type)} · ${Number(v.top_speed)} km/h top speed · ${Number(v.power_hp)} HP</div><div class="dw-sub">Acceleration ${Number(v.acceleration)}/100 · Braking ${Number(v.braking)}/100</div>
-      <div class="dw-price">${currencyNGN(price)}</div><span class="dw-qty">${qty} available (shared by all 20 dealerships)</span></div>
+      <div class="dw-price">${currencyNGN(price)}</div><span class="dw-qty">${qty} available (shared by all ${dealerShops.length} dealerships)</span></div>
       <button class="dw-nav" data-dw="next" aria-label="Next car" ${n < 2 ? 'disabled' : ''}>›</button></div>
       <button class="dw-buy${dealerConfirm === v.id && !dealerBusy ? ' confirm' : ''}" data-dw="buy" ${dealerBusy || qty <= 0 || short > 0 ? 'disabled' : ''}>${label}</button>
       ${dealerError ? `<div class="dw-err">${dEsc(dealerError)}</div>` : ''}</div>`;
@@ -3677,7 +3709,7 @@ on('#dealerBtn', () => {
   const closeShop=nearest.find(d=>Math.hypot(d.x-player.position.x,d.z-player.position.z)<150);
   if(closeShop){showDealerCatalogue(closeShop);return;}
   const rows = nearest.map(d=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid rgba(255,255,255,.13);border-radius:10px;margin:7px 0"><div><b>${d.name}</b><div style="opacity:.7;font-size:12px">${mapNearestDistrict(d.x,d.z)} · ${Math.round(Math.hypot(d.x-player.position.x,d.z-player.position.z))} m away</div></div><button data-dealer-go="${d.id}" style="padding:8px 11px">Navigate</button></div>`).join('');
-  modal('20 Grand Garage Dealerships', `<p>Twenty showrooms are distributed across the city. All branches share one vehicle inventory and stock pool. Visit a showroom to browse and purchase.</p><div style="max-height:48vh;overflow:auto">${rows}</div>`, [['Close', null, true]]);
+  modal(`${dealerShops.length} Grand Garage Dealerships`, `<p>${dealerShops.length} showrooms are distributed across the city. All branches share one vehicle inventory and stock pool. Visit a showroom to browse and purchase.</p><div style="max-height:48vh;overflow:auto">${rows}</div>`, [['Close', null, true]]);
   document.querySelectorAll('[data-dealer-go]').forEach(b=>b.onclick=()=>{const d=dealerShops.find(x=>x.id===b.dataset.dealerGo);closeModal();if(d){const dest=navFree(d.x,d.z);navPlanTo({name:d.name,x:dest[0],z:dest[1]});}});
 });
 on('#vehiclesBtn', () => {
@@ -3862,10 +3894,10 @@ function navSnaps(x, z) {
 }
 const navSnap = (x, z) => navSnaps(x, z)[0];
 function navFree(x, z) {   // a walkable point: if (x,z) is inside a building, use the nearest road point instead
-  if (Math.abs(x) > 5200 || Math.abs(z) > 5200) return EXP.freePoint(x, z);   // a point in the new city (not in a river or the sea)
   x = Math.max(-5200, Math.min(5200, x)); z = Math.max(-5200, Math.min(5200, z));
   // A Grand Garage destination = its forecourt, just outside the wide glass entrance (not the middle of the showroom).
   for (const d of dealerShops) if (Math.abs(x - d.x) < GARAGE_W / 2 + 2 && Math.abs(z - d.z) < GARAGE_D / 2 + 2) return [d.x, d.z - GARAGE_D / 2 - 14];
+  if (Math.abs(x) > 5200 || Math.abs(z) > 5200) return EXP.freePoint(x, z);   // a point in the new city (not in a river or the sea)
   if (!collidesWithBuilding(x, z)) return [x, z];
   const s = navSnap(x, z); return [s.x, s.z];
 }

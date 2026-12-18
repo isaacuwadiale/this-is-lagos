@@ -4,7 +4,7 @@ import * as D from './expansion-data.js';
 import { rgb, hsl, tint } from './expansion-gfx.js';
 import { orientedBox } from './expansion-roads.js';
 
-const T = [24, 36], FH = 9, PODIUM = 14;
+const FH = 1.4 * 2.35, T = [18, FH * 4], PODIUM = FH * 2;   // one floor = 1.4 x the player model's height
 const WHITE = [0.96, 0.95, 0.9], APRON = [0.235, 0.245, 0.255], GROUND = [0.55, 0.62, 0.45];
 const ROOFC = [[0.6, 0.3, 0.22], [0.5, 0.52, 0.5], [0.35, 0.45, 0.35], [0.62, 0.42, 0.3], [0.7, 0.66, 0.58], [0.4, 0.42, 0.52]];
 const pick = (R, a) => a[Math.floor(R() * a.length) % a.length];
@@ -12,6 +12,8 @@ const STY = { tower: [0, 1, 2, 10, 1, 0], highrise: [0, 2, 3, 10, 7], mid: [3, 4
 
 export function emitLot(st, lot) {
   const R = D.hashRng(lot.seed);
+  if (lot.type === 'dealer') { if (lot.acc0) st.A.quad([lot.cx - 13, 0.05, lot.z0 - lot.acc0], [lot.cx + 13, 0.05, lot.z0 - lot.acc0], [lot.cx + 13, 0.05, lot.z0 + 1], [lot.cx - 13, 0.05, lot.z0 + 1], [0, 1, 0], APRON); return; }
+  if (D.DENSE.has(lot.type)) return dense(st, lot, R);
   switch (lot.type) {
     case 'park': return park(st, lot, R);
     case 'bush': return bushland(st, lot, R);
@@ -63,9 +65,11 @@ function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy
   q(st.A, exc - 2.6, exc + 2.6, Math.min(pz1, zFace), Math.max(pz1, zFace), 0.1, [0.62, 0.635, 0.65]);
   // door and canopy on the building face
   const out = fz;   // direction from the building face towards the road
-  st.S.box(exc - 3, exc + 3, 0, 7, zFace - 0.2 + (out > 0 ? 0 : -0.4), zFace + 0.2 + (out > 0 ? 0.4 : 0), doorCol);
+  if (doorCol !== null) {
+  st.S.box(exc - 1.6, exc + 1.6, 0, 3, zFace - 0.2 + (out > 0 ? 0 : -0.4), zFace + 0.2 + (out > 0 ? 0.4 : 0), doorCol);
   const cc = canopy || tint(hsl(R(), 0.5, 0.45), 1);
-  st.S.box(exc - 5.5, exc + 5.5, 7.6, 8.1, Math.min(zFace, zFace + out * 5), Math.max(zFace, zFace + out * 5), cc);
+  st.S.box(exc - 3, exc + 3, 3.1, 3.4, Math.min(zFace, zFace + out * 2), Math.max(zFace, zFace + out * 2), cc);
+  }
   st.entrances = (st.entrances || 0) + 1;
   (st.drives || (st.drives = [])).push({ x: exc, zf, fz, reach });   // driveway record (used by the access test)
   return exc;
@@ -81,6 +85,29 @@ function footprint(lot, R, fz, frac = 1) {
 // The front always faces a side with a way out: a road, or a service lane. (-1 = north edge z0, +1 = south edge z1)
 const frontOf = (lot, R) => lot.acc0 && !lot.acc1 ? -1 : lot.acc1 && !lot.acc0 ? 1 : (D.hash(lot.seed, 9) < 0.5 ? -1 : 1);
 function bodyTint(R, base = 0.82) { const h = R(); return hsl(h, 0.12 + R() * 0.25, base + R() * 0.16); }
+
+// ---------------------------------------------------------------- dense high-rise blocks
+const MUTED = [[0.86, 0.86, 0.85], [0.8, 0.77, 0.72], [0.74, 0.76, 0.79], [0.9, 0.87, 0.82], [0.72, 0.68, 0.64], [0.95, 0.95, 0.94]];
+function dense(st, lot, R) {
+  const fz = frontOf(lot, R), gy = FH;
+  entrance(st, lot, R, fz, lot.cx, fz < 0 ? lot.z0 + 19 : lot.z1 - 19, null);
+  groundPatch(st, lot.x0, lot.x1, lot.z0, lot.z1, [0.42, 0.42, 0.41]);
+  for (const b of D.towersOf(lot)) {
+    const x1 = b.x0 + b.w, z1 = b.z0 + b.d, cx = b.x0 + b.w / 2, H = b.floors * FH;
+    const style = Math.floor(R() * 12), col = pick(R, MUTED);
+    // stone / glass lobby floor, then the tower above it
+    solid(st, b.x0, x1, 0, gy, b.z0, z1, tint(col, 0.55));
+    st.F[style].box(b.x0, x1, gy, H, b.z0, z1, col, { tile: T, uo: Math.floor(R() * 3) / 3, vo: -0.25, top: false });
+    st.S.quad([b.x0, H, b.z0], [x1, H, b.z0], [x1, H, z1], [b.x0, H, z1], [0, 1, 0], [0.33, 0.34, 0.35]);
+    solid(st, cx - 2.5, cx + 2.5, H, H + 1.8 + b.h * 2, b.z0 + 3, b.z0 + 7, [0.55, 0.56, 0.57]);   // lift / plant room
+    // glazed double door with frame and canopy on the side facing the road
+    const zf = fz < 0 ? b.z0 : z1, n = [0, 0, fz];
+    const panel = (hw, h, out, c) => st.S.quad([cx - hw, 0, zf + fz * out], [cx + hw, 0, zf + fz * out], [cx + hw, h, zf + fz * out], [cx - hw, h, zf + fz * out], n, c);
+    panel(1.6, 2.95, 0.04, [0.7, 0.7, 0.68]); panel(1.35, 2.75, 0.07, [0.07, 0.1, 0.13]); panel(0.05, 2.75, 0.1, [0.7, 0.7, 0.68]);
+    solid(st, cx - 2.4, cx + 2.4, 3.05, 3.3, Math.min(zf, zf + fz * 1.6), Math.max(zf, zf + fz * 1.6), [0.2, 0.21, 0.23]);
+    collide(st, b.x0, x1, b.z0, z1);
+  }
+}
 
 // ---------------------------------------------------------------- crowns
 function crown(st, R, cx, cz, hx, hz, y, big) {

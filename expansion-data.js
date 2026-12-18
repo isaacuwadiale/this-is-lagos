@@ -708,7 +708,23 @@ function layoutRows(cx, cz) {
   }
   return { lots: out, lanes };
 }
-export const lotsInChunk = (cx, cz) => layoutRows(cx, cz).lots;
+export const DENSE = new Set(['tower', 'highrise', 'hotel', 'mid', 'mall', 'hospital', 'house', 'compound', 'shop', 'warehouse', 'market']);
+export const DEALER_SITES = [[13033,-3220],[-11977,3500],[-10958,-6863],[-8819,-1005],[3997,-7864],[14735,13733],[-8748,10616],[-7891,-12472],[5633,14170],[-6894,14828],[10609,8528],[-12635,-14956],[5860,-14152],[-6038,-4750],[646,-13570],[-5924,4328],[-14147,8936],[13845,-9754],[-14698,-2261],[-2373,-8692],[9203,-9356],[14645,5588],[9647,12914],[6344,9082],[8875,1138],[-15487,13136],[-15575,-7304],[6404,-3928],[-3803,-15297],[14654,-15412]];
+// Dense blocks: each built-up lot is split into a grid of separate high-rises; the front 19 units stay free for the car bays.
+export function towersOf(l) {
+  const front = l.acc0 ? 19 : 3, back = l.acc0 ? 3 : 19, x0 = l.x0 + 2, z0 = l.z0 + front, W = l.w - 4, D = l.d - front - back;
+  const nx = Math.max(1, Math.floor(W / 20)), nz = Math.max(1, Math.floor(D / 20)), cw = W / nx, cd = D / nz, out = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const h = hash(l.seed, i, j, 41), w = Math.min(cw - 3.5, 20), d = Math.min(cd - 3.5, 20);
+    out.push({ x0: x0 + i * cw + (cw - w) / 2, z0: z0 + j * cd + (cd - d) / 2, w, d, floors: 8 + Math.floor(h * h * (12 + 50 * l.u)), h });
+  }
+  return out;
+}
+export const lotsInChunk = (cx, cz) => {
+  const lots = layoutRows(cx, cz).lots;
+  for (const l of lots) if (DEALER_SITES.some(([x, z]) => x > l.x0 && x < l.x1 && z > l.z0 && z < l.z1)) l.type = 'dealer';
+  return lots;
+};
 export const lanesInChunk = (cx, cz) => layoutRows(cx, cz).lanes;
 function lotSpec(x0, x1, z0, z1, seed) {
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, u = urban(cx, cz), r = hash(seed, 1), r2 = hash(seed, 2), r3 = hash(seed, 3);

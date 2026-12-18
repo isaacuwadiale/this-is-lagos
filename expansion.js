@@ -23,6 +23,15 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
   const groundMat = vcStd({ roughness: 0.95 }); groundMat.polygonOffset = true; groundMat.polygonOffsetFactor = 2; groundMat.polygonOffsetUnits = 2;
   const patchMat = vcStd({ roughness: 0.95 }); patchMat.polygonOffset = true; patchMat.polygonOffsetFactor = 1; patchMat.polygonOffsetUnits = 1;
   const solidMat = vcStd({ roughness: 0.82 });
+  // fine world-space grain + stains for asphalt, ground and concrete (one small shared texture)
+  const grain = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), im = g.createImageData(128, 128);
+    for (let i = 0; i < im.data.length; i += 4) { const v = 90 + Math.random() * 165; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+    g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; })();
+  for (const m of [roadMat, groundMat, patchMat, solidMat]) m.onBeforeCompile = sh => {
+    sh.uniforms.grain = { value: grain };
+    sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform sampler2D grain; varying vec3 vW;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec2 gp = vec2(vW.x + vW.y, vW.z + vW.y); diffuseColor.rgb *= 0.55 + 0.45 * texture2D(grain, gp / 9.0).r + 0.3 * texture2D(grain, gp / 173.0).r;');
+  };
   const facadeMats = facadeTex.map((t, i) => new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.emi, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true, roughness: i <= 2 || i === 10 ? 0.35 : 0.7, metalness: i <= 2 || i === 10 ? 0.25 : 0.02 }));
   const waterMat = new THREE.MeshStandardMaterial({ map: waterTex, vertexColors: true, roughness: 0.12, metalness: 0.08, transparent: true, opacity: 0.9 });
   const seaMat = new THREE.MeshStandardMaterial({ map: waterTex, color: 0x4b8fa8, roughness: 0.14, metalness: 0.1, transparent: true, opacity: 0.94 });
@@ -483,7 +492,7 @@ export function createExpansion({ scene, IS_MOBILE = false, usedNames = [], oldR
         const byCol = new Map();
         for (let cx = c0; cx <= c1; cx++) for (let cz = r0; cz <= r1; cz++) {
           if (!EXP.wantsChunk(cx, cz) || EXP.chunkMode(cx, cz) !== 'full') continue;
-          for (const l of D.lotsInChunk(cx, cz)) { const col = FOOT[l.type] || '#e3dfd6'; let a = byCol.get(col); if (!a) byCol.set(col, a = []); a.push(l); }
+          for (const l of D.lotsInChunk(cx, cz)) { const col = FOOT[l.type] || '#e3dfd6'; let a = byCol.get(col); if (!a) byCol.set(col, a = []); if (S >= 0.4 && D.DENSE.has(l.type)) for (const b of D.towersOf(l)) a.push({ x0: b.x0 - 1, z0: b.z0 - 1, w: b.w + 2, d: b.d + 2 }); else a.push(l); }
         }
         const inset = S >= 0.5 ? 3 : 1;
         for (const [col, list] of byCol) { c.fillStyle = col; c.beginPath(); for (const l of list) c.rect(X(l.x0 + inset), Y(l.z0 + inset), Math.max(1, (l.w - 2 * inset) * S), Math.max(1, (l.d - 2 * inset) * S)); c.fill(); }

@@ -109,21 +109,30 @@ const FACADES = [
 ];
 export const FACADE_COUNT = FACADES.length;
 function drawFacade(ctx, F, W, H, emissive) {
-  const cw = W / 4, ch = H / 4;
-  ctx.fillStyle = emissive ? '#000' : F.wall; ctx.fillRect(0, 0, W, H);
-  const win = (x, y, w, h, lit) => { ctx.fillStyle = emissive ? (lit ? F.lit : '#000') : F.win; ctx.fillRect(x, y, w, h); };
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
-    const x = c * cw, y = r * ch, lit = ((r * 7 + c * 13 + (r ^ c) * 3) % 5) < 3;
-    if (F.layout === 'curtain') { win(x + 1, y + 2, cw - 2, ch - 8, lit); if (!emissive) { ctx.fillStyle = F.sp; ctx.fillRect(x, y + ch - 6, cw, 6); ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fillRect(x + 2, y + 3, 3, ch - 12); } }
-    else if (F.layout === 'ribbon') { if (c === 0 && !emissive) { ctx.fillStyle = F.sp; ctx.fillRect(0, y + ch - 7, W, 7); } win(x + 1, y + ch * 0.2, cw - 2, ch * 0.5, lit); }
-    else if (F.layout === 'punched') { win(x + cw * 0.22, y + ch * 0.2, cw * 0.56, ch * 0.52, lit); if (!emissive) { ctx.fillStyle = F.sp; ctx.fillRect(x + cw * 0.18, y + ch * 0.74, cw * 0.64, 3); } }
-    else if (F.layout === 'balcony') { win(x + cw * 0.2, y + ch * 0.16, cw * 0.6, ch * 0.56, lit); if (!emissive) { ctx.fillStyle = F.sp; ctx.fillRect(x + 1, y + ch * 0.74, cw - 2, ch * 0.14); } }
-    else if (F.layout === 'spandrel') { win(x + 2, y + 2, cw - 4, ch * 0.55, lit); if (!emissive) { ctx.fillStyle = F.sp; ctx.fillRect(x, y + ch * 0.62, cw, ch * 0.38); } }
-    else if (F.layout === 'metal') { if (!emissive) { ctx.fillStyle = F.sp; for (let s = 0; s < cw; s += 4) ctx.fillRect(x + s, y, 1.5, ch); } if (r === 3) win(x + cw * 0.15, y + ch * 0.25, cw * 0.7, ch * 0.3, lit); }
+  const cw = W / 3, ch = H / 4, glass = F.layout === 'curtain' || F.layout === 'spandrel';
+  const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  rect(0, 0, W, H, emissive ? '#000' : F.wall);
+  let n = 7; const rnd = () => (n = (n * 16807) % 2147483647) / 2147483647;
+  if (!emissive) {   // weathered material: grain, brick / panel joints and rain streaks
+    for (let i = 0; i < W * H / 6; i++) rect(rnd() * W, rnd() * H, 1.5, 1.5, rnd() < 0.5 ? 'rgba(0,0,0,.13)' : 'rgba(255,255,255,.09)');
+    if (!glass) for (let y = 0; y < H; y += F.wall === '#a8553f' ? 4 : ch / 2) rect(0, y, W, 1, 'rgba(0,0,0,.18)');
+    for (let i = 0; i < 14; i++) rect(rnd() * W, rnd() * H, 1 + rnd() * 2, ch * (0.4 + rnd()), 'rgba(30,25,20,.09)');
+  }
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
+    const x = c * cw + cw * (glass ? 0.04 : 0.24), y = r * ch + ch * (glass ? 0.06 : 0.22), w = cw * (glass ? 0.92 : 0.52), h = ch * (glass ? 0.78 : 0.5);
+    const lit = (r * 7 + c * 13 + (r ^ c) * 3) % 5 < 3;
+    if (emissive) { if (lit) rect(x, y, w, h, F.lit); continue; }
+    rect(x - 2, y - 2, w + 4, h + 4, '#2b2f33');
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, '#a9bfce'); g.addColorStop(0.35, F.win); g.addColorStop(0.7, '#1b2630'); g.addColorStop(1, F.win);
+    rect(x, y, w, h, g);
+    rect(x + w / 2 - 1, y, 1.5, h, '#3a4046');
+    if (!glass) { rect(x - 4, y + h + 2, w + 8, 3, '#cfcabd'); rect(x - 4, y + h + 5, w + 8, 3, 'rgba(0,0,0,.35)'); }
+    else rect(c * cw, r * ch + ch * 0.88, cw, ch * 0.12, F.sp);
   }
 }
 export function makeFacadeTextures(mobile) {
-  const W = mobile ? 64 : 128, H = mobile ? 128 : 256, out = [];
+  const W = mobile ? 128 : 256, H = mobile ? 128 : 256, out = [];
   for (const F of FACADES) {
     const c = canvas(W, H), e = canvas(W, H);
     drawFacade(c.getContext('2d'), F, W, H, false); drawFacade(e.getContext('2d'), F, W, H, true);

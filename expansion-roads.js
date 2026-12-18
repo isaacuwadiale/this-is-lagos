@@ -138,8 +138,8 @@ export function buildRoads(st, net) {
         const lamp = (o, dirx, dirz, arms) => {
           const x = s.ax + s.dx * a + nx * o, z = s.az + s.dz * a + nz * o;
           if (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 2.5, s.line)) return;
-          inst.pole.push({ x, y: 0, z, sx: 0.9, sy: 21, sz: 0.9 });
-          for (const [ux, uz, L] of arms) { const ry = Math.atan2(-uz, ux); inst.arm.push({ x: x + ux * L / 2, y: 20.4, z: z + uz * L / 2, ry, sx: L, sy: 0.55, sz: 0.55 }); inst.head.push({ x: x + ux * (L - 1), y: 19.9, z: z + uz * (L - 1), ry, sx: 3.2, sy: 0.7, sz: 1.6 }); }
+          inst.pole.push({ x, y: 0, z, sx: 0.9, sy: 31.5, sz: 0.9 });
+          for (const [ux, uz, L] of arms) { const ry = Math.atan2(-uz, ux); inst.arm.push({ x: x + ux * L / 2, y: 30.9, z: z + uz * L / 2, ry, sx: L, sy: 0.55, sz: 0.55 }); inst.head.push({ x: x + ux * (L - 1), y: 30.4, z: z + uz * (L - 1), ry, sx: 3.2, sy: 0.7, sz: 1.6 }); }
           colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 });
         };
         if (info.hwy) lamp(0, 0, 0, [[nx, nz, 10], [-nx, -nz, 10]]);
@@ -213,10 +213,10 @@ function gantry(st, s, a, base) {
 }
 function head(st, x, z, fx, fz, group, hi) {   // one signal head hanging 11.6 above the road; group -1 = static green
   const ry = Math.atan2(fx, fz), idx = st.inst.sigHead.length;
-  st.inst.sigHead.push({ x, y: 11.4, z, ry, sx: 3, sy: 7.2, sz: 2 });
-  st.inst.hanger.push({ x, y: 18.6, z, ry, sx: 0.5, sy: 0.7, sz: 0.5 });
+  st.inst.sigHead.push({ x, y: 20.9, z, ry, sx: 3, sy: 7.2, sz: 2 });
+  st.inst.hanger.push({ x, y: 28.1, z, ry, sx: 0.5, sy: 0.7, sz: 0.5 });
   const lampIdx = [];
-  for (let q = 0; q < 3; q++) { lampIdx.push(st.inst.sigLamp.length); st.inst.sigLamp.push({ x: x + fx * 1.05, y: 11.4 + 1.1 + (2 - q) * 2.1, z: z + fz * 1.05, ry, sx: 1.7, sy: 1.7, sz: 0.5, grp: group, q }); }
+  for (let q = 0; q < 3; q++) { lampIdx.push(st.inst.sigLamp.length); st.inst.sigLamp.push({ x: x + fx * 1.05, y: 20.9 + 1.1 + (2 - q) * 2.1, z: z + fz * 1.05, ry, sx: 1.7, sy: 1.7, sz: 0.5, grp: group, q }); }
   return lampIdx;
 }
 // traffic signals: heads over every lane of every inbound approach, on a gantry beam.
@@ -235,10 +235,10 @@ function signals(st, j, maxHW) {
       if (!D.onRoad(px, pz, 2, a.seg.line)) { found = true; break; }
     }
     if (!found) continue;                                  // (only links too short to hold a gantry: the neighbouring junction's lights govern them)
-    st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: 19.6, sz: 1.1 });
+    st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: 29.4, sz: 1.1 });
     st.colliders.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 });
     const c0 = (hwd + medH) / 2, L = hwd - medH;
-    st.inst.beam.push({ x: bx - nx * c0, y: 19, z: bz - nz * c0, ry: Math.atan2(-nz, nx), sx: L, sy: 1, sz: 1 });
+    st.inst.beam.push({ x: bx - nx * c0, y: 28.5, z: bz - nz * c0, ry: Math.atan2(-nz, nx), sx: L, sy: 1, sz: 1 });
     for (let l = 0; l < half; l++) {
       const o = -(medH + (l + 0.5) * 12), lamps = head(st, bx + nx * o, bz + nz * o, a.dx, a.dz, grp, 0);
       jr.groups[grp].push(lamps);
