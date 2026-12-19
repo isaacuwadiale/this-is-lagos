@@ -45,6 +45,8 @@ const solid = (st, x0, x1, y0, y1, z0, z1, col) => st.S.box(x0, x1, y0, y1, z0, 
 const collide = (st, x0, x1, z0, z1) => st.colliders.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, bld: 1 });
 function plant(st, x, z, R, kind) {
   const k = kind || (R() < 0.5 ? 'tree' : R() < 0.5 ? 'palm' : 'bush'), s = 0.8 + R() * 0.5;
+  if (k === 'flower') { const c = Math.floor(R() * 6), f = 1.5 + R() * 0.9; st.inst.flower[c].push({ x, y: 0, z, ry: R() * 6.28, sx: f, sy: f * (0.8 + R() * 0.5), sz: f, r: 0.95 + R() * 0.1, g: 0.95 + R() * 0.1, b: 0.95 + R() * 0.1 }); return; }
+  if (k === 'bloom') { const c = Math.floor(R() * 4), f = 0.85 + R() * 0.5; st.inst.bloom[c].push({ x, y: 0, z, ry: R() * 6.28, sx: f, sy: f * (0.85 + R() * 0.3), sz: f, r: 0.95 + R() * 0.1, g: 0.95 + R() * 0.1, b: 0.95 + R() * 0.1 }); return; }
   st.inst[k].push({ x, y: 0, z, ry: R() * 6.28, sx: s, sy: s * (0.85 + R() * 0.4), sz: s, r: 0.8 + R() * 0.3, g: 0.85 + R() * 0.25, b: 0.8 + R() * 0.25 });
   if (k !== 'bush') st.colliders.push({ minX: x - 0.7, maxX: x + 0.7, minZ: z - 0.7, maxZ: z + 0.7 });
 }
@@ -205,7 +207,7 @@ function house(st, lot, R, n) {
     if (placed === 0) entrance(st, lot, R, fz, gate, fz < 0 ? hz - d / 2 : hz + d / 2, [0.35, 0.22, 0.12], tint(roofC, 1.1));
   }
   if (placed === 0) entrance(st, lot, R, fz, gate, fz < 0 ? lot.z0 + 22 : lot.z1 - 22);
-  for (let q = 0, k = 1 + Math.floor(R() * 4); q < k; q++) plant(st, lot.x0 + 4 + R() * (lot.w - 8), (zb + (zf - zb) * (0.1 + R() * 0.3)), R);
+  for (let q = 0, k = 1 + Math.floor(R() * 4); q < k; q++) { const u = R(); plant(st, lot.x0 + 4 + R() * (lot.w - 8), (zb + (zf - zb) * (0.1 + R() * 0.3)), R, u < 0.34 ? 'tree' : u < 0.58 ? 'palm' : u < 0.76 ? 'bloom' : u < 0.88 ? 'flower' : 'bush'); }
 }
 
 // ---------------------------------------------------------------- shops, market, school, worship, industry, fuel
@@ -311,12 +313,19 @@ function park(st, lot, R) {
   for (let q = 0; q < n; q++) {
     const x = lot.x0 + 3 + R() * (lot.w - 6), z = lot.z0 + 3 + R() * (lot.d - 6);
     if (Math.abs(z - cz) < 5 || Math.abs(x - cx) < 5) continue;
-    plant(st, x, z, R, R() < 0.5 ? 'tree' : R() < 0.5 ? 'palm' : 'bush');
+    const u = R();   // a realistic mix: shade trees, palms, flowering shrubs, plain bushes and flower clumps
+    plant(st, x, z, R, u < 0.36 ? 'tree' : u < 0.58 ? 'palm' : u < 0.74 ? 'bloom' : u < 0.86 ? 'bush' : 'flower');
   }
-  for (let q = 0; q < 3; q++) { const x = lot.x0 + 5 + R() * (lot.w - 10), z = lot.z0 + 5 + R() * (lot.d - 10); if (Math.abs(z - cz) > 6 && Math.abs(x - cx) > 6) groundPatch(st, x - 3, x + 3, z - 2, z + 2, hsl(R(), 0.7, 0.55), -0.12); }
+  // flower beds edging both paths (in colour blocks), flowering shrubs at the path crossing and round the central feature
+  { const bed = R() * 6 | 0;
+    for (let a = lot.x0 + 6; a < lot.x1 - 4; a += 5.5) { if (Math.abs(a - cx) < 6) continue; for (const o of [-4.8, 4.8]) { const c = (bed + Math.floor((a - lot.x0) / 22) + (o > 0 ? 3 : 0)) % 6, f = 1.6 + R() * 0.6; st.inst.flower[c].push({ x: a, y: 0, z: cz + o, ry: R() * 6.28, sx: f, sy: f, sz: f, r: 1, g: 1, b: 1 }); } }
+    for (let a = lot.z0 + 6; a < lot.z1 - 4; a += 5.5) { if (Math.abs(a - cz) < 6) continue; for (const o of [-4.8, 4.8]) { const c = (bed + 2 + Math.floor((a - lot.z0) / 22) + (o > 0 ? 3 : 0)) % 6, f = 1.6 + R() * 0.6; st.inst.flower[c].push({ x: cx + o, y: 0, z: a, ry: R() * 6.28, sx: f, sy: f, sz: f, r: 1, g: 1, b: 1 }); } }
+    for (const [ox, oz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) st.inst.bloom[(bed + (ox > 0 ? 1 : 0) + (oz > 0 ? 2 : 0)) % 4].push({ x: cx + ox * 9.5, y: 0, z: cz + oz * 9.5, ry: R() * 6.28, sx: 1, sy: 1, sz: 1, r: 1, g: 1, b: 1 });
+  }
+  for (let q = 0; q < 3; q++) { const x = lot.x0 + 5 + R() * (lot.w - 10), z = lot.z0 + 5 + R() * (lot.d - 10); if (Math.abs(z - cz) > 6 && Math.abs(x - cx) > 6) { groundPatch(st, x - 3, x + 3, z - 2, z + 2, [0.3, 0.55, 0.26], -0.12); for (const [fx, fz] of [[-1.8, -1], [0, 0.8], [1.8, -0.6], [-0.6, 1.2]]) plant(st, x + fx, z + fz, R, 'flower'); } }
 }
 function bushland(st, lot, R) {
   groundPatch(st, lot.x0, lot.x1, lot.z0, lot.z1, [0.3 + R() * 0.05, 0.46 + R() * 0.08, 0.24], -0.15);
   const n = Math.floor(lot.w * lot.d / 125);
-  for (let q = 0; q < n; q++) plant(st, lot.x0 + 2 + R() * (lot.w - 4), lot.z0 + 2 + R() * (lot.d - 4), R, R() < 0.86 ? 'bush' : R() < 0.62 ? 'tree' : 'palm');
+  for (let q = 0; q < n; q++) { const u = R(); plant(st, lot.x0 + 2 + R() * (lot.w - 4), lot.z0 + 2 + R() * (lot.d - 4), R, u < 0.7 ? 'bush' : u < 0.78 ? 'flower' : u < 0.82 ? 'bloom' : u < 0.92 ? 'tree' : 'palm'); }
 }

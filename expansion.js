@@ -174,7 +174,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
       colliders: [], sig: [], boards: [], poleRecs: [],
-      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
+      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], flower: [[], [], [], [], [], []], bloom: [[], [], [], []], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
     st.inst.pole = st.poleRecs;
     entry.exp = st; states.set(k, st); collGrid.set(k, st.colliders);
     let net = null;
@@ -299,16 +299,47 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         const t = sp.crossKey[0], [ii, kk] = sp.crossKey.slice(1).split(':'), line = t === 'H' ? 'H' + kk : 'V' + ii, name = D.roadName(line, D.namePart(t === 'H' ? 'H' : 'V', t === 'H' ? +kk : +ii, sp.cz));
         for (const [s, face] of [[-26, -1], [sp.len + 26, 1]]) {
           const [x, z] = P(s, 0);
-          for (const sd of [-1, 1]) { const [px2, pz2] = P(s, sd * (outer + 2)); inst.pole.push({ x: px2, y: 0, z: pz2, sx: 1.3, sy: 21, sz: 1.3 }); colliders.push({ minX: px2 - 1, maxX: px2 + 1, minZ: pz2 - 1, maxZ: pz2 + 1 }); }
-          inst.beam.push({ x, y: 20, z, ry: Math.atan2(-nz, nx), sx: (outer + 2) * 2, sy: 1.2, sz: 1.2 });
+          // the two posts stand beside the carriageway; if a crossing road runs there they step outward until both are clear of every road
+          let po = outer + 2; for (let t = 0; t < 34; t++) { const a1 = P(s, po), b1 = P(s, -po); if (!D.onRoad(a1[0], a1[1], 2.5) && !D.onRoad(b1[0], b1[1], 2.5)) break; po += 3; }
+          for (const sd of [-1, 1]) { const [px2, pz2] = P(s, sd * po); inst.pole.push({ x: px2, y: 0, z: pz2, sx: 1.3, sy: 21, sz: 1.3 }); colliders.push({ minX: px2 - 1, maxX: px2 + 1, minZ: pz2 - 1, maxZ: pz2 + 1 }); }
+          const bry = Math.atan2(-nz, nx);
+          inst.beam.push({ x, y: 20, z, ry: bry, sx: po * 2, sy: 1.2, sz: 1.2 });
           st.boards.push({ text: name + '  \u2192 Flyover', kind: 'hwy', x, y: 14.5, z, ry: Math.atan2(face * sp.dx, face * sp.dz), w: 40, h: 7.5 });
+          // the board hangs from the beam on four steel hanger rods (rod bottom overlaps the board's top frame, rod top overlaps the beam)
+          for (const o of [-17, -6, 6, 17]) { const [hx, hz] = P(s, o); inst.hanger.push({ x: hx, y: 17.9, z: hz, ry: bry, sx: 0.45, sy: 2.4, sz: 0.45 }); }
+          for (const o of [-20, 20]) { const [hx, hz] = P(s, o); inst.hanger.push({ x: hx, y: 10.45, z: hz, ry: bry, sx: 0.5, sy: 0.5, sz: 0.5 }); }   // lower corner clips
         }
       }
     }
   }
 
   // ------------------------------------------------------------ finish: turn the builders into meshes
+  // ------------------------------------------------------------ nothing stands on a road: trees, palms, bushes, flowers and signs found on a carriageway are moved to the nearest verge
+  function keepOffRoad(st) {
+    const I = st.inst, free = (x, z, r) => !D.onRoad(x, z, r);
+    const fix = (arr, r) => {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const p = arr[i]; if (p.med || free(p.x, p.z, r)) continue;   // median planting stays where it is
+        // the small collision box that belongs to this object (same centre) travels with it
+        const cb = st.colliders.findIndex(c => c.maxX - c.minX < 2.6 && Math.abs((c.minX + c.maxX) / 2 - p.x) < 0.06 && Math.abs((c.minZ + c.maxZ) / 2 - p.z) < 0.06);
+        let moved = false;
+        for (let d = 3; d <= 60 && !moved; d += 3) for (let k = 0; k < 16; k++) {
+          const a = k * Math.PI / 8, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+          if (free(x, z, r + 1.2) && Math.floor(x / CS) === st.cx && Math.floor(z / CS) === st.cz) {
+            if (cb >= 0) { const c = st.colliders[cb], hx = (c.maxX - c.minX) / 2, hz = (c.maxZ - c.minZ) / 2; c.minX = x - hx; c.maxX = x + hx; c.minZ = z - hz; c.maxZ = z + hz; }
+            p.x = x; p.z = z; moved = true; break;
+          }
+        }
+        if (!moved) { arr.splice(i, 1); if (cb >= 0) st.colliders.splice(cb, 1); }
+      }
+    };
+    fix(I.tree, 2.2); fix(I.palm, 1.5); fix(I.palmOld0, 1.5); fix(I.palmOld1, 1.5); fix(I.bush, 1.5);
+    for (const a of I.flower) fix(a, 1.2); for (const a of I.bloom) fix(a, 1.5);
+    for (const c of Object.keys(I.sign)) fix(I.sign[c], 3);
+  }
+
   function finish(st, entry, group) {
+    keepOffRoad(st);
     const add = (mb, mat) => { const m = mb.mesh(mat); if (m) { group.add(m); entry.disposables.push(m.userData.geo); } };
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
@@ -326,6 +357,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     if (palmGeos) { inst(palmGeos[0], treeMat, I.palmOld0, group, true); inst(palmGeos[1], treeMat, I.palmOld1, group, true); }
     inst(busPoleGeo, poleMat, I.busPole, group); inst(busDiscGeo, busDiscMat, I.busDisc, group); inst(boardGeo, busFaceMat, I.busFace, group); inst(planeXZ, busMarkMat, I.busMark, group);
     inst(treeGeos.broad, treeMat, I.tree, group, true); inst(treeGeos.palm, treeMat, I.palm, group, true); inst(treeGeos.bush, treeMat, I.bush, group, true);
+    treeGeos.flowers.forEach((g, k) => inst(g, treeMat, I.flower[k], group, true)); treeGeos.bloom.forEach((g, k) => inst(g, treeMat, I.bloom[k], group, true));
     for (const b of st.boards) {
       const mesh = new THREE.Mesh(boardGeo, boardMat(b.text, b.kind, entry)); const w = b.w || 26, h = b.h || 4.6;
       mesh.scale.set(w, h, 1); mesh.position.set(b.x, b.y, b.z); mesh.rotation.y = b.ry; mesh.matrixAutoUpdate = false; mesh.updateMatrix(); group.add(mesh);

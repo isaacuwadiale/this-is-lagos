@@ -189,30 +189,92 @@ export function nameTexture(text, kind) {
 // ------------------------------------------------------------------ shared geometry
 export function boxBase() { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); return g; }
 export function makeTreeGeos() {
-  // broadleaf tree: trunk + 3 squashed leaf blobs (vertex colours), palm: bent trunk + frond cross; bush: 2 blobs
+  // Richer vegetation (all vertex-coloured, instanced): broadleaf tree with flared roots, branching limbs and a layered crown of many leaf clumps;
+  // coconut-style palm with a curved ringed trunk, drooping fronds and a nut cluster; bushes; flower clumps and flowering shrubs in several colours.
   const parts = (list) => {
     const pos = [], nor = [], col = [], idx = [];
     for (const g of list) {
-      const base = pos.length / 3, p = g.geo.attributes.position, n = g.geo.attributes.normal;
+      const base = pos.length / 3, p = g.geo.attributes.position;
       g.geo.applyMatrix4(g.m);
       for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); const nn = g.geo.attributes.normal; nor.push(nn.getX(i), nn.getY(i), nn.getZ(i)); col.push(g.c[0], g.c[1], g.c[2]); }
       const ix = g.geo.index; if (ix) for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i)); else for (let i = 0; i < p.count; i++) idx.push(base + i);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx); return geo;
   };
-  const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)), new THREE.Vector3(sx, sy, sz));
-  const trunk = [0.36, 0.26, 0.18], leaf = [0.9, 1, 0.9];
-  const broad = parts([
-    { geo: new THREE.CylinderGeometry(0.45, 0.7, 7, 6), m: M(0, 3.5, 0), c: trunk },
-    { geo: new THREE.IcosahedronGeometry(1, 0), m: M(0, 9.2, 0, 5.2, 4.2, 5.2), c: [0.22, 0.5, 0.2] },
-    { geo: new THREE.IcosahedronGeometry(1, 0), m: M(2.6, 7.6, 1.2, 3.4, 3, 3.4), c: [0.27, 0.56, 0.22] },
-    { geo: new THREE.IcosahedronGeometry(1, 0), m: M(-2.4, 7.9, -1.4, 3.6, 3.1, 3.6), c: [0.2, 0.46, 0.19] },
-  ]);
-  const frond = (a) => ({ geo: new THREE.BoxGeometry(8.5, 0.18, 1.4), m: new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * 3.6, 12.6, Math.sin(a) * 3.6), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -a, -0.5)), new THREE.Vector3(1, 1, 1)), c: [0.22, 0.5, 0.2] });
-  const palm = parts([{ geo: new THREE.CylinderGeometry(0.4, 0.62, 13, 6), m: M(0, 6.5, 0, 1, 1, 1, 0, 0.05), c: [0.45, 0.36, 0.26] }, ...[0, 1, 2, 3, 4, 5].map(q => frond(q * Math.PI / 3))]);
-  const bush = parts([
-    { geo: new THREE.IcosahedronGeometry(1, 0), m: M(0, 1.1, 0, 2.2, 1.6, 2.2), c: [0.24, 0.5, 0.2] },
-    { geo: new THREE.IcosahedronGeometry(1, 0), m: M(1.5, 0.9, 0.7, 1.5, 1.2, 1.5), c: [0.3, 0.56, 0.24] },
-  ]);
-  return { broad, palm, bush };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), Q = (rx, ry, rz) => new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
+  const M = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0, ry = 0) => new THREE.Matrix4().compose(V(x, y, z), Q(rx, ry, rz), V(sx, sy, sz));
+  const ico = () => new THREE.IcosahedronGeometry(1, 0);
+  const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+  const bark = [0.33, 0.24, 0.17], barkLt = [0.42, 0.32, 0.23];
+  // a limb from (x0,y0,z0) to (x1,y1,z1)
+  const limb = (x0, y0, z0, x1, y1, z1, r0, r1, c) => {
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, L = Math.hypot(dx, dy, dz), q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), V(dx / L, dy / L, dz / L));
+    return { geo: new THREE.CylinderGeometry(r1, r0, L, 5), m: new THREE.Matrix4().compose(V((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), q, V(1, 1, 1)), c };
+  };
+  // ---- broadleaf shade tree (rain-tree / mango style): ~11 units tall, wide layered crown
+  const greens = [[0.16, 0.40, 0.15], [0.21, 0.48, 0.18], [0.27, 0.55, 0.21], [0.19, 0.44, 0.17], [0.33, 0.60, 0.24], [0.24, 0.50, 0.19]];
+  const broadList = [
+    { geo: new THREE.CylinderGeometry(0.5, 0.95, 1.4, 7), m: M(0, 0.7, 0), c: shade(bark, 0.9) },                 // root flare
+    { geo: new THREE.CylinderGeometry(0.42, 0.62, 5.6, 7), m: M(0, 3.9, 0), c: bark },                             // trunk
+    limb(0, 5.8, 0, 2.7, 8.4, 1.1, 0.3, 0.14, barkLt), limb(0, 5.6, 0, -2.5, 8.1, -1.4, 0.3, 0.14, bark), limb(0, 6.2, 0, 0.4, 9.0, -2.6, 0.25, 0.12, barkLt), limb(0, 6.0, 0, -0.9, 8.6, 2.5, 0.25, 0.12, bark),
+  ];
+  const clumps = [[0, 10.2, 0, 3.6, 2.6], [3.2, 8.9, 1.5, 2.9, 2.2], [-3.0, 9.0, -1.8, 3.0, 2.3], [0.6, 9.4, -3.4, 2.7, 2.1], [-1.3, 9.2, 3.3, 2.8, 2.1], [2.3, 11.1, -0.9, 2.4, 1.8], [-2.1, 11.0, 0.8, 2.5, 1.9], [4.2, 8.0, -1.0, 2.0, 1.6], [-4.3, 7.9, 0.9, 2.1, 1.6], [0, 12.0, 0.2, 1.9, 1.4]];
+  clumps.forEach((q, i) => broadList.push({ geo: ico(), m: M(q[0], q[1], q[2], q[3], q[4], q[3] * 0.95, 0.2 * (i % 3), 0.15 * (i % 4), i), c: greens[i % greens.length] }));
+  const broad = parts(broadList);
+  // ---- palm: curved, ringed trunk with a swelling base, 11 drooping fronds, a cluster of nuts
+  const palmList = []; const H = 13.5, N = 7; let prev = [0, 0, 0];
+  for (let i = 1; i <= N; i++) {
+    const t = i / N, cur = [Math.sin(t * 1.6) * 0.9, H * t, Math.sin(t * 2.4) * 0.35];
+    palmList.push(limb(prev[0], prev[1], prev[2], cur[0], cur[1], cur[2], 0.62 - 0.26 * (i - 1) / N + (i === 1 ? 0.18 : 0), 0.62 - 0.26 * i / N, i % 2 ? [0.5, 0.42, 0.33] : [0.42, 0.34, 0.26]));
+    prev = cur;
+  }
+  const top = prev;
+  palmList.push({ geo: ico(), m: M(top[0], top[1] + 0.1, top[2], 0.75, 0.55, 0.75), c: [0.35, 0.45, 0.2] });   // crown shaft
+  for (const [nx, nz] of [[0.5, 0.3], [-0.4, 0.5], [0.1, -0.6]]) palmList.push({ geo: ico(), m: M(top[0] + nx, top[1] - 0.45, top[2] + nz, 0.42, 0.42, 0.42), c: [0.33, 0.45, 0.15] });
+  const FR = 11;
+  for (let f = 0; f < FR; f++) {   // each frond: 3 drooping segments + leaflet blade, thinning to the tip
+    const a = f / FR * Math.PI * 2 + (f % 2) * 0.17, ca = Math.cos(a), sa = Math.sin(a), up = f % 3 === 0 ? 0.75 : f % 3 === 1 ? 0.4 : 0.1;
+    let px = top[0], py = top[1] + 0.2, pz = top[2];
+    for (let j = 0; j < 3; j++) {
+      const L = 2.3 - j * 0.15, pitch = up - j * 0.6, dxz = Math.cos(pitch) * L, nx = px + ca * dxz, ny = py + Math.sin(pitch) * L, nz = pz + sa * dxz;
+      palmList.push(limb(px, py, pz, nx, ny, nz, 0.1, 0.07, [0.4, 0.46, 0.2]));
+      const w = 1.25 - j * 0.28, lc = j === 0 ? [0.2, 0.46, 0.17] : j === 1 ? [0.25, 0.54, 0.2] : [0.32, 0.6, 0.24];
+      palmList.push({ geo: new THREE.BoxGeometry(L * 0.98, 0.06, w), m: new THREE.Matrix4().compose(V((px + nx) / 2, (py + ny) / 2 - 0.12, (pz + nz) / 2), Q(0, -a, pitch + 0.45 * (j + 1) * 0.0), V(1, 1, 1)), c: lc });
+      px = nx; py = ny; pz = nz;
+    }
+  }
+  const palm = parts(palmList);
+  // ---- bush: dense mound of 5 clumps
+  const bush = parts([[0, 1.0, 0, 2.2, 1.5, 0, [0.2, 0.46, 0.17]], [1.6, 0.8, 0.7, 1.5, 1.1, 1, [0.27, 0.54, 0.21]], [-1.5, 0.8, -0.5, 1.6, 1.2, 2, [0.18, 0.42, 0.16]], [0.3, 0.7, -1.5, 1.4, 1.0, 3, [0.3, 0.58, 0.23]], [-0.4, 1.5, 0.5, 1.4, 1.0, 4, [0.33, 0.6, 0.25]]]
+    .map(q => ({ geo: ico(), m: M(q[0], q[1], q[2], q[3], q[4], q[3], 0.2 * q[5], 0.2 * q[5], q[5]), c: q[6] })));
+  // ---- flower clump: 7 stems with blossoms and a leafy base
+  const flowerClump = (petal, centre, seed) => {
+    const L = [{ geo: ico(), m: M(0, 0.28, 0, 1.15, 0.45, 1.15), c: [0.2, 0.46, 0.17] }, { geo: ico(), m: M(0.5, 0.22, 0.3, 0.7, 0.32, 0.7), c: [0.27, 0.55, 0.2] }];
+    for (let i = 0; i < 8; i++) {
+      const a = (i + seed) * 2.399, r = 0.15 + 0.7 * ((i * 0.618 + seed * 0.37) % 1), h = 0.8 + 0.7 * (((i * 0.37 + seed * 0.53) % 1)), bx = Math.cos(a) * r, bz = Math.sin(a) * r;
+      L.push(limb(bx * 0.4, 0.2, bz * 0.4, bx, h, bz, 0.06, 0.04, [0.22, 0.5, 0.18]));
+      L.push({ geo: new THREE.OctahedronGeometry(0.27, 0), m: M(bx, h + 0.1, bz, 1, 0.55, 1), c: petal });
+      L.push({ geo: ico(), m: M(bx, h + 0.2, bz, 0.1, 0.1, 0.1), c: centre });
+    }
+    return parts(L);
+  };
+  const flowers = [
+    flowerClump([0.93, 0.18, 0.2], [0.98, 0.85, 0.2], 1),    // red
+    flowerClump([0.98, 0.8, 0.12], [0.6, 0.35, 0.1], 2),     // yellow
+    flowerClump([0.95, 0.5, 0.72], [0.98, 0.9, 0.3], 3),     // pink
+    flowerClump([0.96, 0.96, 0.92], [0.95, 0.75, 0.15], 4),  // white
+    flowerClump([0.98, 0.52, 0.12], [0.5, 0.25, 0.1], 5),    // orange
+    flowerClump([0.62, 0.35, 0.85], [0.98, 0.9, 0.4], 6),    // purple
+  ];
+  // ---- flowering shrubs (bougainvillea / hibiscus / ixora style): a bush covered in blossom
+  const bloomShrub = (petal, seed) => {
+    const L = [[0, 1.1, 0, 2.1, 1.5, [0.2, 0.46, 0.17]], [1.4, 0.9, 0.6, 1.5, 1.1, [0.25, 0.52, 0.2]], [-1.3, 0.9, -0.5, 1.5, 1.1, [0.18, 0.42, 0.16]]].map((q, i) => ({ geo: ico(), m: M(q[0], q[1], q[2], q[3], q[4], q[3], 0.2 * i, 0.2 * i, i), c: q[5] }));
+    for (let i = 0; i < 22; i++) {
+      const a = (i + seed) * 2.399, e = 0.25 + 0.95 * ((i * 0.381 + seed * 0.29) % 1), r = 2.0 * Math.cos(e * 0.9) , x = Math.cos(a) * r, z = Math.sin(a) * r, y = 1.0 + 1.6 * Math.sin(e);
+      L.push({ geo: new THREE.OctahedronGeometry(0.34, 0), m: M(x, y, z, 1, 0.7, 1, i, i * 0.5, i), c: i % 5 === 0 ? shade(petal, 0.82) : petal });
+    }
+    return parts(L);
+  };
+  const bloom = [bloomShrub([0.9, 0.2, 0.55], 1), bloomShrub([0.98, 0.45, 0.15], 2), bloomShrub([0.96, 0.95, 0.9], 3), bloomShrub([0.93, 0.15, 0.18], 4)];
+  return { broad, palm, bush, flowers, bloom };
 }

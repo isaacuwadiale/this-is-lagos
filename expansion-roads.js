@@ -173,6 +173,38 @@ function junctionPaint(P, j) {
         (h1 < 0.5 ? inst.palmOld0 : inst.palmOld1).push({ x, y: 0, z, ry: h3 * 6.283, sx: sc, sy: sc, sz: sc, r: 0.9 + h1 * 0.14, g: 0.92 + h2 * 0.14, b: 0.88 + h3 * 0.16 });
         colliders.push({ minX: x - 0.7, maxX: x + 0.7, minZ: z - 0.7, maxZ: z + 0.7, sh: 1 });
       }
+      // MORE PALMS: a second, inner row of palms nearer the road (staggered against the outer row), on every road - highways and expressways included.
+      // Skipped at lamps, signs, the overhead gantry, bus stops and wherever another road is.
+      {
+        const gantryA = info.hwy && D.hash(s.e.i, s.e.k, 43) < 0.6 && hi - lo > 140 ? (lo + hi) / 2 : null;
+        const gap = info.hwy ? 18 : 28;
+        for (const sd of [1, -1]) for (let a = lo + 9 + (sd > 0 ? 0 : gap / 2); a < hi - 4; a += gap) {
+          if (inStop(a) || (gantryA !== null && Math.abs(a - gantryA) < 9)) continue;
+          const x = s.ax + s.dx * a + nx * sd * (hw + 4.8), z = s.az + s.dz * a + nz * sd * (hw + 4.8);
+          if (D.tramDist(x, z) < D.TRAM.HALF + 8 || D.onRoad(x, z, 5, s.line)) continue;
+          const h1 = D.hash(Math.round(x), Math.round(z), 81), h2 = D.hash(Math.round(x), Math.round(z), 82), h3 = D.hash(Math.round(x), Math.round(z), 83), sc = (0.95 + h2 * 0.35) * 1.15;
+          (h1 < 0.5 ? inst.palmOld0 : inst.palmOld1).push({ x, y: 0, z, ry: h3 * 6.283, sx: sc, sy: sc * (0.95 + h1 * 0.2), sz: sc, r: 0.92 + h1 * 0.12, g: 0.94 + h2 * 0.12, b: 0.9 + h3 * 0.14 });
+          colliders.push({ minX: x - 0.7, maxX: x + 0.7, minZ: z - 0.7, maxZ: z + 0.7, sh: 1 });
+        }
+        // highway / expressway median: a palm avenue with flower beds between the palms (nothing near a lamp station)
+        if (info.hwy && info.med) {
+          const lampAt = a => { const k = Math.round((a - (lo + 6)) / 64); return Math.abs(a - (lo + 6 + k * 64)) < 7; };
+          const my = 0.34;
+          for (let a = lo + 14; a < hi - 8; a += 9) {
+            if (lampAt(a) || (gantryA !== null && Math.abs(a - gantryA) < 7)) continue;
+            const x = s.ax + s.dx * a, z = s.az + s.dz * a, q = Math.round(a / 9);
+            if (q % 2 === 0) {
+              const h1 = D.hash(q, Math.round(x), 91), h2 = D.hash(q, Math.round(z), 92), sc = 0.95 + h2 * 0.3;
+              (h1 < 0.5 ? inst.palmOld0 : inst.palmOld1).push({ x, y: my, z, ry: h1 * 6.28, sx: sc, sy: sc, sz: sc, r: 0.95, g: 1, b: 0.95, med: 1 });
+              colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6, sh: 1 });
+            } else {
+              const kind = Math.floor(D.hash(q, Math.round(x), 93) * 6), sc2 = 1.7 + D.hash(q, Math.round(z), 94) * 0.8;
+              for (const o of [-1.9, 1.9]) inst.flower[(kind + (o > 0 ? 2 : 0)) % 6].push({ x: x + nx * o, y: my, z: z + nz * o, ry: D.hash(q, o, 95) * 6.28, sx: sc2, sy: sc2, sz: sc2, r: 1, g: 1, b: 1, med: 1 });
+              inst.bloom[kind % 4].push({ x, y: my, z, ry: D.hash(q, 7, 96) * 6.28, sx: 0.9, sy: 0.9, sz: 0.9, r: 1, g: 1, b: 1, med: 1 });
+            }
+          }
+        }
+      }
       // street lamps: both verge edges (staggered); highways: double-arm lamps on the median. Nothing is placed on another road.
       const spacing = 64, off = hw + walk - 2.6;
       let flip = 0;
@@ -297,11 +329,17 @@ function nameBoards(st, j) {
     const { a, b, C, R } = c, wk = a.info.walk;
     const dx = c.P[0] - C[0], dz = c.P[1] - C[1], l = Math.hypot(dx, dz) || 1, px = C[0] + dx / l * (R - wk * 0.5), pz = C[1] + dz / l * (R - wk * 0.5);
     if (D.onRoad(px, pz, 1.5)) continue;
-    st.poleRecs.push({ x: px, y: 0, z: pz, sx: 0.9, sy: 13, sz: 0.9 });
+    st.poleRecs.push({ x: px, y: 0, z: pz, sx: 0.9, sy: 16.4, sz: 0.9 });   // the pole reaches above the top board
     st.colliders.push({ minX: px - 0.6, maxX: px + 0.6, minZ: pz - 0.6, maxZ: pz + 0.6 });
-    const mk = (road, face, y, hwyKind) => st.boards.push({ text: roadNameAt(road.line, j.x, j.z), kind: hwyKind ? 'hwy' : 'st', x: px, y, z: pz, ry: Math.atan2(face[0], face[1]) });
-    mk(b, [a.dx, a.dz], 12, b.info.hwy);          // drivers on arm a read the name of road b
-    mk(a, [b.dx, b.dz], 8.2, a.info.hwy);
+    const BH = 4.6;
+    const mk = (road, face, y, hwyKind) => {
+      const ry = Math.atan2(face[0], face[1]);
+      st.boards.push({ text: roadNameAt(road.line, j.x, j.z), kind: hwyKind ? 'hwy' : 'st', x: px, y, z: pz, ry });
+      // two steel clamp bars (top and bottom edge) wrap the pole and hold the board, so it never floats
+      for (const ey of [y + BH / 2 - 0.25, y - BH / 2 - 0.05]) st.inst.hanger.push({ x: px, y: ey, z: pz, ry, sx: 3.2, sy: 0.35, sz: 0.8 });
+    };
+    mk(b, [a.dx, a.dz], 13.4, b.info.hwy);        // drivers on arm a read the name of road b (upper board)
+    mk(a, [b.dx, b.dz], 8.5, a.info.hwy);         // lower board: no overlap with the upper one
     return;
   }
 }
