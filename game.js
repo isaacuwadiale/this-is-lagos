@@ -3951,10 +3951,9 @@ function navSnaps(x, z) {
 }
 const navSnap = (x, z) => navSnaps(x, z)[0];
 function navFree(x, z) {   // a walkable point: if (x,z) is inside a building, use the nearest road point instead
-  x = Math.max(-5200, Math.min(5200, x)); z = Math.max(-5200, Math.min(5200, z));
   // A Grand Garage destination = its forecourt, just outside the wide glass entrance (not the middle of the showroom).
   for (const d of dealerShops) if (Math.abs(x - d.x) < GARAGE_W / 2 + 2 && Math.abs(z - d.z) < GARAGE_D / 2 + 2) return [d.x, d.z - GARAGE_D / 2 - 14];
-  if (Math.abs(x) > 5200 || Math.abs(z) > 5200) return EXP.freePoint(x, z);   // a point in the new city (not in a river or the sea)
+  if (Math.abs(x) > 5200 || Math.abs(z) > 5200) return EXP.freePoint(x, z);   // a point in the new city (not in a river or the sea): must be tested BEFORE any clamping, or every new-city tap is pulled back to the old city edge
   if (!collidesWithBuilding(x, z)) return [x, z];
   const s = navSnap(x, z); return [s.x, s.z];
 }
