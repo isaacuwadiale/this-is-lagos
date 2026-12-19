@@ -233,7 +233,7 @@ function segInt(ax, az, bx, bz, cx, cz, dx, dz) {   // segment AB x CD -> [t, u]
 // ------------------------------------------------------------------ bridges (over rivers) and flyovers (road over road)
 export const SPANS = [];
 const spanBuckets = new Map(), spansByLine = new Map();
-export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 130 }, BRG = { H: 7.5, RL: 90 };
+export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 175 }, BRG = { H: 7.5, RL: 90 };
 export function spanProfile(sp, s) {
   const e = Math.min(s, sp.len - s); if (e <= 0) return 0;
   const x = Math.min(1, e / sp.rl); return sp.h * x * x * (3 - 2 * x);
@@ -372,14 +372,30 @@ export function initExpansion(usedNames, seed = 4242) {
       if (placed.includes(c)) continue;
       const half = FLY.FLAT + FLY.RL, x = c.m * HW_STEP;
       if (placed.some(p => Math.hypot(p.m * HW_STEP - x, p.z - c.z) < minD)) continue;
-      let ok = !tramHitsRect(x - 140, x + 140, c.z - half - 60, c.z + half + 60, TRAM.CLEAR + 20);
-      for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
-        const zz = c.z + s;
-        if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300) ) ok = false;
-        const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
-        if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60)) ok = false;
+      const siteOk = cz => {
+        let ok = !tramHitsRect(x - 140, x + 140, cz - half - 60, cz + half + 60, TRAM.CLEAR + 20);
+        for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
+          const zz = cz + s;
+          if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300)) ok = false;
+          const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
+          if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60)) ok = false;
+        }
+        return ok;
+      };
+      if (!siteOk(c.z)) continue;
+      {   // slide the flyover along its highway so the crossing roads pass UNDER the deck instead of being barricaded at a ramp
+        const lo = c.z - half - 160, hi = c.z + half + 160, zs = [];
+        for (const e of edgesInBox(x - 400, lo, x + 400, hi)) {
+          if (e.t === 'X' || !e.pieces.length || !isPresent(e)) continue;
+          const r = segInt(x, lo, x, hi, e.ax, e.az, e.bx, e.bz); if (!r || r[1] < -0.001 || r[1] > 1.001 || r[0] < 0 || r[0] > 1) continue;
+          zs.push(lo + r[0] * (hi - lo));
+        }
+        const bad = cz => zs.filter(z => Math.abs(z - cz) <= half + 10 && Math.abs(z - cz) > FLY.UNDER).length;
+        let best = 0, bestN = bad(c.z);
+        for (const sh of [-20, 20, -40, 40, -60, 60, -80, 80, -100, 100, -120, 120, -150, 150]) { if (!bestN) break; const n = bad(c.z + sh); if (n < bestN && siteOk(c.z + sh)) { best = sh; bestN = n; } }
+        c.z += best;
       }
-      if (!ok) continue;
+      let ok = true;
       // crossing edges inside the ramps get closed; another highway inside the ramps rules the site out
       const ramps = [];
       for (const e of edgesInBox(x - 400, c.z - half - 10, x + 400, c.z + half + 10)) {
@@ -714,11 +730,11 @@ export const frontOfLot = l => l.acc0 && !l.acc1 ? -1 : l.acc1 && !l.acc0 ? 1 : 
 export function cellsOf(l) {
   const fz = frontOfLot(l), X0 = l.x0 + 2, X1 = l.x1 - 2, Z0 = l.z0 + (fz < 0 ? 21 : 3), Z1 = l.z1 - (fz < 0 ? 3 : 21), W = X1 - X0, Dd = Z1 - Z0;
   if (W < 40 || Dd < 40) return [];
-  const nx = Math.ceil(W / 240), nz = Math.ceil(Dd / 240), cw = W / nx, cd = Dd / nz, out = [];   // no splitting: one big building per lot unless the lot is huge
+  const nx = Math.ceil(W / 82), nz = Math.ceil(Dd / 82), cw = W / nx, cd = Dd / nz, out = [];
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-    const g = hash(l.seed, i, j, 51), f = 0.9 + 0.1 * hash(l.seed, i, j, 52);
-    const w = Math.min(230, (cw - (nx > 1 ? 10 : 0)) * f), d = Math.min(230, (cd - (nz > 1 ? 10 : 0)) * f);
-    const u = l.u, k = u > 0.8 ? (g < 0.45 ? 'megatower' : g < 0.8 ? 'office' : 'apartment') : u > 0.62 ? (g < 0.3 ? 'complex' : g < 0.55 ? 'office' : g < 0.85 ? 'apartment' : 'mixed') : u > 0.42 ? (g < 0.18 ? 'plaza' : g < 0.4 ? 'complex' : g < 0.7 ? 'apartment' : g < 0.9 ? 'mixed' : 'residential') : u > 0.22 ? (g < 0.1 ? 'plaza' : g < 0.4 ? 'mixed' : g < 0.75 ? 'residential' : g < 0.9 ? 'tenement' : 'shop') : (g < 0.4 ? 'residential' : g < 0.7 ? 'tenement' : g < 0.88 ? 'shop' : 'duplex');
+    const g = hash(l.seed, i, j, 51), f = 0.82 + 0.18 * hash(l.seed, i, j, 52);
+    const w = Math.min(80, (cw - (nx > 1 ? 8 : 0)) * f), d = Math.min(80, (cd - (nz > 1 ? 8 : 0)) * f);
+    const u = l.u, k = u > 0.8 ? (g < 0.65 ? 'office' : 'apartment') : u > 0.62 ? (g < 0.4 ? 'office' : g < 0.8 ? 'apartment' : 'mixed') : u > 0.42 ? (g < 0.4 ? 'apartment' : g < 0.75 ? 'mixed' : 'residential') : u > 0.22 ? (g < 0.35 ? 'mixed' : g < 0.7 ? 'residential' : g < 0.88 ? 'tenement' : 'shop') : (g < 0.4 ? 'residential' : g < 0.7 ? 'tenement' : g < 0.88 ? 'shop' : 'duplex');
     const north = fz < 0 ? j < nz / 2 : j >= nz / 2 || nz === 1;   // rows face the nearer side with a way out
     out.push({ x: X0 + (i + 0.5) * cw, z: Z0 + (j + 0.5) * cd, w, d, x0: X0 + (i + 0.5) * cw - w / 2, z0: Z0 + (j + 0.5) * cd - d / 2, kind: k, seed: Math.floor(hash(l.seed, i, j, 53) * 1e6), face: nz === 1 ? (fz < 0 ? 1 : 0) : (north ? 1 : 0) });
   }
