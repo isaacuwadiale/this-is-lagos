@@ -268,6 +268,17 @@ export const elevOnLine = (line, x, z) => {
 };
 export const underFlyover = (m, z) => { const l = spansByLine.get('X' + m); if (!l) return false; for (const sp of l) if (sp.kind === 'flyover') { const s = z - sp.pz; if (Math.abs(s - sp.len / 2) <= FLY.UNDER) return true; } return false; };
 
+
+// the present, built east-west edge of line H<idx> that covers x (null if there is none: cut, off the map, in the old city ...)
+function D_edgeAt(hIdx, x) {
+  const z = hIdx * DZ;
+  for (const e of edgesInBox(x - 2, z - 2, x + 2, z + 2)) {
+    if (e.t !== 'H' || e.lineIdx !== hIdx || !e.pieces.length || !isPresent(e)) continue;
+    if (x >= Math.min(e.ax, e.bx) && x <= Math.max(e.ax, e.bx)) return e;
+  }
+  return null;
+}
+
 let ready = false;
 export const STATS = { bridges: 0, flyovers: 0, hwBridges: 0, cutEdges: 0 };
 export function initExpansion(usedNames, seed = 4242) {
@@ -327,6 +338,24 @@ export function initExpansion(usedNames, seed = 4242) {
       if (!isPresent(e) || !e.pieces.length) ok = false;
     }
     if (ok) spans.push(sp);
+  }
+  // 2a. a north-south highway bridge that meets an east-west HIGHWAY (e.g. Obafemi Awolowo Expressway x Sagamu Interchange Highway):
+  // rebuild it as one long, high flyover centred on the crossing, so the east-west highway runs underneath and carries on to its other side.
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i]; if (sp.t !== 'X' || sp.tram || sp.kind !== 'bridge') continue;
+    for (let hh = Math.floor((sp.u0 - 200) / HW_STEP); hh <= Math.ceil((sp.u1 + 200) / HW_STEP); hh++) {
+      const hIdx = hh * 4, zc = hIdx * DZ, xc = sp.idx * HW_STEP;
+      if (!lineExists('H', hIdx) || zc < sp.u0 - 200 || zc > sp.u1 + 200) continue;
+      // the east-west highway must really be there on both sides of the crossing
+      const ex = D_edgeAt(hIdx, xc - 160), ey = D_edgeAt(hIdx, xc + 160); if (!ex || !ey) continue;
+      const cross = D_edgeAt(hIdx, xc); if (!cross) continue;
+      const half = Math.max(FLY.FLAT + FLY.RL, zc - sp.u0 + 60, sp.u1 - zc + 60), u0 = zc - half, u1 = zc + half;
+      if (spans.some((o, j) => j !== i && o.line === sp.line && Math.min(o.u1, u1) > Math.max(o.u0, u0) - 40)) continue;
+      let ok = true; for (let z = u0; z <= u1 && ok; z += 40) if (!isLand(xc, z) || Math.abs(z) > WORLD_HALF - 600) ok = false;
+      if (!ok) continue;
+      spans[i] = makeSpan('flyover', 'X', sp.idx, u0, u1, { crossKey: cross.key, river: true, wMax: sp.wMax });
+      break;
+    }
   }
   // spans of the road lines that were chosen get registered; every other river-touching edge is closed at the river
   const bridged = new Set();
@@ -404,6 +433,7 @@ export function initExpansion(usedNames, seed = 4242) {
     for (const e of edgesInBox(sp.cx - ex, sp.cz - ez, sp.cx + ex, sp.cz + ez)) {
       if (e.line === sp.line || e.t === 'X' || !e.pieces.length) continue;
       const r = segInt(sp.px, sp.pz, sp.px + sp.dx * sp.len, sp.pz + sp.dz * sp.len, e.ax, e.az, e.bx, e.bz);
+      if (r && sp.kind === 'flyover' && sp.river && Math.abs(r[0] * sp.len - sp.len / 2) <= FLY.UNDER) continue;   // passes under the raised deck: stays open
       if (r && r[0] > -0.02 && r[0] < 1.02 && r[1] > -0.02 && r[1] < 1.02) cut.add(e.key);
     }
   }
