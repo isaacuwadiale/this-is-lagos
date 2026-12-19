@@ -235,8 +235,8 @@ export const SPANS = [];
 const spanBuckets = new Map(), spansByLine = new Map();
 export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 130 }, BRG = { H: 7.5, RL: 90 };
 export function spanProfile(sp, s) {
-  const e = Math.min(s, sp.len - s); if (e <= 0) return 0;
-  const x = Math.min(1, e / sp.rl); return sp.h * x * x * (3 - 2 * x);
+  if (s <= 0 || sp.len - s <= 0) return 0;
+  const x = Math.min(1, s / (sp.rl0 || sp.rl), (sp.len - s) / (sp.rl1 || sp.rl)); return sp.h * x * x * (3 - 2 * x);   // rl0 / rl1: optional shorter ramp at the start / end
 }
 function addSpan(sp) {
   sp.id = SPANS.length; SPANS.push(sp);
@@ -355,6 +355,25 @@ export function initExpansion(usedNames, seed = 4242) {
       if (!ok) continue;
       spans[i] = makeSpan('flyover', 'X', sp.idx, u0, u1, { crossKey: cross.key, river: true, wMax: sp.wMax });
       break;
+    }
+  }
+  // 2b. every road that passes UNDER one of those new flyovers is lowered: a low deck (3.6 high instead of 7.5) with a short, gentle ramp at the end
+  // that would otherwise stay raised beneath the flyover, so buses and cars drive under it with plenty of headroom.
+  for (const f of spans) {
+    if (f.kind !== 'flyover' || !f.river) continue;
+    const xc = f.px, halfW = f.hwid + 6;
+    for (const g of spans) {
+      if (g === f || g.kind !== 'bridge' || g.tram || g.line === f.line) continue;
+      // where does road g meet the flyover's line, and how far along g (station) is the flyover's footprint?
+      const along = g.dx * g.len;   // g runs from (px,pz) by (dx,dz)*len
+      let sA, sB;
+      if (Math.abs(g.dx) > 1e-6) { const sc = (xc - g.px) / g.dx, hw = halfW / Math.abs(g.dx); sA = sc - hw; sB = sc + hw; } else continue;
+      const zAt = g.pz + g.dz * ((sA + sB) / 2); if (zAt < f.pz - 40 || zAt > f.pz + f.len + 40) continue;   // crossing must be inside the flyover's length
+      if (sB < 0 || sA > g.len) continue;                                                                   // footprint does not touch this span at all
+      g.h = Math.min(g.h, 3.6);
+      const RAMP = 40;
+      if (sB > g.len - g.rl) g.rl1 = Math.min(g.rl1 || g.rl, RAMP);   // the footprint reaches the end ramp
+      if (sA < g.rl) g.rl0 = Math.min(g.rl0 || g.rl, RAMP);           // ... or the start ramp
     }
   }
   // spans of the road lines that were chosen get registered; every other river-touching edge is closed at the river
