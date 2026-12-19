@@ -233,7 +233,7 @@ function segInt(ax, az, bx, bz, cx, cz, dx, dz) {   // segment AB x CD -> [t, u]
 // ------------------------------------------------------------------ bridges (over rivers) and flyovers (road over road)
 export const SPANS = [];
 const spanBuckets = new Map(), spansByLine = new Map();
-export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 175 }, BRG = { H: 7.5, RL: 90 };
+export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 130 }, BRG = { H: 7.5, RL: 90 };
 export function spanProfile(sp, s) {
   const e = Math.min(s, sp.len - s); if (e <= 0) return 0;
   const x = Math.min(1, e / sp.rl); return sp.h * x * x * (3 - 2 * x);
@@ -372,30 +372,14 @@ export function initExpansion(usedNames, seed = 4242) {
       if (placed.includes(c)) continue;
       const half = FLY.FLAT + FLY.RL, x = c.m * HW_STEP;
       if (placed.some(p => Math.hypot(p.m * HW_STEP - x, p.z - c.z) < minD)) continue;
-      const siteOk = cz => {
-        let ok = !tramHitsRect(x - 140, x + 140, cz - half - 60, cz + half + 60, TRAM.CLEAR + 20);
-        for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
-          const zz = cz + s;
-          if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300)) ok = false;
-          const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
-          if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60)) ok = false;
-        }
-        return ok;
-      };
-      if (!siteOk(c.z)) continue;
-      {   // slide the flyover along its highway so the crossing roads pass UNDER the deck instead of being barricaded at a ramp
-        const lo = c.z - half - 160, hi = c.z + half + 160, zs = [];
-        for (const e of edgesInBox(x - 400, lo, x + 400, hi)) {
-          if (e.t === 'X' || !e.pieces.length || !isPresent(e)) continue;
-          const r = segInt(x, lo, x, hi, e.ax, e.az, e.bx, e.bz); if (!r || r[1] < -0.001 || r[1] > 1.001 || r[0] < 0 || r[0] > 1) continue;
-          zs.push(lo + r[0] * (hi - lo));
-        }
-        const bad = cz => zs.filter(z => Math.abs(z - cz) <= half + 10 && Math.abs(z - cz) > FLY.UNDER).length;
-        let best = 0, bestN = bad(c.z);
-        for (const sh of [-20, 20, -40, 40, -60, 60, -80, 80, -100, 100, -120, 120, -150, 150]) { if (!bestN) break; const n = bad(c.z + sh); if (n < bestN && siteOk(c.z + sh)) { best = sh; bestN = n; } }
-        c.z += best;
+      let ok = !tramHitsRect(x - 140, x + 140, c.z - half - 60, c.z + half + 60, TRAM.CLEAR + 20);
+      for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
+        const zz = c.z + s;
+        if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300) ) ok = false;
+        const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
+        if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60)) ok = false;
       }
-      let ok = true;
+      if (!ok) continue;
       // crossing edges inside the ramps get closed; another highway inside the ramps rules the site out
       const ramps = [];
       for (const e of edgesInBox(x - 400, c.z - half - 10, x + 400, c.z + half + 10)) {
