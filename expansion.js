@@ -467,6 +467,25 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const layer = { key: '', lastKey: '', canvas: null, roads: [] };
   const FOOT = { tower: '#aeb7c6', highrise: '#bcc4d1', hotel: '#c9bdd3', hospital: '#e3bcbc', mall: '#d8cfb6', park: '#c5e2b4', bush: '#b3d49e', house: '#e1d8c8', compound: '#e1d8c8', shop: '#e6cfae', market: '#e8c9b0', school: '#d9d2ea', church: '#dcd0c0', mosque: '#cfe3d8', warehouse: '#cfd2d4', fuel: '#e8d9a8', mid: '#d3d3d3' };
   const DENS = ['#efece5', '#e6e3dc', '#dcdad6', '#cfd1d6', '#bfc4cd'];
+  // ---- OVERVIEW OF EVERY NEW-CITY BUILDING LOT (like the old city, buildings show at every zoom level).
+  // The whole new city is painted once into a 2048 x 2048 picture (15 m per pixel), a few chunks per tick in the background, and blitted
+  // under the roads whenever the map is zoomed out (and while panning). Zoomed in, the exact footprints are drawn as before.
+  const OV = { cv: null, g: null, N: 2048, c0: -Math.ceil(D.WORLD_HALF / CS), n: 0, i: 0, started: false, done: false, shown: 0 };
+  OV.n = 2 * Math.ceil(D.WORLD_HALF / CS); OV.k = OV.N / (2 * D.WORLD_HALF);
+  function ovTick() {
+    if (!OV.g) { OV.cv = document.createElement('canvas'); OV.cv.width = OV.cv.height = OV.N; OV.g = OV.cv.getContext('2d'); }
+    const t0 = performance.now(), total = OV.n * OV.n;
+    while (OV.i < total && performance.now() - t0 < 8) {
+      const cx = OV.c0 + (OV.i % OV.n), cz = OV.c0 + Math.floor(OV.i / OV.n); OV.i++;
+      if (!EXP.wantsChunk(cx, cz) || EXP.chunkMode(cx, cz) !== 'full') continue;
+      const byCol = new Map();
+      for (const l of D.lotsInChunk(cx, cz)) { const col = FOOT[l.type] || '#e3dfd6'; let a = byCol.get(col); if (!a) byCol.set(col, a = []); a.push(l); }
+      for (const [col, list] of byCol) { OV.g.fillStyle = col; for (const l of list) OV.g.fillRect((l.x0 + D.WORLD_HALF) * OV.k, (l.z0 + D.WORLD_HALF) * OV.k, Math.max(1.2, l.w * OV.k), Math.max(1.2, l.d * OV.k)); }
+    }
+    if (OV.i >= total) { OV.done = true; layer.key = ''; layer.lastKey = ''; return; }
+    if (performance.now() - OV.shown > 700) { OV.shown = performance.now(); layer.key = ''; layer.lastKey = ''; }   // let the map pick up the new pixels
+    setTimeout(ovTick, 12);
+  }
   function renderLayer(c, v, detail) {
     const { X, Y, S, wx0, wx1, wz0, wz1 } = v, full = detail === 'full';
     // land, beach, sea, bushland
@@ -476,7 +495,10 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     c.fillStyle = '#aadaff'; c.fillRect(X(D.SEA_WATER.x0), Y(D.SEA_WATER.z0), (D.SEA_WATER.x1 - D.SEA_WATER.x0) * S, (D.WORLD_HALF - D.SEA_WATER.z0) * S);
     if (S >= 0.02) { c.fillStyle = '#cde6bd'; c.beginPath(); for (const b of D.BUSH_AREAS) { if (!v.vis(b.x, b.z, b.r, b.r)) continue; c.moveTo(X(b.x) + b.r * S, Y(b.z)); c.arc(X(b.x), Y(b.z), b.r * S, 0, 6.283); } c.fill(); }
     // built-up shading when zoomed far out (a coarse grid tinted by how dense the downtown is)
-    if (full && S < 0.15) {
+    if (!OV.started) { OV.started = true; setTimeout(ovTick, 0); }
+    const ovDrawn = !!OV.g && (S < 0.07 || !full);
+    if (ovDrawn) { c.save(); c.imageSmoothingEnabled = S < 0.06; c.drawImage(OV.cv, X(-D.WORLD_HALF), Y(-D.WORLD_HALF), 2 * D.WORLD_HALF * S, 2 * D.WORLD_HALF * S); c.restore(); }
+    if (full && S < 0.15 && !ovDrawn) {
       const cell = Math.max(300, 18 / S), buckets = [[], [], [], [], []];
       for (let x = Math.floor(wx0 / cell) * cell; x < wx1; x += cell) for (let z = Math.floor(wz0 / cell) * cell; z < wz1; z += cell) {
         const mx = x + cell / 2, mz = z + cell / 2; if (!D.isLand(mx, mz) || D.bushAt(mx, mz)) continue;
@@ -536,7 +558,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     }
     // Building footprints remain visible at overview zoom, matching the old-city map.
     // The 700-chunk guard and one path per colour keep this bounded and inexpensive.
-    if (full && S >= 0.035) {
+    if (full && S >= 0.07) {
       const c0 = Math.floor(wx0 / CS), c1 = Math.floor(wx1 / CS), r0 = Math.floor(wz0 / CS), r1 = Math.floor(wz1 / CS);
       if ((c1 - c0 + 1) * (r1 - r0 + 1) <= 1400) {
         const byCol = new Map();

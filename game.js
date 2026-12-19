@@ -1851,7 +1851,7 @@ function updateTrafficLights() {
 }
 
 // ONE set of road-marking dimensions for the whole map (the new city uses the same numbers, see expansion-roads.js)
-const YEL_Y = -0.0125, YEL_W = 0.55, YEL_O = 0.8;      // double yellow centre line: two 0.55 lines, centres +-0.8 from the road axis
+const YEL_Y = -0.0125, YEL_W = 0.22, YEL_O = 0.42;     // double yellow centre line: as it always was (two 0.22 lines, centres +-0.42 from the road axis)
 const DASH_W = 0.5, DASH_L = 6, DASH_PERIOD = 14;      // white lane dashes: 6 painted, 8 gap
 const EDGE_W = 0.6, EDGE_O = 24 - 1.1;                  // continuous white edge line 1.1 inside each kerb
 function buildRoads(cx, cz, group, asphaltRecs) {
@@ -2049,7 +2049,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           white.push(tH ? { x: ix, y: yB, z: c + o, sx: hi - lo, sy: 0.03, sz: EDGE_W } : { x: c + o, y: yB, z: iz, sx: EDGE_W, sy: 0.03, sz: hi - lo });
       }
       if (aN && aS && aW && aE) {   // yellow box junction only on real crossroads
-        const ex = hx - 0.8, ez = hz - 0.8, t = YEL_W;
+        const ex = hx - 0.8, ez = hz - 0.8, t = 0.3;
         yellow.push({ x: ix, y: YEL_Y, z: iz - ez, sx: 2 * ex + t, sy: 0.03, sz: t }, { x: ix, y: YEL_Y, z: iz + ez, sx: 2 * ex + t, sy: 0.03, sz: t },
                     { x: ix - ex, y: YEL_Y, z: iz, sx: t, sy: 0.03, sz: 2 * ez }, { x: ix + ex, y: YEL_Y, z: iz, sx: t, sy: 0.03, sz: 2 * ez });
         const dl = Math.hypot(2 * ex, 2 * ez), da = Math.atan2(ez, ex);
@@ -4812,7 +4812,7 @@ function mapPick(wx, wz) {
   const r = infillAt(Math.floor(wx / ROAD_SPACING), Math.floor(wz / ROAD_SPACING));
   if (r && inside(r)) return { b: r };
   for (const b of cityMapSpecs) if (inside(b)) return { b };
-  if (outsideOld(wx, wz)) { const e = expBuildingNear(wx, wz, 0); if (e) return { b: e }; }   // new-city buildings
+  if (outsideOld(wx, wz)) { try { const e = expBuildingNear(wx, wz, 0); if (e) return { b: e }; } catch (err) { /* no building: the tap becomes a pin */ } }   // new-city buildings
   return null;
 }
 function mapShowCard(hit) {
@@ -4848,9 +4848,11 @@ function mapShowCard(hit) {
     mapCardEl._go = [sx, sz, it.s];
     mapSelDest = { name: it.name, x: sp[0], z: sp[1] };
   } else if (hit.pin) {                                         // a tap on open ground / a road: dropped pin
-    const pp = navFree(hit.pin[0], hit.pin[1]), wet = outsideOld(hit.pin[0], hit.pin[1]) && EXP.isWater(hit.pin[0], hit.pin[1]);
-    const nb = outsideOld(pp[0], pp[1]) ? XD.buildingAt(pp[0], pp[1], 40) : null, near = nb ? nb.number + ' ' + nb.street : streetAtPoint(pp[0], pp[1]);   // nearest address
-    const area = outsideOld(pp[0], pp[1]) ? (EXP.districtAt(pp[0], pp[1]) || 'Outer Lagos') : mapNearestDistrict(pp[0], pp[1]) + ' area';
+    let pp = [hit.pin[0], hit.pin[1]], wet = false, near = 'this spot', area = '';
+    try { pp = navFree(hit.pin[0], hit.pin[1]); } catch (e) { /* keep the tapped point */ }
+    try { wet = outsideOld(hit.pin[0], hit.pin[1]) && EXP.isWater(hit.pin[0], hit.pin[1]); } catch (e) {}
+    try { const nb = outsideOld(pp[0], pp[1]) ? XD.buildingAt(pp[0], pp[1], 40) : null; near = nb ? nb.number + ' ' + nb.street : streetAtPoint(pp[0], pp[1]); } catch (e) {}   // nearest address
+    try { area = outsideOld(pp[0], pp[1]) ? (EXP.districtAt(pp[0], pp[1]) || 'Outer Lagos') : mapNearestDistrict(pp[0], pp[1]) + ' area'; } catch (e) {}
     title.textContent = 'Dropped pin';
     body.innerHTML = `<p>Near ${near}</p><p>${area}${wet ? ' · on the water: directions lead to the nearest shore' : ''}</p>`;
     mapCardEl._go = [pp[0], pp[1], Math.max(mapView.scale, 0.9)];
