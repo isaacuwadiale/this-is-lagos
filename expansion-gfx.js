@@ -3,20 +3,22 @@ import * as THREE from 'three';
 
 // ------------------------------------------------------------------ merged mesh builder (one draw call per material per chunk)
 export class MB {
-  constructor() { this.p = []; this.n = []; this.c = []; this.u = []; this.i = []; }
-  v(x, y, z, nx, ny, nz, r, g, b, u = 0, w = 0) { const k = this.p.length / 3; this.p.push(x, y, z); this.n.push(nx, ny, nz); this.c.push(r, g, b); this.u.push(u, w); return k; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.u = []; this.i = []; this.l = []; this.hasLat = false; }   // l = aLat: lateral direction * side + half width of painted lines (see render-fixes.js)
+  v(x, y, z, nx, ny, nz, r, g, b, u = 0, w = 0) { const k = this.p.length / 3; this.p.push(x, y, z); this.n.push(nx, ny, nz); this.c.push(r, g, b); this.u.push(u, w); this.l.push(0, 0, 0); return k; }
   get empty() { return !this.i.length; }
   // quad from 4 corners [x,y,z] with an outward hint normal; winding fixed automatically. col = [r,g,b]; uv = [[u,v]*4] optional
-  quad(a, b, c, d, hint, col, uv) {
+  quad(a, b, c, d, hint, col, uv, lat) {   // lat (optional) = [[sx, sz, halfWidth] x 4] for corners a, b, c, d: a painted line that render-fixes.js may keep >= 1.6 px wide
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     let P = [a, b, c, d], U = uv ? uv : [[0, 0], [1, 0], [1, 1], [0, 1]];
-    if (nx * hint[0] + ny * hint[1] + nz * hint[2] < 0) { P = [a, d, c, b]; U = [U[0], U[3], U[2], U[1]]; nx = -nx; ny = -ny; nz = -nz; }
+    let Lt = lat || null;
+    if (nx * hint[0] + ny * hint[1] + nz * hint[2] < 0) { P = [a, d, c, b]; U = [U[0], U[3], U[2], U[1]]; if (Lt) Lt = [Lt[0], Lt[3], Lt[2], Lt[1]]; nx = -nx; ny = -ny; nz = -nz; }
     const k = this.v(P[0][0], P[0][1], P[0][2], hint[0], hint[1], hint[2], col[0], col[1], col[2], U[0][0], U[0][1]);
     this.v(P[1][0], P[1][1], P[1][2], hint[0], hint[1], hint[2], col[0], col[1], col[2], U[1][0], U[1][1]);
     this.v(P[2][0], P[2][1], P[2][2], hint[0], hint[1], hint[2], col[0], col[1], col[2], U[2][0], U[2][1]);
     this.v(P[3][0], P[3][1], P[3][2], hint[0], hint[1], hint[2], col[0], col[1], col[2], U[3][0], U[3][1]);
+    if (Lt) { this.hasLat = true; for (let q = 0; q < 4; q++) { this.l[(k + q) * 3] = Lt[q][0]; this.l[(k + q) * 3 + 1] = Lt[q][1]; this.l[(k + q) * 3 + 2] = Lt[q][2]; } }
     this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
   tri(a, b, c, hint, col) {
@@ -78,6 +80,7 @@ export class MB {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
+    if (this.hasLat || (material && material.userData && material.userData.lat)) g.setAttribute('aLat', new THREE.Float32BufferAttribute(this.l, 3));
     g.setIndex(this.i); g.computeBoundingSphere();
     const m = new THREE.Mesh(g, material); m.matrixAutoUpdate = false; m.updateMatrix(); m.userData.geo = g; return m;
   }

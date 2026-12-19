@@ -28,7 +28,7 @@ export function buildRoads(st, net) {
 
   // geometry of one bus stop along a segment: car bays, shelter, articulated-vehicle bays (stations along the segment)
   const busZoneOf = s0 => { const carEnd = s0 + 5 * CAR_W, shel = carEnd + 14, artStart = shel + 14, end = artStart + 3 * (ART_L + GAPS); return { s0, carEnd, shel, artStart, end, s1: end }; };
-  function ln(P, x0, z0, x1, z1, w, col) { const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz) || 1, nx = -dz / L * w / 2, nz = dx / L * w / 2; P.quad([x0 - nx, YP, z0 - nz], [x1 - nx, YP, z1 - nz], [x1 + nx, YP, z1 + nz], [x0 + nx, YP, z0 + nz], [0, 1, 0], col); }
+  function ln(P, x0, z0, x1, z1, w, col) { const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz) || 1, lx = -dz / L, lz = dx / L, nx = lx * w / 2, nz = lz * w / 2, hw = w / 2; P.quad([x0 - nx, YP, z0 - nz], [x1 - nx, YP, z1 - nz], [x1 + nx, YP, z1 + nz], [x0 + nx, YP, z0 + nz], [0, 1, 0], col, null, [[-lx, -lz, hw], [-lx, -lz, hw], [lx, lz, hw], [lx, lz, hw]]); }
 // Lane guidance through a junction: the road's centre line and lane dashes carry straight on between the stop lines, and a yellow box marks real crossroads.
 function junctionPaint(P, j) {
   const clr = a => (a.seg['trim' + a.end] && a.seg['trim' + a.end].clear) || 60, arms = j.arms, pairs = [];
@@ -106,7 +106,7 @@ function junctionPaint(P, j) {
     const half = info.lanes / 2, medH = info.med / 2;
     const line = (o, a0, a1, col, w = 0.5) => {
       const ss = steps(a0, a1, anyElev ? 12 : 1e9);
-      for (let q = 0; q < ss.length - 1; q++) { const a = ss[q], b = ss[q + 1]; P.quad(pt(a, o - w / 2, YP + elev(a)), pt(b, o - w / 2, YP + elev(b)), pt(b, o + w / 2, YP + elev(b)), pt(a, o + w / 2, YP + elev(a)), [0, 1, 0], col); }
+      for (let q = 0; q < ss.length - 1; q++) { const a = ss[q], b = ss[q + 1]; P.quad(pt(a, o - w / 2, YP + elev(a)), pt(b, o - w / 2, YP + elev(b)), pt(b, o + w / 2, YP + elev(b)), pt(a, o + w / 2, YP + elev(a)), [0, 1, 0], col, null, [[-nx, -nz, w / 2], [-nx, -nz, w / 2], [nx, nz, w / 2], [nx, nz, w / 2]]); }
     };
     const dashes = (o, a0, a1, col, w = 0.5, dl = 6, gap = 8) => { for (let a = a0 + 2; a + dl <= a1; a += dl + gap) line(o, a, a + dl, col, w); };
     if (!tiny && mB - mA > 20) {

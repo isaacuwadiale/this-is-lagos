@@ -92,10 +92,10 @@ export function initNames(used) { NAMES = buildNamePool(used); }
 export function roadName(lineId, part = 0) {
   if (!NAMES) initNames([]);
   const t = lineId[0], idx = +lineId.slice(1);
-  if (t === 'X') return HWN[mod(idx + 20, HWN.length)];
+  if (t === 'X') return HWN[mod(idx + 9, HWN.length)];   // entries 0..18; the east-west highways use 24..42, so no two highways share a name
   if (t === 'H' && mod(idx, 4) === 0) return HWN[mod(idx / 4 + 10 + 23, HWN.length)];
   if (t === 'H') return NAMES[mod((idx + 40) * 9 + part, 1100)];
-  return NAMES[1100 + mod((idx + 80) * 6 + part, 1400)];
+  return NAMES[1100 + mod((idx + 80) * 7 + part, 1400)];   // step 7 (7 parts per line): every (line, part) has its own name
 }
 export function namePart(t, idx, u) {   // a long road changes name after a few km, like the old city
   if (t === 'H') return Math.floor((u + WORLD_HALF) / 4200);
@@ -171,7 +171,7 @@ function interval(ax, az, bx, bz, x0, x1, z0, z1) {   // Liang-Barsky: parameter
   }
   return t0 < t1 ? [t0, t1] : null;
 }
-function makeEdge(t, i, k) {
+export function makeEdge(t, i, k) {
   const key = t + i + ':' + k;
   let e = edgeCache.get(key); if (e) return e;
   let a, b, lineIdx;
@@ -223,7 +223,7 @@ export function edgesInBox(x0, z0, x1, z1) {
   }
   return out;
 }
-function segInt(ax, az, bx, bz, cx, cz, dx, dz) {   // segment AB x CD -> [t, u] or null
+export function segInt(ax, az, bx, bz, cx, cz, dx, dz) {   // segment AB x CD -> [t, u] or null
   const r1 = bx - ax, r2 = bz - az, s1 = dx - cx, s2 = dz - cz, den = r1 * s2 - r2 * s1;
   if (Math.abs(den) < 1e-9) return null;
   const t = ((cx - ax) * s2 - (cz - az) * s1) / den, u = ((cx - ax) * r2 - (cz - az) * r1) / den;
@@ -663,8 +663,9 @@ function hRoadPresent(k, xa, xb) {
 // A row of lots lies between two east-west roads. Blocks stacked inside one row are separated by a two-lane SERVICE LANE that joins the
 // north-south roads at both ends, so every lot front (and its car park) always faces either a road or a service lane: nothing is walled in.
 export const LANE_GAP = 28, LANE_ASPH = 24, LANE_EDGE = (LANE_GAP - LANE_ASPH) / 2;
-function layoutRows(cx, cz) {
-  const x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS, out = [], lanes = [];
+function layoutRows(cx, cz) { const x0 = cx * CS, z0 = cz * CS; return layoutBox(x0, z0, x0 + CS, z0 + CS); }
+function layoutBox(x0, z0, x1, z1) {   // every lot whose CENTRE lies in the box [x0, x1) x [z0, z1) (a chunk, or a whole stretch of street for addressing)
+  const out = [], lanes = [];
   genBush();
   const kLo = Math.floor(z0 / DZ) - 1, kHi = Math.floor(z1 / DZ) + 1;
   for (let k = kLo; k <= kHi; k++) {
@@ -747,7 +748,7 @@ function layoutRows(cx, cz) {
           const acc0 = b === 0 ? (exA && hRoadPresent(k, a0, a1) ? mA - lA.hw : 0) : (inLane(blocks[b - 1].lane) ? LANE_EDGE : 0);
           const acc1 = b === nb - 1 ? (exB && hRoadPresent(k + 1, a0, a1) ? mB - lB.hw : 0) : (inLane(blocks[b].lane) ? LANE_EDGE : 0);
           if (!acc0 && !acc1) continue;                       // a lot that could not be reached by car is not built
-          const spec = lotSpec(a0, a1, za, zb, seed); spec.acc0 = acc0; spec.acc1 = acc1; out.push(spec);
+          const spec = lotSpec(a0, a1, za, zb, seed); spec.acc0 = acc0; spec.acc1 = acc1; spec.k = k; spec.b = b; spec.nb = nb; out.push(spec);   // k = the row of lots (between east-west roads k and k+1), b = block in the row, nb = blocks in the row
         }
       }
     }
@@ -782,11 +783,9 @@ export function towersOf(l) {
   }
   return out;
 }
-export const lotsInChunk = (cx, cz) => {
-  const lots = layoutRows(cx, cz).lots;
-  for (const l of lots) if (DEALER_SITES.some(([x, z]) => x > l.x0 && x < l.x1 && z > l.z0 && z < l.z1)) l.type = 'dealer';
-  return lots;
-};
+const markDealers = lots => { for (const l of lots) if (DEALER_SITES.some(([x, z]) => x > l.x0 && x < l.x1 && z > l.z0 && z < l.z1)) l.type = 'dealer'; return lots; };
+export const lotsInChunk = (cx, cz) => markDealers(layoutRows(cx, cz).lots);
+export const lotsInBox = (x0, z0, x1, z1) => markDealers(layoutBox(x0, z0, x1, z1).lots);
 export const lanesInChunk = (cx, cz) => layoutRows(cx, cz).lanes;
 function lotSpec(x0, x1, z0, z1, seed) {
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, u = urban(cx, cz), r = hash(seed, 1), r2 = hash(seed, 2), r3 = hash(seed, 3);
@@ -848,3 +847,99 @@ export function streetAt(x, z) {   // name of the nearest expansion road (for th
   if (!best) return null;
   const u = best.lineT === 'H' ? x : z; return roadName(best.line, namePart(best.lineT, best.lineIdx, u));
 }
+
+// ================================================================================================================================
+// STREET ADDRESSES for the new city (same rules as the old city, see game.js "ADDRESS REGISTRY"):
+//   * every building has "<number> <street>"; the house numbers of one named street run 1, 2, 3 ... along it with no gaps and no repeats;
+//   * the street is the named road the building's front (car park + entrance) faces. Lots behind a service lane take the nearer of the
+//     two named roads of their row, so every address is on a road that has a name board and can be searched on the map;
+//   * a long road changes its name every 4.2 km (see namePart): each named stretch is numbered from 1 again. Highways keep one name, one numbering.
+// Nothing is stored up front: the list of one street is worked out the first time any of its houses is asked about, then cached.
+// ================================================================================================================================
+export const PART_W = 4200;
+export function frontRoad(l) {   // index k of the east-west road (H line) a lot's address is on
+  const fz = frontOfLot(l);
+  let k = fz < 0 ? (l.b === 0 ? l.k : (l.b < l.nb / 2 ? l.k : l.k + 1)) : (l.b === l.nb - 1 ? l.k + 1 : (l.b < l.nb / 2 ? l.k : l.k + 1));
+  if (!lineExists('H', k)) k = k === l.k ? l.k + 1 : l.k;
+  return k;
+}
+export function streetOfCell(l, x) {
+  const k = frontRoad(l), hwy = lineInfo('H', k).hwy, part = hwy ? 0 : namePart('H', k, x);
+  return { k, part, hwy, name: roadName('H' + k, part), key: 'H' + k + ':' + part };
+}
+const cellKey = (x, z) => Math.round(x * 10) + ',' + Math.round(z * 10);
+const frontCache = new Map();
+function frontage(k, part) {   // every building on street (k, part), in house-number order
+  const key = 'H' + k + ':' + part; let f = frontCache.get(key); if (f) return f;
+  const hwy = lineInfo('H', k).hwy, xa = hwy ? -WORLD_HALF : part * PART_W - WORLD_HALF, xb = hwy ? WORLD_HALF : xa + PART_W;
+  const items = [];
+  for (const l of lotsInBox(xa - 500, (k - 1) * DZ, xb + 500, (k + 1) * DZ)) {
+    if (frontRoad(l) !== k) continue;
+    const side = l.k < k ? 0 : 1;   // 0 = lots north of the road, 1 = south of it
+    const add = (x, z, cell) => { if (x < xa || x >= xb) return; items.push({ key: cellKey(x, z), x, z, side, cell, lot: l }); };
+    if (l.type === 'dealer') add(l.cx, l.cz, null);
+    else if (isBuilt(l.type)) for (const c of cellsOf(l)) add(c.x, c.z, c);
+  }
+  items.sort((a, b) => a.x - b.x || a.side - b.side || a.z - b.z || (a.key < b.key ? -1 : 1));
+  f = { k, part, items, num: new Map(items.map((it, i) => [it.key, i + 1])) };
+  if (frontCache.size > 120) frontCache.delete(frontCache.keys().next().value);
+  frontCache.set(key, f);
+  return f;
+}
+export const streetHouseCount = (k, part) => frontage(k, part).items.length;
+export function buildingByNumber(k, part, n) { const f = frontage(k, part); return f.items[n - 1] || null; }
+
+const lotTiles = new Map();
+function lotsAround(x, z) {   // lots near a point, cached per 600 x 600 tile
+  const tx = Math.floor(x / 600), tz = Math.floor(z / 600), key = tx + ',' + tz; let l = lotTiles.get(key);
+  if (!l) { l = lotsInBox(tx * 600 - 450, tz * 600 - 450, tx * 600 + 1050, tz * 600 + 1050); if (lotTiles.size > 60) lotTiles.delete(lotTiles.keys().next().value); lotTiles.set(key, l); }
+  return l;
+}
+// The building (cell of a built lot, or a Grand Garage lot) standing at a world point, with its address. margin = extra reach around the footprint.
+export function buildingAt(x, z, margin = 2) {
+  if (!onMap(x, z) || inOld(x, z)) return null;
+  for (const l of lotsAround(x, z)) {
+    if (x < l.x0 - margin || x > l.x1 + margin || z < l.z0 - margin || z > l.z1 + margin) continue;
+    if (l.type === 'dealer') return addressOfItem({ x: l.cx, z: l.cz, cell: null, lot: l });
+    if (!isBuilt(l.type)) continue;
+    for (const c of cellsOf(l)) if (Math.abs(x - c.x) <= (c.w + 4) / 2 + margin && Math.abs(z - c.z) <= (c.d + 4) / 2 + margin) return addressOfItem({ x: c.x, z: c.z, cell: c, lot: l });
+  }
+  return null;
+}
+function addressOfItem(it) {
+  const st = streetOfCell(it.lot, it.x), f = frontage(st.k, st.part);
+  return { number: f.num.get(cellKey(it.x, it.z)) || 1, street: st.name, k: st.k, part: st.part, hwy: st.hwy, houses: f.items.length, x: it.x, z: it.z, cell: it.cell, lot: it.lot, district: districtAt(it.x, it.z) };
+}
+export const addressOfBuilding = (x, z) => buildingAt(x, z, 0.5);   // exact lookup by a building's own centre
+
+// ------------------------------------------------------------------ every street, for search
+// One record per NAMED street: { name, t ('H' | 'V' | 'X' | 'R'), idx, part, hwy, numbered, anchors: [[x, z] ...] } - anchors are points really on that road.
+let streetsAll = null;
+function edgeCovers(e, t) { return !!e && isPresent(e) && e.pieces.some(p => t >= p.t0 - 1e-6 && t <= p.t1 + 1e-6); }
+export function roadExistsAt(t, idx, u) {
+  const [x, z] = linePoint(t, idx, u); if (!onMap(x, z)) return false;
+  if (t === 'H') { const i = Math.floor((x - idx * SHIFT) / SX), e = makeEdge('H', i, idx); return edgeCovers(e, (x - e.ax) / (e.bx - e.ax)); }
+  const k = Math.floor(z / DZ), e = makeEdge(t, idx, k); return edgeCovers(e, (z - e.az) / DZ);
+}
+export function allStreets() {
+  if (streetsAll) return streetsAll;
+  const out = [];
+  const make = (t, idx, part, u0, u1, step) => {
+    const anchors = [];
+    for (let u = u0 + step / 2; u < u1; u += step) if (roadExistsAt(t, idx, u)) anchors.push(linePoint(t, idx, u));
+    if (!anchors.length) return;
+    const info = lineInfo(t, idx);
+    out.push({ name: roadName(info.id, part), t, idx, part, hwy: info.hwy, numbered: t === 'H', anchors });
+  };
+  for (let k = -40; k <= 40; k++) {
+    if (!lineExists('H', k)) continue;
+    if (lineInfo('H', k).hwy) make('H', k, 0, -WORLD_HALF, WORLD_HALF, 1050);
+    else for (let p = 0; p * PART_W < 2 * WORLD_HALF; p++) make('H', k, p, p * PART_W - WORLD_HALF, Math.min(WORLD_HALF, (p + 1) * PART_W - WORLD_HALF), 420);
+  }
+  for (let i = -70; i <= 70; i++) for (let p = 0; p * 5200 < 2 * WORLD_HALF; p++) make('V', i, p, p * 5200 - WORLD_HALF, Math.min(WORLD_HALF, (p + 1) * 5200 - WORLD_HALF), 420);
+  for (let m = -9; m <= 9; m++) if (lineExists('X', m)) make('X', m, 0, -WORLD_HALF, WORLD_HALF, 1050);
+  out.push({ name: PERIMETER_NAME, t: 'R', idx: 0, part: 0, hwy: false, numbered: false, anchors: [[RING, 0], [-RING, 0], [0, RING], [0, -RING], [RING, RING], [-RING, RING], [RING, -RING], [-RING, -RING]] });
+  streetsAll = out;
+  return out;
+}
+export const PERIMETER_NAME = 'Lagos Perimeter Road';

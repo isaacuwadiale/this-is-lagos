@@ -2,9 +2,9 @@
 // Real Lagos streets, districts and heroes, plus Nigerian first-name + surname combinations, so every new road gets its own name.
 
 export const HIGHWAY_NAMES = [
-  'Lekki-Epe Expressway', 'Lagos-Badagry Expressway', 'Ikorodu Expressway', 'Lagos-Ibadan Expressway', 'Third Mainland Link',
+  'Lekki-Epe Corridor Expressway', 'Lagos-Badagry Expressway', 'Ikorodu Expressway', 'Lagos-Ibadan Expressway', 'Third Mainland Link',
   'Eko Coastal Highway', 'Murtala Muhammed Expressway', 'Ahmadu Bello Highway', 'Oshodi-Apapa Expressway', 'Ojota-Ketu Expressway',
-  'Ikorodu-Sagamu Road', 'Lagos-Abeokuta Expressway', 'Ajah-Epe Link', 'Itoikin Highway', 'Ibeju-Lekki Expressway',
+  'Ikorodu-Sagamu Road', 'Lagos-Abeokuta Corridor Highway', 'Ajah-Epe Link', 'Itoikin Highway', 'Ibeju-Lekki Expressway',
   'Dangote Highway', 'Atlantic Coastal Highway', 'Lagos-Calabar Coastal Highway', 'Victoria Island Bypass', 'Mainland Ring Road',
   'Funsho Williams Expressway', 'Bola Tinubu Highway', 'Babatunde Fashola Expressway', 'Alhaji Jakande Highway', 'Obafemi Awolowo Expressway',
   'Nnamdi Azikiwe Highway', 'Tafawa Balewa Expressway', 'Herbert Macaulay Highway', 'Ladoke Akintola Expressway', 'Moshood Abiola Highway',

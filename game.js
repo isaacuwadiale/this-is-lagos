@@ -9,8 +9,11 @@ import { createMultiplayer } from './multiplayer.js';   // shared online world (
 import { perfFromSpecs, advanceSpeed } from './vehicle-performance.js';
 import * as TR from './transit.js';   // journey planner on the real bus timetable
 import * as LT from './lagos-time.js';   // real Lagos time: game time IS Lagos time (see lagos-time.js)
+import { PIXEL_K, updatePixelK, keepVisible, mipmapped, nearFor } from './render-fixes.js';   // anti-flicker: thin paint / poles stay >= 1.6 px wide, mip-mapped signs, better depth precision
 import { createExpansion } from './expansion.js';   // 7x bigger city: new blocks, rivers, bridges, flyovers, trams (see expansion*.js)
 import { DEALER_SITES, lotsInChunk as expLots, cellsOf as expCells, isBuilt as expBuilt } from './expansion-data.js';
+import * as XD from './expansion-data.js';   // new-city addresses + street index (same house-number rules as the old city)
+import { createWorldGraph } from './world-graph.js';   // one road graph for the whole map: old grid + feeders + perimeter ring + new city
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
@@ -49,6 +52,7 @@ renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 mount.appendChild(renderer.domElement);
+updatePixelK(camera, renderer);
 
 let contextLost = false;
 renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); contextLost = true; });
@@ -94,6 +98,9 @@ const asphaltMat = newMat({ color: 0x303735, roughness: 0.85 });
 asphaltMat.polygonOffset = true; asphaltMat.polygonOffsetFactor = -1; asphaltMat.polygonOffsetUnits = -1;
 const pavementMat = mat(0xa8452f, 0.92), kerbEdgeMat = mat(0xd8d2c4);   // red brick walkway + pale kerb
 const paintWhite = basicMat(0xf4f2df, -2), paintYellow = basicMat(0xf1c84b, -2);
+paintWhite.polygonOffsetFactor = paintWhite.polygonOffsetUnits = -4;      // paint always wins against asphalt (-1) ...
+paintYellow.polygonOffsetFactor = paintYellow.polygonOffsetUnits = -6;    // ... and yellow wins against white where the two ever overlap
+keepVisible(paintWhite, { key: 'white' }); keepVisible(paintYellow, { key: 'yellow' });   // never thinner than ~1.6 screen pixels: no more blinking lines
 const lagoonMat = mat(0x3f8f9a, 0.35, 0.12), sandMat = mat(0xc7ad83);
 
 const C = { glass: 0x5e9295, sportGreen: 0x287b43, sportBlue: 0x276a9a, sportRed: 0xb74b3b, market: 0xd5b46e, line: 0xe8e8dc, plaza: 0xbfc9bd, hall: 0xe1dfd2 };
@@ -373,6 +380,7 @@ busLaneTexture.generateMipmaps = false; busLaneTexture.minFilter = THREE.LinearF
 if ('colorSpace' in busLaneTexture) busLaneTexture.colorSpace = THREE.SRGBColorSpace;
 // Same kind of material as the lane lines (flat white, same polygon offset); alphaTest instead of blending = it behaves like painted road.
 const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+keepVisible(poleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
 const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT / 2, 0);
 const armGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 6); armGeo.rotateZ(-Math.PI / 2); armGeo.translate(0.5, STREETLIGHT_HEIGHT - 0.7, 0);
 const headGeo = new THREE.BoxGeometry(2.6, 0.42, 1.0); headGeo.translate(0, STREETLIGHT_HEIGHT - 0.5, 0);
@@ -397,6 +405,7 @@ const BUS_SIGN_R = 2.8 * 0.7, BUS_SIGN_THICK = 0.4, BUS_SIGN_POLE_R = 0.14; // d
 const busSignPoleGeo = new THREE.CylinderGeometry(BUS_SIGN_POLE_R, BUS_SIGN_POLE_R, 1, 8); busSignPoleGeo.translate(0, 0.5, 0);   // unit-height bar, scaled per sign
 const busSignDiscGeo = new THREE.CylinderGeometry(BUS_SIGN_R, BUS_SIGN_R, BUS_SIGN_THICK, 28); busSignDiscGeo.rotateX(Math.PI / 2);   // axis along +z
 const busSignDiscMat = mat(0x0b4fc4, 0.45, 0.1);
+const busSignPoleMat = shelterFrameMat.clone(); keepVisible(busSignPoleMat, { extX: BUS_SIGN_POLE_R * 2, extZ: BUS_SIGN_POLE_R * 2, key: 'busbar' });   // the thin bar under every round bus-stop sign
 const busSignCanvas = document.createElement('canvas');
 busSignCanvas.width = 256; busSignCanvas.height = 256;
 {
@@ -409,8 +418,8 @@ busSignCanvas.width = 256; busSignCanvas.height = 256;
   c.font = '900 66px "Arial Black", Arial, sans-serif'; c.fillText('STOP', 128, 168);
 }
 const busSignTexture = new THREE.CanvasTexture(busSignCanvas);
-busSignTexture.generateMipmaps = false; busSignTexture.minFilter = THREE.LinearFilter;
 if ('colorSpace' in busSignTexture) busSignTexture.colorSpace = THREE.SRGBColorSpace;
+mipmapped(busSignTexture);
 const busSignFaceMat = new THREE.MeshBasicMaterial({ map: busSignTexture, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const BUS_SIGN_Y = BUS_SHELTER_HEIGHT - BUS_SIGN_R;   // disc centre; the disc top is level with the shelter height
 
@@ -433,9 +442,8 @@ function makeCompactSignTexture(text, bgHex, subtext = '') {
   c.fillText(text.toUpperCase(), cw / 2, subtext ? ch * 0.38 : ch * 0.52, cw - 20);
   if (subtext) { c.fillStyle = '#8fdcff'; c.font = 'bold 13px Arial, sans-serif'; c.fillText(subtext.toUpperCase(), cw / 2, ch * 0.75, cw - 20); }
   const tex = new THREE.CanvasTexture(cv);
-  tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
   if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return mipmapped(tex);   // mip-mapped: lettering no longer sparkles at a distance
 }
 
 // ============================================================================
@@ -1369,6 +1377,7 @@ function infillAt(bi, bj) {
 // building type, and 20-500 apartments scaled by its volume. Nothing is stored up front; entries are cached when first asked for.
 // ============================================================================
 const ADDR_KIND_LABEL = { office: 'Office tower', apartment: 'Apartment tower', mixed: 'Mixed-use tower', residential: 'Residential tower', tenement: 'Residential block', shop: 'Retail building', duplex: 'Duplex block', market: 'Market building' };
+const PERIMETER_FALLBACK = XD.PERIMETER_NAME;
 const addrCache = new Map(), streetNumbers = new Map();   // streetNumbers: street key -> Map(building key -> house number)
 const bKey = b => Math.round(b.x * 10) + ',' + Math.round(b.z * 10);
 function streetOfBuilding(b) {   // which road (axis, index) the entrance faces, and where along it the building stands
@@ -1390,10 +1399,27 @@ function numberStreet(st) {   // number every building on one named street 1, 2,
   streetNumbers.set(st.key, m);
   return m;
 }
+const outsideOld = (x, z) => Math.abs(x) > CITY_HALF || Math.abs(z) > CITY_HALF;   // true = in the new city (or on the ring road)
+const expSpecCache = new Map();
+function expSpecOf(a) {   // building spec of a new-city address (the very same designBuilding call that draws it)
+  if (!a || !a.cell) return null;
+  const c = a.cell, key = bKey(c); let sp = expSpecCache.get(key);
+  if (!sp) { sp = designBuilding(c.x, c.z, c.w, c.d, c.kind, c.seed, c.face); if (expSpecCache.size > 600) expSpecCache.clear(); expSpecCache.set(key, sp); }
+  return sp;
+}
+const expBuildingNear = (x, z, margin = 2) => expSpecOf(XD.buildingAt(x, z, margin));
 function buildingAddress(b) {
   const key = bKey(b);
   let a = addrCache.get(key);
   if (a) return a;
+  if (outsideOld(b.x, b.z)) {   // new city: number along the named road the building faces (expansion-data.js), 1, 2, 3 ... per street
+    const e = XD.addressOfBuilding(b.x, b.z) || { number: 1, street: PERIMETER_FALLBACK, district: 'Outer Lagos' };
+    const R = rngFrom(Math.imul(Math.round(b.x * 10) + 31, 73856093) ^ Math.imul(Math.round(b.z * 10) + 57, 19349663));
+    const vol = b.w * b.d * b.floors, t = Math.max(0, Math.min(1, vol / 700000));
+    const apartments = Math.max(20, Math.min(500, Math.round((20 + 480 * Math.pow(t, 0.7)) * (0.92 + 0.16 * R()))));
+    a = { district: e.district, street: e.street, number: e.number, kind: b.kind, kindLabel: ADDR_KIND_LABEL[b.kind] || 'Building', floors: b.floors, apartments };
+    addrCache.set(key, a); return a;
+  }
   const st = streetOfBuilding(b);
   const nums = streetNumbers.get(st.key) || numberStreet(st);
   const R = rngFrom(Math.imul(Math.round(b.x * 10) + 31, 73856093) ^ Math.imul(Math.round(b.z * 10) + 57, 19349663));
@@ -1455,7 +1481,7 @@ window.addEventListener('til-player-data-loaded', () => {
 function hideEntrance() { entranceEl.classList.remove('show'); entranceShownKey = null; entranceAddr = null; entranceSel = null; }
 function renderEntrance() {
   const a = entranceAddr, list = availableApartments(a);
-  entranceEl.innerHTML = `<button class="ew-x" type="button" aria-label="Close">✕</button><div class="ew-eyebrow">BUILDING ENTRANCE</div><div class="ew-title">No. ${a.number} ${a.street}</div>
+  entranceEl.innerHTML = `<button class="ew-x" type="button" aria-label="Close">✕</button><div class="ew-eyebrow">BUILDING ENTRANCE</div><div class="ew-title">${a.number} ${a.street}</div>
     <div class="ew-grid"><div><span>District</span><b>${a.district}</b></div><div><span>Building type</span><b>${a.kindLabel}</b></div>
     <div><span>House number</span><b>${a.number}</b></div><div><span>Total apartments</span><b>${a.apartments} (${a.floors} floors)</b></div>
     <div><span>Available to buy</span><b>${list.length}</b></div><div><span>Price per apartment</span><b>${naira(APARTMENT_PRICE)}</b></div></div>
@@ -1490,6 +1516,7 @@ function updateEntranceWindow() {
   const test = b => { if (!b) return; const [ex, ez] = entrancePoint(b, 2), d = Math.hypot(px - ex, pz - ez); if (d < bd) { bd = d; best = b; } };
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) test(infillAt(bi0 + i, bj0 + j));
   for (const b of cityMapSpecs) if (Math.abs(b.x - px) < 260 && Math.abs(b.z - pz) < 260) test(b);
+  if (outsideOld(px, pz)) for (const [ox, oz] of [[0, 0], [0, 14], [0, -14], [14, 0], [-14, 0]]) test(expBuildingNear(px + ox, pz + oz, 14));   // new-city buildings
   if (!best || bd > (entranceShownKey ? ENTRANCE_HIDE : ENTRANCE_SHOW)) {
     if (entranceShownKey) hideEntrance();
     if (!best || bd > ENTRANCE_HIDE) entranceDismissed = null;   // walked away: the window may appear again next time
@@ -1772,7 +1799,7 @@ const tlMastGeo = mergeSimple([
   [new THREE.BoxGeometry(2.9 * TL_SIZE, TL_HOUSE_H + 0.25, 0.25 * TL_SIZE), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0.85 * TL_SIZE)],   // back plate
   [new THREE.BoxGeometry(3.1, 2.0, 1.2), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_ARROW_Y, 0)],                                                   // arrow head
 ]);
-const tlMastMat = mat(0x2d3338, 0.6, 0.3);
+const tlMastMat = mat(0x2d3338, 0.6, 0.3); keepVisible(tlMastMat, { extX: 0.8, extZ: 0.8, key: 'mast' });
 const tlLampGeo = new THREE.CylinderGeometry(TL_LAMP_R, TL_LAMP_R, 0.2, 14); tlLampGeo.rotateX(Math.PI / 2); tlLampGeo.translate(0, 0, -1.0 * TL_SIZE);   // on the driver-facing side
 const tlArrowGeo = (() => {   // flat arrow pointing +x; right-turn arrows are the same shape mirrored by the instance
   const sh = new THREE.Shape(); sh.moveTo(-0.5, -0.15); sh.lineTo(0.05, -0.15); sh.lineTo(0.05, -0.4); sh.lineTo(0.55, 0); sh.lineTo(0.05, 0.4); sh.lineTo(0.05, 0.15); sh.lineTo(-0.5, 0.15); sh.closePath();
@@ -1823,6 +1850,10 @@ function updateTrafficLights() {
   for (const m of tlLampMeshes) tlColour(m, snap);
 }
 
+// ONE set of road-marking dimensions for the whole map (the new city uses the same numbers, see expansion-roads.js)
+const YEL_Y = -0.0125, YEL_W = 0.55, YEL_O = 0.8;      // double yellow centre line: two 0.55 lines, centres +-0.8 from the road axis
+const DASH_W = 0.5, DASH_L = 6, DASH_PERIOD = 14;      // white lane dashes: 6 painted, 8 gap
+const EDGE_W = 0.6, EDGE_O = 24 - 1.1;                  // continuous white edge line 1.1 inside each kerb
 function buildRoads(cx, cz, group, asphaltRecs) {
   const xMin = cx * CHUNK_SIZE, xMax = xMin + CHUNK_SIZE, zMin = cz * CHUNK_SIZE, zMax = zMin + CHUNK_SIZE;
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
@@ -1850,9 +1881,12 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       }
       if (isAve) {
         const [m0, m1] = markSpan(s0, e0, loDead, hiDead), mm = (m0 + m1) / 2, ml = m1 - m0;
-        if (ml > 0.5) yellow.push({ x: gx - 0.42, y: -0.015, z: mm, sx: 0.22, sy: 0.03, sz: ml }, { x: gx + 0.42, y: -0.015, z: mm, sx: 0.22, sy: 0.03, sz: ml });
-        for (let q = Math.ceil((m0 + 2) / 14) * 14; q <= m1 - 2; q += 14)
-          white.push({ x: gx - 12, y: -0.015, z: q, sx: 0.15, sy: 0.03, sz: 4 }, { x: gx + 12, y: -0.015, z: q, sx: 0.15, sy: 0.03, sz: 4 });
+        if (ml > 0.5) {
+          yellow.push({ x: gx - YEL_O, y: YEL_Y, z: mm, sx: YEL_W, sy: 0.03, sz: ml }, { x: gx + YEL_O, y: YEL_Y, z: mm, sx: YEL_W, sy: 0.03, sz: ml });
+          white.push({ x: gx - EDGE_O, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml }, { x: gx + EDGE_O, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml });
+        }
+        for (let q = Math.ceil((m0 + 2) / DASH_PERIOD) * DASH_PERIOD; q <= m1 - DASH_L / 2; q += DASH_PERIOD)
+          white.push({ x: gx - 12, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L }, { x: gx + 12, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
       }
     }
     const fa = furnitureAlong(gx, zMin, zMax, 'x');
@@ -1905,9 +1939,12 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       }
       if (isAve) {
         const [m0, m1] = markSpan(s0, e0, loDead, hiDead), mm = (m0 + m1) / 2, ml = m1 - m0;
-        if (ml > 0.5) yellow.push({ x: mm, y: -0.015, z: gz - 0.42, sx: ml, sy: 0.03, sz: 0.22 }, { x: mm, y: -0.015, z: gz + 0.42, sx: ml, sy: 0.03, sz: 0.22 });
-        for (let q = Math.ceil((m0 + 2) / 14) * 14; q <= m1 - 2; q += 14)
-          white.push({ x: q, y: -0.015, z: gz - 12, sx: 4, sy: 0.03, sz: 0.15 }, { x: q, y: -0.015, z: gz + 12, sx: 4, sy: 0.03, sz: 0.15 });
+        if (ml > 0.5) {
+          yellow.push({ x: mm, y: YEL_Y, z: gz - YEL_O, sx: ml, sy: 0.03, sz: YEL_W }, { x: mm, y: YEL_Y, z: gz + YEL_O, sx: ml, sy: 0.03, sz: YEL_W });
+          white.push({ x: mm, y: -0.015, z: gz - EDGE_O, sx: ml, sy: 0.03, sz: EDGE_W }, { x: mm, y: -0.015, z: gz + EDGE_O, sx: ml, sy: 0.03, sz: EDGE_W });
+        }
+        for (let q = Math.ceil((m0 + 2) / DASH_PERIOD) * DASH_PERIOD; q <= m1 - DASH_L / 2; q += DASH_PERIOD)
+          white.push({ x: q, y: -0.015, z: gz - 12, sx: DASH_L, sy: 0.03, sz: DASH_W }, { x: q, y: -0.015, z: gz + 12, sx: DASH_L, sy: 0.03, sz: DASH_W });
       }
     }
     const fa = furnitureAlong(gz, xMin, xMax, 'z');
@@ -2005,16 +2042,18 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       if (!aE) { pvm.push({ x: ix + (hx + PAVE_C), y: 0.02, z: iz, sx: PAVE_W, sy: 0.12, sz: 2 * hz }); kerb.push({ x: ix + (hx + 0.12), y: 0.05, z: iz, sx: 0.24, sy: 0.18, sz: 2 * hz }); }
       if (tH || tV) {   // the straight road keeps its yellow centre line and white lane dashes unbroken through the junction
         const lo = (tH ? ix : iz) - AVE_HALF - WALK_W, hi = (tH ? ix : iz) + AVE_HALF + WALK_W, c = tH ? iz : ix;
-        for (const o of [-0.42, 0.42]) yellow.push(tH ? { x: ix, y: yB, z: c + o, sx: hi - lo, sy: 0.03, sz: 0.22 } : { x: c + o, y: yB, z: iz, sx: 0.22, sy: 0.03, sz: hi - lo });
-        for (let q = Math.ceil((lo + 2) / 14) * 14; q <= hi - 2; q += 14)
-          for (const o of [-12, 12]) white.push(tH ? { x: q, y: yB, z: c + o, sx: 4, sy: 0.03, sz: 0.15 } : { x: c + o, y: yB, z: q, sx: 0.15, sy: 0.03, sz: 4 });
+        for (const o of [-YEL_O, YEL_O]) yellow.push(tH ? { x: ix, y: YEL_Y, z: c + o, sx: hi - lo, sy: 0.03, sz: YEL_W } : { x: c + o, y: YEL_Y, z: iz, sx: YEL_W, sy: 0.03, sz: hi - lo });
+        for (let q = Math.ceil((lo + 2) / DASH_PERIOD) * DASH_PERIOD; q <= hi - DASH_L / 2; q += DASH_PERIOD)
+          for (const o of [-12, 12]) white.push(tH ? { x: q, y: yB, z: c + o, sx: DASH_L, sy: 0.03, sz: DASH_W } : { x: c + o, y: yB, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
+        for (const [o, closed] of [[-EDGE_O, tH ? !aN : !aW], [EDGE_O, tH ? !aS : !aE]]) if (closed)   // the white edge line only runs along the kerb side where the side road does NOT open
+          white.push(tH ? { x: ix, y: yB, z: c + o, sx: hi - lo, sy: 0.03, sz: EDGE_W } : { x: c + o, y: yB, z: iz, sx: EDGE_W, sy: 0.03, sz: hi - lo });
       }
       if (aN && aS && aW && aE) {   // yellow box junction only on real crossroads
-        const ex = hx - 0.8, ez = hz - 0.8, t = 0.3;
-        yellow.push({ x: ix, y: yB, z: iz - ez, sx: 2 * ex + t, sy: 0.03, sz: t }, { x: ix, y: yB, z: iz + ez, sx: 2 * ex + t, sy: 0.03, sz: t },
-                    { x: ix - ex, y: yB, z: iz, sx: t, sy: 0.03, sz: 2 * ez }, { x: ix + ex, y: yB, z: iz, sx: t, sy: 0.03, sz: 2 * ez });
+        const ex = hx - 0.8, ez = hz - 0.8, t = YEL_W;
+        yellow.push({ x: ix, y: YEL_Y, z: iz - ez, sx: 2 * ex + t, sy: 0.03, sz: t }, { x: ix, y: YEL_Y, z: iz + ez, sx: 2 * ex + t, sy: 0.03, sz: t },
+                    { x: ix - ex, y: YEL_Y, z: iz, sx: t, sy: 0.03, sz: 2 * ez }, { x: ix + ex, y: YEL_Y, z: iz, sx: t, sy: 0.03, sz: 2 * ez });
         const dl = Math.hypot(2 * ex, 2 * ez), da = Math.atan2(ez, ex);
-        yellow.push({ x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: -da }, { x: ix, y: yB, z: iz, sx: dl, sy: 0.03, sz: t, ry: da });
+        yellow.push({ x: ix, y: YEL_Y, z: iz, sx: dl, sy: 0.03, sz: t, ry: -da }, { x: ix, y: YEL_Y, z: iz, sx: dl, sy: 0.03, sz: t, ry: da });
       }
       // Traffic lights: only where 3+ roads meet. One mast per approach on the right-hand kerb beside the zebra, arm over the approaching lanes.
       if (nOpen >= 3) {
@@ -2071,7 +2110,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(shelterSides, UNIT_BOX, shelterGlassMat, group);
   batch(shelterBenches, UNIT_BOX, shelterBenchMat, group);
   batch(shelterFrames, UNIT_BOX, shelterFrameMat, group);
-  batch(busSignPoles, busSignPoleGeo, shelterFrameMat, group);
+  batch(busSignPoles, busSignPoleGeo, busSignPoleMat, group);
   batch(busSignDiscs, busSignDiscGeo, busSignDiscMat, group);
   batch(busSignFaces, UNIT_PLANE_XY, busSignFaceMat, group, false, 3);
   batch(busLaneMarks, UNIT_PLANE_XZ, busLaneMarkMat, group, false, 3);
@@ -2876,7 +2915,7 @@ const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC', 'IN-CAR VIEW'];
 function camLabel(m = cameraMode) { return m === 1 && activeVehicle ? 'DRIVER VIEW' : modes[m]; }
 function setCameraMode(m) {
   cameraMode = m;
-  camera.near = (m === 1 || m === 3) ? 0.3 : 1.0; camera.updateProjectionMatrix();
+  camera.near = nearFor(m, cameraDistance); camera.updateProjectionMatrix();
   if ((m === 1 || m === 3) && activeVehicle) { lookAngle = player.rotation.y + Math.PI; lookPitch = 0.12; }   // start looking level, along the car
   const sm = document.querySelector('#cameraBtn small');
   if (sm) sm.textContent = camLabel(m);
@@ -3404,6 +3443,7 @@ const walletKobo = () => { const w = window.tilPlayerData?.wallet; return Number
 const dealerBalance = () => walletKobo() / 100;
 const dealerQty = v => Math.max(0, Number(v.total_stock) - Number(v.sold_count || 0));
 function dealerStreetName(shop) {   // the road the showroom's front entrance faces (same naming as building addresses)
+  if (shop.newCity) { const a = XD.buildingAt(shop.x, shop.z, 6); if (a) return a.number + ' ' + a.street; }
   const part = Math.floor(shop.x / ROAD_SPACING) + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0;
   return streetName('z', Math.floor(shop.z / ROAD_SPACING), part);
 }
@@ -3611,8 +3651,9 @@ function updateCamera() {
   if (!!activeVehicle !== carUiOn) syncCarUi();
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
   const requiredFar = Math.max(LOAD_RADIUS * 1.05, cameraDistance + LOAD_RADIUS * 1.15);
-  if (Math.abs(camera.far - requiredFar) > 1) {
-    camera.far = requiredFar;
+  const wantNear = nearFor(cameraMode, cameraDistance);
+  if (Math.abs(camera.far - requiredFar) > 1 || Math.abs(camera.near - wantNear) > 0.05) {
+    camera.far = requiredFar; camera.near = wantNear;
     camera.updateProjectionMatrix();
   }
   if (scene.fog) scene.fog.far = Math.max(FOG_FAR, cameraDistance + LOAD_RADIUS * 1.15);
@@ -3917,7 +3958,12 @@ function navFree(x, z) {   // a walkable point: if (x,z) is inside a building, u
   if (!collidesWithBuilding(x, z)) return [x, z];
   const s = navSnap(x, z); return [s.x, s.z];
 }
-const navStreet = (x, z) => { const s = navSnap(x, z); return streetName(s.axis, s.i); };
+const navStreet = (x, z) => { const s = navSnap(x, z), along = s.axis === 'x' ? s.z : s.x; return streetName(s.axis, s.i, Math.floor(along / ROAD_SPACING) + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0); };
+function streetAtPoint(x, z) {   // name of the road beside any point of the map
+  if (!outsideOld(x, z)) return navStreet(x, z);
+  if (Math.abs(Math.max(Math.abs(x), Math.abs(z)) - 5350) < 60) return XD.PERIMETER_NAME;
+  return EXP.streetAt(x, z) || nearestDistrictFor(x, z)[0];
+}
 const NAV_DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 
 // ---- junction graph: 49 x 49 junctions, an edge for every road stretch that is fully open (closed roads and dead-end stubs lead nowhere) ----
@@ -3969,6 +4015,7 @@ function navFinish(pts, names, dest) {
   for (let k = 0; k < names.length; k++) {
     if (!names[k]) continue;
     const x0 = pts[k][0], z0 = pts[k][1], x1 = pts[k + 1][0], z1 = pts[k + 1][1], vertical = Math.abs(x1 - x0) < 0.5;
+    if ((!vertical && Math.abs(z1 - z0) > 0.5) || Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x1), Math.abs(z1)) > 5250) continue;   // bus stops exist only on straight old-city legs
     const lo = vertical ? Math.min(z0, z1) : Math.min(x0, x1), hi = vertical ? Math.max(z0, z1) : Math.max(x0, x1), line = Math.round((vertical ? x0 : z0) / ROAD_SPACING);
     for (let m = Math.ceil((lo - ROAD_SPACING / 2) / NAV_BUS_SPACING), e = Math.floor((hi - ROAD_SPACING / 2) / NAV_BUS_SPACING); m <= e; m++) {
       const q = m * NAV_BUS_SPACING + ROAD_SPACING / 2;
@@ -4017,7 +4064,13 @@ function navRoute(from, dest, A, B, la, lb, D) {
   add(dest.x, dest.z, null);
   return navFinish(pts, names, dest);
 }
+let worldGraph = null;
+const getWorldGraph = () => worldGraph || (worldGraph = createWorldGraph({ open: segOpen, arm: armOpen, live: roadLive, name: (axis, i, q) => streetName(axis, i, Math.floor(q / ROAD_SPACING) + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0) }));
 function navMakePath(from, dest) {
+  if (outsideOld(from[0], from[1]) || outsideOld(dest.x, dest.z)) {   // a trip that touches the new city: route over the whole-map road graph
+    const r = getWorldGraph().route(from, dest, (x, z) => navSnaps(x, z).slice(0, 3).map(A => ({ x: A.x, z: A.z, axis: A.axis, i: A.i, ends: navLoc(A).ends })), (x, z) => Math.abs(x) <= 5200 && Math.abs(z) <= 5200);
+    return r ? navFinish(r.pts, r.names, dest) : null;
+  }
   const sa = navSnaps(from[0], from[1]).slice(0, 3), sb = navSnaps(dest.x, dest.z).slice(0, 3), lbs = sb.map(navLoc);
   let best = null;
   for (const A of sa) {
@@ -4228,7 +4281,7 @@ function transitWalk(ax, az, bx, bz) {                       // exact road walk 
   return r;
 }
 function navTransitPlan(fx, fz, dest, onboard) {
-  if (!busSystem.ready) return null;
+  if (!busSystem.ready || outsideOld(fx, fz) || outsideOld(dest.x, dest.z)) return null;   // the BRT buses run in the old city only
   const lines = busSystem.transitLines();
   if (!transitNet || transitNet.lines !== lines) transitNet = TR.makeNetwork(lines);
   const t0 = LT.nowSec();
@@ -4759,6 +4812,7 @@ function mapPick(wx, wz) {
   const r = infillAt(Math.floor(wx / ROAD_SPACING), Math.floor(wz / ROAD_SPACING));
   if (r && inside(r)) return { b: r };
   for (const b of cityMapSpecs) if (inside(b)) return { b };
+  if (outsideOld(wx, wz)) { const e = expBuildingNear(wx, wz, 0); if (e) return { b: e }; }   // new-city buildings
   return null;
 }
 function mapShowCard(hit) {
@@ -4770,21 +4824,21 @@ function mapShowCard(hit) {
     const b = hit.b, bi = Math.floor(b.x / ROAD_SPACING), bj = Math.floor(b.z / ROAD_SPACING), p = FACADE_PRESETS[b.preset];
     title.textContent = MAP_KIND_LABEL[b.kind] || 'Building';
     const ad = buildingAddress(b);
-    body.innerHTML = `<p><b>No. ${ad.number}</b> ${ad.street}</p><p>${ad.district} · ${ad.apartments} apartments · ${naira(APARTMENT_PRICE)} each</p>
+    body.innerHTML = `<p><b>${ad.number}</b> ${ad.street}</p><p>${ad.district} · ${ad.apartments} apartments · ${naira(APARTMENT_PRICE)} each</p>
       <p><b>${b.floors}</b> floors · <b>${Math.round(b.h)}</b> m tall${b.tiers.length > 1 ? ' · ' + b.tiers.length + ' stepped tiers' : ''}</p>
       <p>Footprint ${Math.round(b.w + 4)} × ${Math.round(b.d + 4)} m</p>
       <p>${p.glassy ? 'Glass tower' : 'Solid facade'} · ${MAP_FACADE_LABEL[p.style]}</p>
       <p>Entrance on the ${MAP_FACE_NAME[b.door.face]} side</p>
-      <p>Block of ${streetName('x', bi)}, ${streetName('x', bi + 1)}, ${streetName('z', bj)} and ${streetName('z', bj + 1)}</p>`;
+      ${outsideOld(b.x, b.z) ? `<p>House ${ad.number} of ${XD.streetHouseCount(XD.addressOfBuilding(b.x, b.z).k, XD.addressOfBuilding(b.x, b.z).part)} on ${ad.street}</p>` : `<p>Block of ${streetName('x', bi)}, ${streetName('x', bi + 1)}, ${streetName('z', bj)} and ${streetName('z', bj + 1)}</p>`}`;
     mapCardEl._go = [b.x, b.z, Math.max(mapView.scale, 0.9)];
     const dd = b.door, hw = (b.w + 4) / 2, hd = (b.d + 4) / 2, lo = 9;   // a point just outside the entrance
     const dp = dd.face === 0 ? [b.x + dd.off, b.z + hd + lo] : dd.face === 1 ? [b.x - dd.off, b.z - hd - lo] : dd.face === 2 ? [b.x + hw + lo, b.z - dd.off] : [b.x - hw - lo, b.z + dd.off];
     const door = entrancePoint(b, -2);   // the entrance door itself (in the wall): the closest bus shelter is measured from here
-    mapSelDest = { name: title.textContent + ' on ' + navStreet(dp[0], dp[1]), x: dp[0], z: dp[1], ref: { x: door[0], z: door[1] } };
+    mapSelDest = { name: ad.number + ' ' + ad.street, x: dp[0], z: dp[1], ref: { x: door[0], z: door[1] } };
   } else if (hit.f) {
     const f = hit.f;
     title.textContent = f.label || MAP_FACILITY_LABEL[f.type];
-    body.innerHTML = `<p>${MAP_FACILITY_LABEL[f.type] || f.type} · ${Math.round(f.w)} × ${Math.round(f.d)} m</p><p>Near ${mapNearestDistrict(f.x, f.z)}</p>${f.type === 'dealer' ? '<p>Shared citywide vehicle stock · Browse and purchase at the showroom</p>' : ''}`;
+    body.innerHTML = `<p>${MAP_FACILITY_LABEL[f.type] || f.type} · ${Math.round(f.w)} × ${Math.round(f.d)} m</p><p>On ${streetAtPoint(f.x, f.z)} · near ${outsideOld(f.x, f.z) ? (EXP.districtAt(f.x, f.z) || 'Outer Lagos') : mapNearestDistrict(f.x, f.z)}</p>${f.type === 'dealer' ? '<p>Shared citywide vehicle stock · Browse and purchase at the showroom</p>' : ''}`;
     mapCardEl._go = [f.x, f.z, Math.max(mapView.scale, 1.2)];
     const fp = navFree(f.x, f.z); mapSelDest = { name: title.textContent, x: fp[0], z: fp[1] };
   } else if (hit.s) {                                           // a search result (district, facility or street)
@@ -4794,11 +4848,13 @@ function mapShowCard(hit) {
     mapCardEl._go = [sx, sz, it.s];
     mapSelDest = { name: it.name, x: sp[0], z: sp[1] };
   } else if (hit.pin) {                                         // a tap on open ground / a road: dropped pin
-    const pp = navFree(hit.pin[0], hit.pin[1]);
+    const pp = navFree(hit.pin[0], hit.pin[1]), wet = outsideOld(hit.pin[0], hit.pin[1]) && EXP.isWater(hit.pin[0], hit.pin[1]);
+    const nb = outsideOld(pp[0], pp[1]) ? XD.buildingAt(pp[0], pp[1], 40) : null, near = nb ? nb.number + ' ' + nb.street : streetAtPoint(pp[0], pp[1]);   // nearest address
+    const area = outsideOld(pp[0], pp[1]) ? (EXP.districtAt(pp[0], pp[1]) || 'Outer Lagos') : mapNearestDistrict(pp[0], pp[1]) + ' area';
     title.textContent = 'Dropped pin';
-    body.innerHTML = `<p>Near ${navStreet(pp[0], pp[1])}</p><p>${mapNearestDistrict(pp[0], pp[1])} area</p>`;
+    body.innerHTML = `<p>Near ${near}</p><p>${area}${wet ? ' · on the water: directions lead to the nearest shore' : ''}</p>`;
     mapCardEl._go = [pp[0], pp[1], Math.max(mapView.scale, 0.9)];
-    mapSelDest = { name: 'Dropped pin near ' + navStreet(pp[0], pp[1]), x: pp[0], z: pp[1] };
+    mapSelDest = { name: 'Dropped pin near ' + near, x: pp[0], z: pp[1] };
   }
   mapCardEl.style.display = 'block';
 }
@@ -4819,7 +4875,7 @@ function mapSearchBuild() {
   for (const f of cityMapFacilities) if (f.label) mapSearchIndex.push({ type: 'place', name: f.label, alias: f.type === 'dealer' ? 'car dealership grand garage cars vehicle dealer' : '', sub: MAP_FACILITY_LABEL[f.type] || 'Place', x: f.x, z: f.z, s: 1.4 });
   mapSearchIndex.push({ type: 'place', name: 'Lagos Lagoon', alias: 'river water creek sea waterfront', sub: 'Lagoon · river', x: 610, z: 930, s: 0.4 });
   for (const p of EXP.places()) mapSearchIndex.push({ type: 'place', ...p });
-  for (const st of EXP.streetIndex()) mapSearchIndex.push({ type: 'place', name: st.name, sub: st.hwy ? 'Expressway \u00b7 New Lagos' : 'Street \u00b7 New Lagos', x: st.x, z: st.z, s: st.hwy ? 0.12 : 0.6 });
+  for (const st of XD.allStreets()) mapSearchIndex.push({ type: 'nstreet', name: st.name, sub: st.t === 'R' ? 'Ring road' : st.hwy ? 'Expressway \u00b7 New Lagos' : 'Street \u00b7 New Lagos', rec: st });   // every named street of the new city (all of its stretches)
   mapSearchIndex.push({ type: 'place', name: 'Lagoon Beach', alias: 'sand shore waterfront river', sub: 'Beach', x: 590, z: 805, s: 0.9 });
   for (const axis of ['x', 'z']) for (let idx = -24; idx <= 24; idx++) for (let part = 0; part < 2; part++)
     mapSearchIndex.push({ type: 'street', name: streetName(axis, idx, part), sub: 'Street', axis, idx, part });
@@ -4842,7 +4898,12 @@ function mapStreetCentre(it) {   // the point on that named street nearest to th
   const lo = (it.part === 0 ? -BLOCK_N : STREET_SPLIT_BLOCKS - BLOCK_N) * ROAD_SPACING, hi = (it.part === 0 ? STREET_SPLIT_BLOCKS - BLOCK_N : BLOCK_N) * ROAD_SPACING;
   return it.axis === 'x' ? [it.idx * ROAD_SPACING, Math.max(lo, Math.min(hi, mapView.cz))] : [Math.max(lo, Math.min(hi, mapView.cx)), it.idx * ROAD_SPACING];
 }
-const mapSearchDist = it => { const [x, z] = it.type === 'street' ? mapStreetCentre(it) : [it.x, it.z]; return Math.hypot(x - mapView.cx, z - mapView.cz); };
+function nStreetCentre(rec) {   // the point on that new-city street nearest to the middle of the map view
+  let best = rec.anchors[0], bd = Infinity;
+  for (const a of rec.anchors) { const d = Math.hypot(a[0] - mapView.cx, a[1] - mapView.cz); if (d < bd) { bd = d; best = a; } }
+  return best;
+}
+const mapSearchDist = it => { const [x, z] = it.type === 'street' ? mapStreetCentre(it) : it.type === 'nstreet' ? nStreetCentre(it.rec) : [it.x, it.z]; return Math.hypot(x - mapView.cx, z - mapView.cz); };
 function buildingFromKey(key) {
   const [x, z] = key.split(',').map(v => +v / 10);
   const b = infillAt(Math.floor(x / ROAD_SPACING), Math.floor(z / ROAD_SPACING));
@@ -4856,8 +4917,8 @@ function mapSearchItems(q) {
   const out = [], seen = new Set(), push = it => { const k = it.name + '|' + it.sub; if (!seen.has(k)) { seen.add(k); out.push(it); } };
   const ranked = (items, ts) => items.map(it => [mapSearchMatch(it, ts), it]).filter(e => e[0] !== null).sort((a, b) => a[0] - b[0] || mapSearchDist(a[1]) - mapSearchDist(b[1]));
   if (numTok) {   // an address: a house number plus the start of a street name (or just a number: nearest streets)
-    const streets = mapSearchIndex.filter(it => it.type === 'street');
-    const hits = words.length ? ranked(streets, words).slice(0, 5).map(e => e[1]) : streets.filter(it => { const c = mapStreetCentre(it); return Math.abs((it.axis === 'x' ? c[0] : c[1]) - (it.axis === 'x' ? mapView.cx : mapView.cz)) < ROAD_SPACING * 3; }).sort((a, b) => mapSearchDist(a) - mapSearchDist(b)).slice(0, 5);
+    const streets = mapSearchIndex.filter(it => it.type === 'street' || (words.length && it.type === 'nstreet' && it.rec.numbered));
+    const hits = words.length ? ranked(streets, words).slice(0, 5).map(e => e[1]) : streets.filter(it => it.type === 'street').filter(it => { const c = mapStreetCentre(it); return Math.abs((it.axis === 'x' ? c[0] : c[1]) - (it.axis === 'x' ? mapView.cx : mapView.cz)) < ROAD_SPACING * 3; }).sort((a, b) => mapSearchDist(a) - mapSearchDist(b)).slice(0, 5);
     for (const st of hits) push({ type: 'addr', name: `${+numTok} ${st.name}`, sub: 'Address', st, n: +numTok });
   }
   if (words.length) {
@@ -4877,6 +4938,23 @@ function mapSearchItems(q) {
 function mapGoSearch(it) {
   if (it.type === 'hint') { mapSearchEl.value = it.name; mapSearchEl.dispatchEvent(new Event('input')); return; }
   mapResultsEl.style.display = 'none'; mapSearchEl.blur();
+  if (it.type === 'addr' && it.st.type === 'nstreet') {   // an address in the new city
+    const rec = it.st.rec, hit = XD.buildingByNumber(rec.idx, rec.hwy ? 0 : rec.part, it.n);
+    mapSearchEl.value = it.name;
+    const sp = hit && expSpecOf(XD.buildingAt(hit.x, hit.z, 0.5));
+    if (sp) { mapFlyTo(sp.x, sp.z, 1.0); mapShowCard({ b: sp }); return; }
+    const c = nStreetCentre(rec), cnt = XD.streetHouseCount(rec.idx, rec.hwy ? 0 : rec.part);
+    mapFlyTo(hit ? hit.x : c[0], hit ? hit.z : c[1], hit ? 1.0 : 0.5);
+    mapShowCard({ s: { name: hit ? it.name : rec.name, sub: hit ? 'Grand Garage showroom' : cnt ? `No. ${it.n} does not exist. This street has house numbers 1 to ${cnt}.` : 'No buildings on this street', x: hit ? hit.x : c[0], z: hit ? hit.z : c[1], s: hit ? 1.0 : 0.5 } });
+    return;
+  }
+  if (it.type === 'nstreet') {
+    const rec = it.rec, c = nStreetCentre(rec); mapSearchEl.value = it.name;
+    const cnt = rec.numbered ? XD.streetHouseCount(rec.idx, rec.hwy ? 0 : rec.part) : 0;
+    mapFlyTo(c[0], c[1], rec.hwy || rec.t === 'R' ? 0.3 : 0.5);
+    mapShowCard({ s: { name: it.name, sub: cnt ? `${it.sub} · house numbers 1 to ${cnt}` : it.sub, x: c[0], z: c[1], s: 0.5 } });
+    return;
+  }
   if (it.type === 'addr') {
     const st = { axis: it.st.axis, idx: it.st.idx, part: it.st.part, key: it.st.axis + it.st.idx + ':' + it.st.part };
     const nums = streetNumbers.get(st.key) || numberStreet(st);
@@ -4905,7 +4983,7 @@ mapSearchEl.addEventListener('input', () => {
   const items = mapSearchItems(mapSearchEl.value);
   mapResultsEl.innerHTML = '';
   items.forEach(it => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `${it.name}<small>${it.sub}</small>`; b.addEventListener('click', () => mapGoSearch(it)); mapResultsEl.appendChild(b); });
-  if (!items.length && mapSearchEl.value.trim()) { const d = document.createElement('div'); d.style.cssText = 'padding:10px 14px;color:#5f6368;font-size:13px'; d.textContent = 'No places or addresses found. Try a street, district, car dealership, sports centre or "11 Allen Avenue".'; mapResultsEl.appendChild(d); }
+  if (!items.length && mapSearchEl.value.trim()) { const d = document.createElement('div'); d.style.cssText = 'padding:10px 14px;color:#5f6368;font-size:13px'; d.textContent = 'No places or addresses found. Try a street, district, car dealership, sports centre or an address such as "1 Allen Avenue".'; mapResultsEl.appendChild(d); }
   mapResultsEl.style.display = items.length || mapSearchEl.value.trim() ? 'block' : 'none';
 });
 mapSearchEl.addEventListener('keydown', e => {
@@ -4951,7 +5029,7 @@ const mapPointerEnd = e => {
   mapPtrs.delete(e.pointerId); cityMapCanvas.classList.remove('grabbing');
   if (mapGesture && mapGesture.type === 'pan' && e.type === 'pointerup' && mapGesture.moved < 6 && performance.now() - mapGesture.t0 < 600)
   { const wx = mapView.cx + (p.x - mapW / 2) / mapView.scale, wz = mapView.cz + (p.y - mapH / 2) / mapView.scale;
-    mapShowCard(mapPick(wx, wz) || (Math.abs(wx) < WORLD_LIM && Math.abs(wz) < WORLD_LIM && !EXP.isWater(wx, wz) ? { pin: [wx, wz] } : null)); }
+    mapShowCard(mapPick(wx, wz) || (Math.abs(wx) < WORLD_LIM && Math.abs(wz) < WORLD_LIM ? { pin: [wx, wz] } : null)); }   // a pin can be dropped anywhere on the map
   const rest = [...mapPtrs.values()];
   mapGesture = rest.length === 1 ? { type: 'pan', x0: rest[0].x, y0: rest[0].y, cx0: mapView.cx, cz0: mapView.cz, moved: 99, t0: 0 } : null;
 };
@@ -5092,7 +5170,7 @@ if (DEBUG) {
 const clockEl = document.querySelector('#clock'), districtEl = document.querySelector('.stat-row b');
 let uiUpdateElapsed = 1, fpsSampleTime = 0, fpsFrames = 0, slowSamples = 0, fastSamples = 0;
 const clock = new THREE.Clock();
-const applyResolution = () => renderer.setPixelRatio(MAX_DPR * renderScale);   // also resizes the buffer
+const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); updatePixelK(camera, renderer); };   // also resizes the buffer
 
 function animate() {
   requestAnimationFrame(animate);
@@ -5648,5 +5726,6 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(MAX_DPR * renderScale);
   renderer.setSize(innerWidth, innerHeight);
+  updatePixelK(camera, renderer);
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) clock.getDelta(); });

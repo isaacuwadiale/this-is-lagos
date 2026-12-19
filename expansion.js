@@ -2,6 +2,7 @@
 // Streams exactly like the old city: a chunk is built only when you are near it and freed when you leave. Nothing is downloaded, nothing is kept for the whole map.
 import * as THREE from 'three';
 import * as D from './expansion-data.js';
+import { keepVisible, keepVisibleLat, mipmapped } from './render-fixes.js';   // anti-flicker (thin paint / poles / sign textures)
 import { MB, rgb, tint, makeFacadeTextures, makeWaterTexture, makeSignAtlas, signCellGeo, SIGN_CELLS, nameTexture, boxBase, makeTreeGeos, FACADE_COUNT } from './expansion-gfx.js';
 import { buildRoads, ASPH, WHITE, YEL } from './expansion-roads.js';
 import { emitLot } from './expansion-lots.js';
@@ -19,7 +20,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const facadeTex = makeFacadeTextures(IS_MOBILE), waterTex = makeWaterTexture(), signAtlas = makeSignAtlas();
   const vcStd = (o = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, ...o });
   const roadMat = vcStd({ roughness: 0.85 }); roadMat.polygonOffset = true; roadMat.polygonOffsetFactor = -1; roadMat.polygonOffsetUnits = -1;
-  const paintMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const paintMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }); paintMat.userData.lat = true; keepVisibleLat(paintMat);   // painted lines never get thinner than ~1.6 screen pixels
   const groundMat = vcStd({ roughness: 0.95 }); groundMat.polygonOffset = true; groundMat.polygonOffsetFactor = 2; groundMat.polygonOffsetUnits = 2;
   const patchMat = vcStd({ roughness: 0.95 }); patchMat.polygonOffset = true; patchMat.polygonOffsetFactor = 1; patchMat.polygonOffsetUnits = 1;
   const solidMat = vcStd({ roughness: 0.82 });
@@ -36,12 +37,14 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const waterMat = new THREE.MeshStandardMaterial({ map: waterTex, vertexColors: true, roughness: 0.12, metalness: 0.08, transparent: true, opacity: 0.9 });
   const seaMat = new THREE.MeshStandardMaterial({ map: waterTex, color: 0x4b8fa8, roughness: 0.14, metalness: 0.1, transparent: true, opacity: 0.94 });
   const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9c797, roughness: 1 });
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 }); keepVisible(poleMat, { key: 'xpole' });
+  const busPoleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 }); keepVisible(busPoleMat, { extX: 0.28, extZ: 0.28, key: 'xbus' });   // the 0.28-wide bar under the round bus-stop sign
   const headBodyMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.7 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const lampDiscGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24); lampDiscGeo.rotateX(Math.PI / 2); lampDiscGeo.translate(0, 0.5, 0);   // round signal lamp
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xcfcab0 });
-  const signMat = new THREE.MeshBasicMaterial({ map: signAtlas, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
+  mipmapped(signAtlas);   // mip-mapped atlas: lettering stays calm at a distance
+  const signMat = new THREE.MeshBasicMaterial({ map: signAtlas, alphaTest: 0.4, side: THREE.DoubleSide });   // cut-out, not blended: blended signs were re-sorted every frame and popped
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
   // ---- old-city bus stop parts: glass, round BUS STOP sign, BUS road legend
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.1, transparent: true, opacity: IS_MOBILE ? 0.42 : 0.3, depthWrite: false });
@@ -165,7 +168,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     st.A.quad([a[0], Y, a[1]], [b[0], Y, b[1]], [c[0], Y, c[1]], [d[0], Y, d[1]], [0, 1, 0], ASPH);
     const west = (z) => (z === ln.z0 ? a[0] : d[0]), east = (z) => (z === ln.z0 ? b[0] : c[0]), zm = (ln.z0 + ln.z1) / 2;
     const wx = (west(ln.z0) + west(ln.z1)) / 2, ex = (east(ln.z0) + east(ln.z1)) / 2;
-    const stripe = (xa, xb, zc, w, col) => st.P.quad([xa, 0.13, zc - w / 2], [xb, 0.13, zc - w / 2], [xb, 0.13, zc + w / 2], [xa, 0.13, zc + w / 2], [0, 1, 0], col);
+    const stripe = (xa, xb, zc, w, col) => st.P.quad([xa, 0.13, zc - w / 2], [xb, 0.13, zc - w / 2], [xb, 0.13, zc + w / 2], [xa, 0.13, zc + w / 2], [0, 1, 0], col, null, [[0, -1, w / 2], [0, -1, w / 2], [0, 1, w / 2], [0, 1, w / 2]]);
     for (let x = wx + 12; x + 8 < ex - 8; x += 16) stripe(x, x + 8, zm, 0.55, YEL);
     stripe(wx + 6, ex - 6, ln.z0 + 1.2, 0.5, WHITE); stripe(wx + 6, ex - 6, ln.z1 - 1.2, 0.5, WHITE);
   }
@@ -355,7 +358,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       inst(BOXB, poleMat, recs.map(r => ({ x: r.x, y: 0, z: r.z, sx: 0.5, sy: r.y - 3, sz: 0.5 })), group);
     }
     if (palmGeos) { inst(palmGeos[0], treeMat, I.palmOld0, group, true); inst(palmGeos[1], treeMat, I.palmOld1, group, true); }
-    inst(busPoleGeo, poleMat, I.busPole, group); inst(busDiscGeo, busDiscMat, I.busDisc, group); inst(boardGeo, busFaceMat, I.busFace, group); inst(planeXZ, busMarkMat, I.busMark, group);
+    inst(busPoleGeo, busPoleMat, I.busPole, group); inst(busDiscGeo, busDiscMat, I.busDisc, group); inst(boardGeo, busFaceMat, I.busFace, group); inst(planeXZ, busMarkMat, I.busMark, group);
     inst(treeGeos.broad, treeMat, I.tree, group, true); inst(treeGeos.palm, treeMat, I.palm, group, true); inst(treeGeos.bush, treeMat, I.bush, group, true);
     treeGeos.flowers.forEach((g, k) => inst(g, treeMat, I.flower[k], group, true)); treeGeos.bloom.forEach((g, k) => inst(g, treeMat, I.bloom[k], group, true));
     for (const b of st.boards) {
