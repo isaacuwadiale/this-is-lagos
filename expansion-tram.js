@@ -39,7 +39,18 @@ export function buildTram(st, net) {
     for (let q = 0; q < us.length - 1; q++) { const a = us[q], b = us[q + 1]; if (inZone((a + b) / 2)) continue; const ya = hB(a) + elev(a), yb = hB(b) + elev(b); A.quad(pt(a, -T.BALLAST, ya), pt(b, -T.BALLAST, yb), pt(b, T.BALLAST, yb), pt(a, T.BALLAST, ya), [0, 1, 0], BALLAST); }
     // sleepers every 4 units (not on the ramps / crossings), then 4 rails (their ends ramp down into the crossing, where only the flat top strip remains)
     for (let u = Math.ceil(u0 / 4) * 4; u < u1; u += 4) { if (ramp(u) > 0) continue; const y = YS + elev(u); for (const o of [-T.TRACK, T.TRACK]) P.quad(pt(u - 0.5, o - 4.2, y), pt(u + 0.5, o - 4.2, y), pt(u + 0.5, o + 4.2, y), pt(u - 0.5, o + 4.2, y), [0, 1, 0], SLEEP); }
-    for (const o of [-T.TRACK - 2.2, -T.TRACK + 2.2, T.TRACK - 2.2, T.TRACK + 2.2]) for (let q = 0; q < us.length - 1; q++) { const a = us[q], b = us[q + 1], flat = inZone((a + b) / 2), w = flat ? 0.55 : 0.35, ya = hR(a) + elev(a), yb = hR(b) + elev(b); P.quad(pt(a, o - w, ya), pt(b, o - w, yb), pt(b, o + w, yb), pt(a, o + w, ya), [0, 1, 0], RAIL); }
+    // v56: rails are real 3D profiles (a head on a web), the same size everywhere incl. the crossings, half as wide as the old flat strip
+    const rail3d = (a, b, o, hw, y0, y1) => {
+      const ya = elev(a), yb = elev(b), p = (u, s, y) => pt(u, o + s * hw, y);
+      S.quad(p(a, -1, y1 + ya), p(b, -1, y1 + yb), p(b, 1, y1 + yb), p(a, 1, y1 + ya), [0, 1, 0], RAIL);                       // top
+      S.quad(p(a, -1, y0 + ya), p(b, -1, y0 + yb), p(b, -1, y1 + yb), p(a, -1, y1 + ya), [-nx, 0, -nz], RAIL);                // side -n
+      S.quad(p(a, 1, y0 + ya), p(b, 1, y0 + yb), p(b, 1, y1 + yb), p(a, 1, y1 + ya), [nx, 0, nz], RAIL);                      // side +n
+    };
+    for (const o of [-T.TRACK - 2.2, -T.TRACK + 2.2, T.TRACK - 2.2, T.TRACK + 2.2]) for (let q = 0; q < us.length - 1; q++) {
+      const a = us[q], b = us[q + 1];
+      rail3d(a, b, o, 0.07, FB, FB + 0.2);          // web
+      rail3d(a, b, o, 0.18, FB + 0.2, FB + 0.32);   // head
+    }
     // overhead line: poles between the two tracks every 60 units, an arm over each track, and a contact wire per track.
     // At a crossing there is NO pole in the road: one pole stands on each side of it, just outside the carriageway.
     {
