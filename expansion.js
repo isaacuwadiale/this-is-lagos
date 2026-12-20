@@ -40,6 +40,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const seaMat = new THREE.MeshStandardMaterial({ map: waterTex, color: 0x4b8fa8, roughness: 0.14, metalness: 0.1, transparent: true, opacity: 0.94 });
   const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9c797, roughness: 1 });
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 }); keepVisible(poleMat, { key: 'xpole' });
+  const wireMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.7, metalness: 0.2 }); keepVisible(wireMat, { key: 'xwire' });   // tram overhead cable: black
   const busPoleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 }); keepVisible(busPoleMat, { extX: 0.28, extZ: 0.28, key: 'xbus' });   // the 0.28-wide bar under the round bus-stop sign
   const headBodyMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.7 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
@@ -256,7 +257,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
       colliders: [], sig: [], xs: [], boards: [], poleRecs: [],
-      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], flower: [[], [], [], [], [], []], bloom: [[], [], [], []], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
+      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], wire: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], flower: [[], [], [], [], [], []], bloom: [[], [], [], []], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
     st.inst.pole = st.poleRecs;
     entry.exp = st; states.set(k, st); collGrid.set(k, st.colliders);
     let net = null;
@@ -468,7 +469,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
     const I = st.inst;
-    inst(BOXB, poleMat, I.pole, group); inst(BOXB, poleMat, I.arm, group); inst(BOXB, lampHeadMat, I.head, group); inst(BOXB, poleMat, I.beam, group); inst(BOXB, headBodyMat, I.hanger, group);
+    inst(BOXB, poleMat, I.pole, group); inst(BOXB, poleMat, I.arm, group); inst(BOXB, lampHeadMat, I.head, group); inst(BOXB, poleMat, I.beam, group); inst(BOXB, wireMat, I.wire, group); inst(BOXB, headBodyMat, I.hanger, group);
     inst(BOXB, headBodyMat, I.sigHead, group);
     for (let i = 0; i < I.sigLamp.length; i++) { const r = I.sigLamp[i], q = r.q; if (r.fixed) continue; if (r.grp === -1) { const c = q === 2 ? GRN_ON : q === 0 ? RED_OFF : YEL_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } else { const c = q === 0 ? RED_ON : q === 1 ? YEL_OFF : GRN_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } }
     st.lampMesh = inst(lampDiscGeo, lampMat, I.sigLamp, group, true);

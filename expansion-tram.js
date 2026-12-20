@@ -7,7 +7,7 @@ import { MB } from './expansion-gfx.js';
 import { SIGN_CELLS } from './expansion-gfx.js';
 import { orientedBox } from './expansion-roads.js';
 
-const T = D.TRAM, BALLAST = [0.43, 0.41, 0.38], SLEEP = [0.3, 0.26, 0.22], RAIL = [0.72, 0.74, 0.76], PLAT = [0.78, 0.78, 0.76], YEL = [0.95, 0.78, 0.2], RED = [0.85, 0.15, 0.12];
+const T = D.TRAM, BALLAST = [0.43, 0.41, 0.38], SLEEP = [0.3, 0.26, 0.22], RAIL = [0.02, 0.02, 0.02], PLAT = [0.78, 0.78, 0.76], YEL = [0.95, 0.78, 0.2], RED = [0.85, 0.15, 0.12];
 const YB = 0.36, YS = 0.4, YR = 0.5, FB = 0.06, FR = 0.14, RMP = 3;   // ballast / sleeper / rail heights; FB / FR = level with the road at a crossing; RMP = length of the ramp down to it
 const col3 = h => new THREE.Color(h).toArray();
 export const XC = { RED_ON: col3(0xff2a1a), RED_OFF: col3(0x3a0c08), GRN_ON: col3(0x27e870), GRN_OFF: col3(0x06301a), BLU_ON: col3(0x2f8dff), BLU_OFF: col3(0x0a1a3c) };
@@ -53,10 +53,16 @@ export function buildTram(st, net) {
         const ry = Math.atan2(-nz, nx);
         inst.arm.push({ x: px, y: y + 12, z: pz, ry, sx: T.TRACK * 2 + 4, sy: 0.5, sz: 0.5 });
         colliders.push({ minX: px - 0.7, maxX: px + 0.7, minZ: pz - 0.7, maxZ: pz + 0.7 });
+        // v54: attach each contact wire to the pole arm: a short hanger rod from the arm down to the wire, plus a clamp block on the wire
+        if (!elevated) for (const o of [-T.TRACK, T.TRACK]) {
+          const hx = px + nx * o, hz = pz + nz * o, top = y + 12.1;
+          inst.wire.push({ x: hx, y: (11.4 + top) / 2, z: hz, ry, sx: 0.22, sy: top - 11.4 + 0.3, sz: 0.22 });   // rod, overlaps the arm and the wire
+          inst.wire.push({ x: hx, y: 11.4, z: hz, ry, sx: 0.6, sy: 0.55, sz: 0.6 });                              // clamp on the wire
+        }
       }
       for (const o of [-T.TRACK, T.TRACK]) {
         const mu = (u0 + u1) / 2, len = u1 - u0, px = along ? c + nx * o : mu, pz = along ? mu : c + nz * o;
-        if (!elevated) inst.beam.push({ x: px, y: 11.4, z: pz, ry: along ? -Math.PI / 2 : 0, sx: len, sy: 0.25, sz: 0.25 });
+        if (!elevated) inst.wire.push({ x: px, y: 11.4, z: pz, ry: along ? -Math.PI / 2 : 0, sx: len, sy: 0.25, sz: 0.25 });
       }
     }
     // stations: two platforms (one beside each track), canopy + bench outside the old city, a name board, a yellow safety line
