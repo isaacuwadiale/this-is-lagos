@@ -32,10 +32,20 @@ export function buildRoads(st, net) {
 // Lane guidance through a junction: the road's centre line and lane dashes carry straight on between the stop lines, and a yellow box marks real crossroads.
 function junctionPaint(P, j) {
   const clr = a => (a.seg['trim' + a.end] && a.seg['trim' + a.end].clear) || 60, arms = j.arms, pairs = [];
+  const rank = a => (a.hwy ? 1000 : 0) + a.hw * 10 + ((a.info && a.info.lanes) || 2);
   for (let i = 0; i < arms.length; i++) for (let k = i + 1; k < arms.length; k++) {
     const a = arms[i], b = arms[k];
     if (a.dx * b.dx + a.dz * b.dz > -0.94) continue;
-    pairs.push([a, b]);
+    pairs.push({ a, b, r: Math.min(rank(a), rank(b)) });
+  }
+  // Where two roads cross, only the MAIN road keeps its centre / lane lines through the junction; the other road's paint stops at its stop line.
+  // Roads of equal rank are light-controlled: neither runs through, and the yellow box marks the junction instead.
+  let draw = pairs, box = false;
+  if (pairs.length >= 2) {
+    const best = Math.max(...pairs.map(q => q.r)), top = pairs.filter(q => q.r === best);
+    if (top.length === 1) draw = top; else { draw = []; box = true; }
+  }
+  for (const { a, b } of draw) {
     const ci = clr(a), ck = clr(b), x0 = j.x + a.dx * ci, z0 = j.z + a.dz * ci, x1 = j.x + b.dx * ck, z1 = j.z + b.dz * ck, L = Math.hypot(x1 - x0, z1 - z0);
     if (L < 4) continue;
     const ux = (x1 - x0) / L, uz = (z1 - z0) / L, nx = -uz, nz = ux, hw = Math.min(a.hw, b.hw), lanes = Math.min((a.info && a.info.lanes) || 2, (b.info && b.info.lanes) || 2);
@@ -43,8 +53,8 @@ function junctionPaint(P, j) {
     if (lanes >= 4) { off(-0.8, 0, L, 0.55, YEL); off(0.8, 0, L, 0.55, YEL); for (const sg of [1, -1]) for (let q = 2; q + 4 <= L; q += 14) off(sg * 12, q, q + 4, 0.5, WHITE); }
     else for (let q = 2; q + 8 <= L; q += 16) off(0, q, q + 8, 0.55, YEL);
   }
-  if (arms.length === 4 && pairs.length >= 2) {   // yellow box on a real crossroads (roads crossing near a right angle)
-    const [p1, p2] = pairs, u = p1[0], v = p2[0];
+  if (box && arms.length === 4 && pairs.length >= 2) {   // yellow box on a real crossroads of equal roads (roads crossing near a right angle)
+    const p1 = [pairs[0].a, pairs[0].b], p2 = [pairs[1].a, pairs[1].b], u = p1[0], v = p2[0];
     if (Math.abs(u.dx * v.dx + u.dz * v.dz) < 0.35) {
       const ex = Math.min(p2[0].hw, p2[1].hw) - 1, ez = Math.min(p1[0].hw, p1[1].hw) - 1, t = 0.3, nx = -u.dz, nz = u.dx;
       const c = (a, b) => [j.x + u.dx * a + nx * b, j.z + u.dz * a + nz * b];
@@ -79,7 +89,7 @@ function junctionPaint(P, j) {
         A.quad(pt(a, side * wa, YW + ea), pt(b, side * wb, YW + eb), pt(b, side * (wb + walk), YW + eb), pt(a, side * (wa + walk), YW + ea), [0, 1, 0], ASPH);
       }
     }
-    const endClear = (r, tr) => r.j ? (tr.clear || 60) : r.gate ? 6 : r.cap ? 10 : 0;
+    const endClear = (r, tr) => r.j ? (tr.clear || 60) : r.ring ? r.ringClear : r.gate ? 6 : r.cap ? 10 : 0;
     const cA = endClear(s.A, s.trimA), cB = endClear(s.B, s.trimB), tiny = len < 80;   // tiny links stay as plain asphalt (no paint, signs, lamps, stops): the gap is closed, nothing overlaps
     // raised median (highways)
     if (info.med) {
@@ -102,7 +112,7 @@ function junctionPaint(P, j) {
     }
 
     // ------------------------------------------------------------ markings
-    const mA = s.A.j ? cA + 16 : (s.A.cap ? 8 : 0), mB = len - (s.B.j ? cB + 16 : (s.B.cap ? 8 : 0));
+    const mA = (s.A.j || s.A.ring) ? cA + 16 : (s.A.cap ? 8 : 0), mB = len - ((s.B.j || s.B.ring) ? cB + 16 : (s.B.cap ? 8 : 0));
     const half = info.lanes / 2, medH = info.med / 2;
     const line = (o, a0, a1, col, w = 0.5) => {
       const ss = steps(a0, a1, anyElev ? 12 : 1e9);
@@ -122,9 +132,9 @@ function junctionPaint(P, j) {
         P.tri(tri(-tail, -halfW), tri(-tail, halfW), tri(tip, 0), [0, 1, 0], WHITE);
         P.quad(tri(-tail - 4.2, -0.55), tri(-tail, -0.55), tri(-tail, 0.55), tri(-tail - 4.2, 0.55), [0, 1, 0], WHITE);
       };
-      const arrowStart = Math.max(mA + 42, 48), arrowEnd = Math.min(mB - 42, len - 48);
+      const arrowStart = Math.max(mA + 34, 40), arrowEnd = Math.min(mB - 34, len - 40);
       if (arrowEnd > arrowStart + 20) {
-        const arrowStep = info.hwy ? 220 : 170;
+        const arrowStep = info.hwy ? 80 : 56;   // direction arrows: roughly three times as many as before
         for (let a = arrowStart + 30; a < arrowEnd; a += arrowStep) {
           const laneOff = info.hwy ? medH + 6 : Math.max(3, Math.min(7, hwAt(a) * 0.38));
           arrow(a, laneOff, 1); arrow(a, -laneOff, -1);
@@ -133,11 +143,15 @@ function junctionPaint(P, j) {
     }
     // zebra + stop line at each signalised end
     for (const end of ['A', 'B']) {
-      const r = s[end]; if (!r.j || tiny || cA + cB + 26 > len) continue;
-      { const arms = r.j.arms || [], me = arms.findIndex(q => q.seg === s && q.end === end); if (me >= 0 && arms.some((q, i) => i < me && q.dx * arms[me].dx + q.dz * arms[me].dz > 0.57)) continue; }   // arms closer than 55 degrees would paint over each other   // short links: the two ends' crossings would overlap
+      const r = s[end]; if (!(r.j || r.ring) || tiny || cA + cB + 26 > len) continue;
+      { const arms = (r.j && r.j.arms) || [], me = arms.findIndex(q => q.seg === s && q.end === end); if (me >= 0 && arms.some((q, i) => i < me && q.dx * arms[me].dx + q.dz * arms[me].dz > 0.57)) continue; }   // arms closer than 55 degrees would paint over each other   // short links: the two ends' crossings would overlap
       const c = end === 'A' ? cA : cB, sg = end === 'A' ? 1 : -1;   // station direction away from the junction
       const at = d => end === 'A' ? c + d : len - (c + d);
       const inb = end === 'A' ? -1 : 1;   // right-hand traffic: inbound lanes lie on this side of the segment normal
+      {   // the zebra and the thick stop line must never fall on another road (acute or short junctions): then the lights alone control that approach
+        const bad = [at(2), at(6), at(11)].some(q0 => [-hw + 1, 0, hw - 1].some(o => { const q = pt(q0, o, 0); return D.onRoad(q[0], q[2], 0, s.line); }));
+        if (bad) continue;
+      }
       for (let o = -hw + 1.5; o < hw - 1; o += 4) { if (info.med && Math.abs(o) < medH + 1) continue; const a = at(2), b = at(8); P.quad(pt(Math.min(a, b), o - 0.9, YP + elev(Math.min(a, b))), pt(Math.max(a, b), o - 0.9, YP + elev(Math.max(a, b))), pt(Math.max(a, b), o + 0.9, YP + elev(Math.max(a, b))), pt(Math.min(a, b), o + 0.9, YP + elev(Math.min(a, b))), [0, 1, 0], WHITE); }
       const sl = at(10.2), sl2 = at(11.6), lo = Math.min(sl, sl2), hi = Math.max(sl, sl2);
       P.quad(pt(lo, inb * (medH + 0.3), YP), pt(hi, inb * (medH + 0.3), YP), pt(hi, inb * (hw - 0.3), YP), pt(lo, inb * (hw - 0.3), YP), [0, 1, 0], WHITE);
@@ -234,10 +248,16 @@ function junctionPaint(P, j) {
       //   +d traffic keeps to the +n side and drives toward end B; -d traffic keeps to the -n side and drives toward end A.
       // Speed limits come just after a junction; junction / pedestrian warnings come just before the junction the traffic approaches.
       const cell = SIGN_CELLS['s' + info.speed], so = hw + walk - 1.2;
-      const signAt = (a, sd, c, fdx, fdz) => {
-        if (inStop(a)) return;
-        const x = s.ax + s.dx * a + nx * sd * so, z = s.az + s.dz * a + nz * sd * so;
-        if (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 5, s.line)) return;
+      const signAt = (a0, sd, c, fdx, fdz) => {
+        // a sign never stands on a road or a minor lane: slide it along the road to the nearest clear spot
+        let a = null, x = 0, z = 0;
+        for (const d of [0, 14, -14, 28, -28]) {
+          const q = a0 + d; if (q < lo || q > hi || inStop(q)) continue;
+          const xx = s.ax + s.dx * q + nx * sd * so, zz = s.az + s.dz * q + nz * sd * so;
+          if (D.tramDist(xx, zz) < D.TRAM.HALF + 6 || D.onRoad(xx, zz, 5, s.line)) continue;
+          a = q; x = xx; z = zz; break;
+        }
+        if (a === null) return;
         inst.sign[c].push({ x, y: 8.4, z, ry: Math.atan2(fdx, fdz), pole: true });
         colliders.push({ minX: x - 0.5, maxX: x + 0.5, minZ: z - 0.5, maxZ: z + 0.5 });
       };
@@ -298,7 +318,7 @@ function head(st, x, z, fx, fz, group, hi) {   // one signal head hanging 11.6 a
 // traffic signals: heads over every lane of every inbound approach, on a gantry beam.
 // RIGHT-hand traffic: an arm points away from the junction (direction a), inbound traffic drives -a on the right of its own direction,
 // which is the -n side of the arm (n = (-dz, dx)). So the pole, the beam and the heads are all on the -n side, over the inbound lanes.
-function signals(st, j, maxHW) {
+export function signals(st, j, maxHW) {
   const ref = j.arms[0].ang, phaseOff = D.hash(Math.round(j.x), Math.round(j.z), 17) * 38, jr = { off: phaseOff, groups: [[], []], last: [-1, -1] };
   for (const a of j.arms) {
     const info = a.info, nx = -a.dz, nz = a.dx, tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB'], clear = tr.clear || 60, half = Math.max(1, info.lanes / 2), medH = info.med / 2;
@@ -324,11 +344,18 @@ function signals(st, j, maxHW) {
 }
 // street-name boards at the pavement corner of a junction (textures shared by name, freed with the chunk)
 function nameBoards(st, j) {
-  // the first corner whose pole stands clear of every road (at shallow merge angles a corner can lie inside the other carriageway)
+  // The pole stands in the green wedge behind a corner, never near a carriageway: try several distances inward from the corner arc and keep the first spot
+  // that is at least 6 units clear of EVERY road (including the roads of this junction).
   for (const c of j.corners) {
     const { a, b, C, R } = c, wk = a.info.walk;
-    const dx = c.P[0] - C[0], dz = c.P[1] - C[1], l = Math.hypot(dx, dz) || 1, px = C[0] + dx / l * (R - wk * 0.5), pz = C[1] + dz / l * (R - wk * 0.5);
-    if (D.onRoad(px, pz, 1.5)) continue;
+    const dx = c.P[0] - C[0], dz = c.P[1] - C[1], l = Math.hypot(dx, dz) || 1;
+    let px = 0, pz = 0, ok = false;
+    for (const k of [wk * 0.5 + 6, wk * 0.5 + 10, wk * 0.5 + 15, wk * 0.5 + 22]) {
+      if (R - k < 4) break;
+      px = C[0] + dx / l * (R - k); pz = C[1] + dz / l * (R - k);
+      if (!D.onRoad(px, pz, 6)) { ok = true; break; }
+    }
+    if (!ok) continue;
     st.poleRecs.push({ x: px, y: 0, z: pz, sx: 0.9, sy: 16.4, sz: 0.9 });   // the pole reaches above the top board
     st.colliders.push({ minX: px - 0.6, maxX: px + 0.6, minZ: pz - 0.6, maxZ: pz + 0.6 });
     const BH = 4.6;
@@ -371,6 +398,8 @@ function busStop(st, s, z, hw, walk, pt) {
     inst.busPole.push({ x: px, y: 0, z: pz, sx: 1, sy: SY, sz: 1 }); inst.busDisc.push({ x: px, y: SY, z: pz, ry });
     for (const f of [1, -1]) inst.busFace.push({ x: px + dx * f * 0.22, y: SY, z: pz + dz * f * 0.22, ry: f > 0 ? ry : ry + Math.PI, sx: R * 2, sy: R * 2, sz: 1 });
     colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4, sh: 1 });
-
+    // BUS legend painted in the kerb lane in front of the shelter, upright for the driver (top of the letters = direction of travel; right-hand traffic: +d traffic keeps to the +n side).
+    { const tx = sd * dx, tz = sd * dz, lx = s.ax + dx * shel + nx * sd * (hw - 6), lz = s.az + dz * shel + nz * sd * (hw - 6);
+      inst.busMark.push({ x: lx, y: 0.2, z: lz, ry: Math.atan2(-tx, -tz), sx: 4, sy: 1, sz: 9 }); }
   }
 }

@@ -1805,6 +1805,10 @@ const tlArrowGeo = (() => {   // flat arrow pointing +x; right-turn arrows are t
   const sh = new THREE.Shape(); sh.moveTo(-0.5, -0.15); sh.lineTo(0.05, -0.15); sh.lineTo(0.05, -0.4); sh.lineTo(0.55, 0); sh.lineTo(0.05, 0.4); sh.lineTo(0.05, 0.15); sh.lineTo(-0.5, 0.15); sh.closePath();
   const g = new THREE.ShapeGeometry(sh); g.translate(0, 0, -0.62); return g;
 })();
+const roadArrowGeo = (() => {   // the new city's direction arrow, painted flat on the road: triangle head (tip +5.2, base -2.6, half-width 1.65) + shaft (-6.8 .. -2.6, width 1.1)
+  const sh = new THREE.Shape(); sh.moveTo(-6.8, -0.55); sh.lineTo(-2.6, -0.55); sh.lineTo(-2.6, -1.65); sh.lineTo(5.2, 0); sh.lineTo(-2.6, 1.65); sh.lineTo(-2.6, 0.55); sh.lineTo(-6.8, 0.55); sh.closePath();
+  const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); return g;   // lies flat, faces up
+})();
 const tlLampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });     // colour comes from the instances
 const tlArrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side: THREE.DoubleSide });
 const TL_LIT = [new THREE.Color(0xff2a1a), new THREE.Color(0xffc21a), new THREE.Color(0x27e870)];
@@ -1852,12 +1856,13 @@ function updateTrafficLights() {
 
 // ONE set of road-marking dimensions for the whole map (the new city uses the same numbers, see expansion-roads.js)
 const YEL_Y = -0.0125, YEL_W = 0.22, YEL_O = 0.42;     // double yellow centre line: as it always was (two 0.22 lines, centres +-0.42 from the road axis)
+const ARROW_STEP = 56;   // mid-block direction arrows: one per direction every 56 units
 const DASH_W = 0.5, DASH_L = 6, DASH_PERIOD = 14;      // white lane dashes: 6 painted, 8 gap
 const EDGE_W = 0.6, EDGE_O = 24 - 1.1;                  // continuous white edge line 1.1 inside each kerb
 function buildRoads(cx, cz, group, asphaltRecs) {
   const xMin = cx * CHUNK_SIZE, xMax = xMin + CHUNK_SIZE, zMin = cz * CHUNK_SIZE, zMax = zMin + CHUNK_SIZE;
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
-  const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [];
+  const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [], roadArrows = [];
   const tlMast = [], tlLamp = [], tlHeadMeta = [], tlArrow = [], tlArrowMeta = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
   const ZW = WALK_W, ZEBRA_T = 0.15 * 3 * 2;   // zebra: stripes run along the drive direction, ZW long (= red walkway width), 6x the lane-line thickness (3x, then doubled)
@@ -1890,6 +1895,15 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       }
     }
     const fa = furnitureAlong(gx, zMin, zMax, 'x');
+    // Direction arrows along the avenue (the new city's arrow style), every 56 units per direction, alternating kerb lane / inner lane; never on a bus-stop legend.
+    for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zMin, zMax)) {
+      const [m0, m1] = markSpan(s0, e0, loDead, hiDead);
+      for (let q = Math.ceil((m0 + 26) / ARROW_STEP) * ARROW_STEP; q <= m1 - 40; q += ARROW_STEP) {
+        const lane = Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6, q2 = q + ARROW_STEP / 2;
+        if (!fa.stops.some(t => Math.abs(q - t) < 20)) roadArrows.push({ x: gx - lane, y: 0.004, z: q + 6.8, ry: -Math.atan2(1, 0), sx: 1, sy: 1, sz: 1 });   // +z traffic keeps to the -x side
+        if (q2 <= m1 - 40 && !fa.stops.some(t => Math.abs(q2 - t) < 20)) roadArrows.push({ x: gx + lane, y: 0.004, z: q2 - 6.8, ry: -Math.atan2(-1, 0), sx: 1, sy: 1, sz: 1 });   // -z traffic keeps to the +x side
+      }
+    }
     // Streetlights: pole on the house side of the walkway, arm reaching out toward the road, lamp head on the arm's end.
     const armLen = isAve ? AVE_ARM : LOCAL_ARM;
     for (const q of fa.poles) for (const side of [-1, 1]) {
@@ -1948,6 +1962,14 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       }
     }
     const fa = furnitureAlong(gz, xMin, xMax, 'z');
+    for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xMin, xMax)) {
+      const [m0, m1] = markSpan(s0, e0, loDead, hiDead);
+      for (let q = Math.ceil((m0 + 26) / ARROW_STEP) * ARROW_STEP; q <= m1 - 40; q += ARROW_STEP) {
+        const lane = Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6, q2 = q + ARROW_STEP / 2;
+        if (!fa.stops.some(t => Math.abs(q - t) < 20)) roadArrows.push({ x: q + 6.8, y: 0.004, z: gz + lane, ry: -Math.atan2(0, 1), sx: 1, sy: 1, sz: 1 });   // +x traffic keeps to the +z side
+        if (q2 <= m1 - 40 && !fa.stops.some(t => Math.abs(q2 - t) < 20)) roadArrows.push({ x: q2 - 6.8, y: 0.004, z: gz - lane, ry: -Math.atan2(0, -1), sx: 1, sy: 1, sz: 1 });   // -x traffic keeps to the -z side
+      }
+    }
     const armLen = isAve ? AVE_ARM : LOCAL_ARM;
     for (const q of fa.poles) for (const side of [-1, 1]) {
       const pz = gz + side * (half + POLE_LINE), toRoad = -side;
@@ -2013,14 +2035,13 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       }
       {   // DIRECTION ARROWS on every approach lane (painted white, like the lane lines): kerb lane = straight + right turn, inner lane = straight + left turn,
           // each only if that way exists. Placed before the stop line / zebra, so drivers (and the buses) can read where each lane goes.
-        const AW = 0.7, yA = -0.015;
-        const seg = (x0, z0, x1, z1) => { const l = Math.hypot(x1 - x0, z1 - z0); if (l > 0.01) white.push({ x: (x0 + x1) / 2, y: yA, z: (z0 + z1) / 2, sx: l, sy: 0.03, sz: AW, ry: -Math.atan2(z1 - z0, x1 - x0) }); };
-        const head = (x, z, dx, dz) => { const c = Math.cos(0.65), sn = Math.sin(0.65), L = 3.4;   // arrow head = two short bars swept back from the tip
-          for (const sg of [-1, 1]) { const bx = -(dx * c - sg * dz * sn), bz = -(dz * c + sg * dx * sn); seg(x, z, x + bx * L, z + bz * L); } };
+        const yA = 0.004;   // flat arrow geometry, same shape and size as the new city's direction arrows
+        const put = (x, z, dx, dz, k = 1) => roadArrows.push({ x: x + dx * 6.8 * k, y: yA, z: z + dz * 6.8 * k, ry: -Math.atan2(dz, dx), sx: k, sy: 1, sz: k });   // tail at (x, z)
         const arrow = (x, z, dx, dz, turn) => {   // arrow whose tail is at (x, z), pointing along (dx, dz); turn: 0 straight, 1 turns towards (-dz, dx), -1 towards (dz, -dx)
-          if (!turn) { seg(x, z, x + dx * 8, z + dz * 8); head(x + dx * 8, z + dz * 8, dx, dz); return; }
-          const tx = -dz * turn, tz = dx * turn, kx = x + dx * 5, kz = z + dz * 5;   // straight stem, then a bend towards the turn
-          seg(x, z, kx, kz); seg(kx, kz, kx + tx * 3.5, kz + tz * 3.5); head(kx + tx * 3.5, kz + tz * 3.5, tx, tz);
+          if (!turn) { put(x, z, dx, dz); return; }
+          const tx = -dz * turn, tz = dx * turn, kx = x + dx * 5, kz = z + dz * 5;   // straight shaft, then a head bending towards the turn
+          white.push({ x: (x + kx) / 2, y: -0.015, z: (z + kz) / 2, sx: Math.abs(dx) * 5 + Math.abs(dz) * 1.1, sy: 0.03, sz: Math.abs(dz) * 5 + Math.abs(dx) * 1.1 });
+          put(kx, kz, tx, tz, 0.5);   // short head bending into the turn lane
         };
         const arms = [[0, -1, aN, hz], [0, 1, aS, hz], [-1, 0, aW, hx], [1, 0, aE, hx]];   // [outward x, outward z, arm exists, half width of the road that crosses it]
         const exists = (vx, vz) => arms.find(a => a[0] === vx && a[1] === vz)[2];
@@ -2030,8 +2051,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           const hasS = exists(dx, dz), hasR = exists(rxv, rzv), hasL = exists(-rxv, -rzv);
           for (const [lane, turnDir, hasT] of [[AVE_HALF - 6, 1, hasR], [6, -1, hasL]]) {
             const cx = ix + rxv * lane, cz = iz + rzv * lane;
-            if (hasS) { const t = D0 + 10, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, 0); }
-            if (hasT) { const t = D0 + 27, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, turnDir); }
+            if (hasS) { const t = D0 + 20, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, 0); }
+            if (hasT) { const t = D0 + 42, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, turnDir); }
           }
         }
       }
@@ -2098,6 +2119,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(kerb, UNIT_BOX, kerbEdgeMat, group);
   batch(barRed, UNIT_BOX, barRedMat, group); batch(barWhite, UNIT_BOX, barWhiteMat, group);
   batch(white, UNIT_BOX, paintWhite, group);
+  batch(roadArrows, roadArrowGeo, paintWhite, group, false, 1);
   batch(yellow, UNIT_BOX, paintYellow, group);
   batch(poles, poleGeo, poleMat, group);
   batch(arms, armGeo, poleMat, group);

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import * as D from './expansion-data.js';
 import { keepVisible, keepVisibleLat, mipmapped } from './render-fixes.js';   // anti-flicker (thin paint / poles / sign textures)
 import { MB, rgb, tint, makeFacadeTextures, makeWaterTexture, makeSignAtlas, signCellGeo, SIGN_CELLS, nameTexture, boxBase, makeTreeGeos, FACADE_COUNT } from './expansion-gfx.js';
-import { buildRoads, ASPH, WHITE, YEL } from './expansion-roads.js';
+import { buildRoads, signals as ringSignals, ASPH, WHITE, YEL } from './expansion-roads.js';
 import { emitLot } from './expansion-lots.js';
 import { buildTram, createTrains, drawTramMap, stationName } from './expansion-tram.js';
 import { obbVsAabb, circleVsAabb } from './collision.js';
@@ -102,58 +102,135 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   };
   EXP.wantsChunk = (cx, cz) => EXP.chunkMode(cx, cz) !== 'none';
 
-  // Dedicated perimeter collector: old-city road exits feed this boundary road.
-  // New-city roads meet it at controlled boundary intersections, preserving
-  // a clear perimeter transition instead of extending the old grid blindly.
+  // Dedicated perimeter collector (ring road at +-5350). EVERY meeting of the ring with another road is a proper, traffic-light-controlled T-junction:
+  //   - old-city avenues reach the ring through feeder roads (inner side), new-city roads end on the ring (outer side) - see expansion-data.js (every road is clipped at the ring);
+  //   - the ring is the main road: its yellow centre line and lane dashes run straight through, its white edge line is only broken where a side road opens;
+  //   - the side road stops at a thick stop line + zebra just before the ring; the ring's own approaches get a stop line + zebra beyond the side road;
+  //   - signal gantries (same controller as the new-city junctions) stand on all three approaches.
+  const RING_R = 5350, RING_H = 24;
+  let RJ = null;   // every ring junction, computed once: { x, z, run: 'x'|'z' (axis the ring runs along here), u (coordinate along the ring), sd, kind, dir, hw, info, perp, clear, ringClear }
+  function ringJunctions() {
+    if (RJ) return RJ;
+    RJ = [];
+    const seen = new Set();
+    const add = (run, sd, u, kind, dir, hw, info, perp, key) => {
+      const k = run + sd + ':' + Math.round(u) + ':' + key; if (seen.has(k)) return; seen.add(k);
+      const x = run === 'x' ? u : sd * RING_R, z = run === 'x' ? sd * RING_R : u;
+      if (Math.abs(u) > RING_R - 80) return;                       // no junctions at the ring's corners
+      const clear = kind === 'feeder' ? RING_H + 4 : (RING_H + hw * Math.sqrt(Math.max(0, 1 - perp * perp))) / Math.max(perp, 0.3) + 4;
+      RJ.push({ x, z, run, u, sd, kind, dir, hw, info, perp, clear, ringClear: hw / Math.max(perp, 0.3) + 12 });
+    };
+    const feederInfo = { lanes: 4, med: 0, hw: oldRoadHalf, walk: 0, hwy: false, speed: 50 };
+    for (const sd of [-1, 1]) for (let idx = -24; idx <= 24; idx++) {
+      const u = idx * oldRoadSpacing;
+      if (oldRoadLive('x', idx, sd * 5170, 8)) add('x', sd, u, 'feeder', [0, -sd], oldRoadHalf, feederInfo, 1, 'F');   // north / south run: avenue along z
+      if (oldRoadLive('z', idx, sd * 5170, 8)) add('z', sd, u, 'feeder', [-sd, 0], oldRoadHalf, feederInfo, 1, 'F');   // east / west run: avenue along x
+    }
+    for (const [bx0, bz0, bx1, bz1] of [[-RING_R - 40, -RING_R - 40, RING_R + 40, -RING_R + 40], [-RING_R - 40, RING_R - 40, RING_R + 40, RING_R + 40], [-RING_R - 40, -RING_R - 40, -RING_R + 40, RING_R + 40], [RING_R - 40, -RING_R - 40, RING_R + 40, RING_R + 40]])
+      for (const e of D.edgesInBox(bx0, bz0, bx1, bz1)) {
+        if (!e.pieces.length || !D.isPresent(e)) continue;
+        for (const p of e.pieces) for (const [t, flag, sg] of [[p.t0, p.endA, 1], [p.t1, p.endB, -1]]) {
+          if (flag !== 'ring') continue;
+          const px = e.ax + (e.bx - e.ax) * t, pz = e.az + (e.bz - e.az) * t;
+          const onNS = Math.abs(Math.abs(pz) - RING_R) < 2 && Math.abs(px) <= RING_R + 2, onEW = Math.abs(Math.abs(px) - RING_R) < 2 && Math.abs(pz) <= RING_R + 2;
+          if (!onNS && !onEW) continue;
+          const dir = [e.dx * sg, e.dz * sg], run = onNS ? 'x' : 'z', sd = onNS ? Math.sign(pz) : Math.sign(px), perp = onNS ? Math.abs(e.dz) : Math.abs(e.dx);
+          add(run, sd, onNS ? px : pz, 'road', dir, e.info.hw, { lanes: e.info.lanes, med: e.info.med || 0, hw: e.info.hw, walk: e.info.walk, hwy: e.info.hwy, speed: e.info.speed }, perp, e.key);
+        }
+      }
+    RJ.sort((p, q) => p.run === q.run ? (p.sd - q.sd || p.u - q.u) : (p.run < q.run ? -1 : 1));
+    // neighbours along the same ring run: a ring approach that faces a junction closer than both clear zones carries lights only (no stop line / zebra on top of the other junction)
+    for (let i = 0; i < RJ.length; i++) {
+      const j = RJ[i]; j.paintLo = j.paintHi = true;
+      for (let k = 0; k < RJ.length; k++) {
+        const o = RJ[k]; if (o === j || o.run !== j.run || o.sd !== j.sd) continue;
+        const gap = o.u - j.u, need = j.ringClear + o.ringClear + 34;
+        if (gap > 0 && gap < need) j.paintHi = false;
+        if (gap < 0 && -gap < need) j.paintLo = false;
+      }
+    }
+    return RJ;
+  }
+  const junctionsIn = (x0, x1, z0, z1, pad = 0) => ringJunctions().filter(j => j.x >= x0 - pad && j.x < x1 + pad && j.z >= z0 - pad && j.z < z1 + pad);
+
   function boundaryRoads(st) {
     const { cx, cz, A, P } = st, x0 = cx * CS, x1 = x0 + CS, z0 = cz * CS, z1 = z0 + CS;
-    const RING = 5350, HALF = 24, Y = 0.06, MARK = 0.16;
+    const RING = RING_R, HALF = RING_H, Y = 0.06, MARK = 0.16, YEL_O = 0.8, EDGE_O = HALF - 1.1, DASH_P = 14, DASH_L = 6;
     const quad = (mb, a, b, c, d, y, col) => mb.quad([a[0], y, a[1]], [b[0], y, b[1]], [c[0], y, c[1]], [d[0], y, d[1]], [0, 1, 0], col);
     const stripX = (xa, xb, zc, half, y, col) => quad(A, [xa, zc-half], [xb, zc-half], [xb, zc+half], [xa, zc+half], y, col);
     const stripZ = (za, zb, xc, half, y, col) => quad(A, [xc-half, za], [xc+half, za], [xc+half, zb], [xc-half, zb], y, col);
-    const markX = (xa, xb, zc, off, width, col) => quad(P, [xa, zc+off-width/2], [xb, zc+off-width/2], [xb, zc+off+width/2], [xa, zc+off+width/2], MARK, col);
-    const markZ = (za, zb, xc, off, width, col) => quad(P, [xc+off-width/2, za], [xc+off+width/2, za], [xc+off+width/2, zb], [xc+off-width/2, zb], MARK, col);
+    // paint along a road that runs along axis 'x' (at z = c) or 'z' (at x = c): from u = a to u = b, offset o from the centre line
+    const mark = (run, c, a, b, o, w, col) => { if (b - a < 0.05) return; if (run === 'x') quad(P, [a, c+o-w/2], [b, c+o-w/2], [b, c+o+w/2], [a, c+o+w/2], MARK, col); else quad(P, [c+o-w/2, a], [c+o+w/2, a], [c+o+w/2, b], [c+o-w/2, b], MARK, col); };
+    const pt = (x, z) => [x, MARK, z];
+    const arrow = (x, z, dx, dz) => {   // the new city's direction arrow: triangle head + shaft, tip at +5.2, tail at -6.8
+      const nx = -dz, nz = dx, at = (a, o) => pt(x + dx * a + nx * o, z + dz * a + nz * o);
+      P.tri(at(-2.6, -1.65), at(-2.6, 1.65), at(5.2, 0), [0, 1, 0], WHITE);
+      P.quad(at(-6.8, -0.55), at(-2.6, -0.55), at(-2.6, 0.55), at(-6.8, 0.55), [0, 1, 0], WHITE);
+    };
     const inX = (v) => v >= x0 && v < x1, inZ = (v) => v >= z0 && v < z1;
-    // East-west perimeter runs, one per north/south edge.
-    for (const side of [-1, 1]) {
-      const zc = side * RING;
-      if (zc >= z0 - HALF && zc <= z1 + HALF) {
-        const a = Math.max(x0, -RING), b = Math.min(x1, RING);
-        if (b > a) {
-          stripX(a, b, zc, HALF, Y, ASPH);
-          markX(a, b, zc, -0.8, 0.65, YEL); markX(a, b, zc, 0.8, 0.65, YEL);
-          markX(a, b, zc, -HALF + 1.2, 0.55, WHITE); markX(a, b, zc, HALF - 1.2, 0.55, WHITE);
-        }
-        // Every live north/south avenue leaving the old city reaches the collector.
-        const first = Math.ceil(Math.max(x0, -5040) / oldRoadSpacing) * oldRoadSpacing;
-        for (let x = first; x <= Math.min(x1, 5040); x += oldRoadSpacing) {
-          const idx = Math.round(x / oldRoadSpacing);
-          if (!inX(x) || !oldRoadLive('x', idx, side * 5170, 8)) continue;
-          const za = side * 5180, zb = side * (RING - HALF);
-          stripZ(Math.min(za, zb), Math.max(za, zb), x, oldRoadHalf, Y, ASPH);
-          markZ(Math.min(za, zb), Math.max(za, zb), x, -0.8, 0.65, YEL); markZ(Math.min(za, zb), Math.max(za, zb), x, 0.8, 0.65, YEL);
-        }
+    const near = ringJunctions();
+    // ---- ring strips (asphalt + centre / lane / edge paint), one per side
+    for (const run of ['x', 'z']) for (const sd of [-1, 1]) {
+      const c = sd * RING, lo = run === 'x' ? x0 : z0, hi = run === 'x' ? x1 : z1, ol = run === 'x' ? z0 : x0, oh = run === 'x' ? z1 : x1;
+      if (c < ol - HALF || c > oh + HALF) continue;
+      const a = Math.max(lo, -RING), b = Math.min(hi, RING); if (b <= a) continue;
+      if (run === 'x') stripX(a, b, c, HALF, Y, ASPH); else stripZ(a, b, c, HALF, Y, ASPH);
+      const js = near.filter(j => j.run === run && j.sd === sd);
+      mark(run, c, a, b, -YEL_O, 0.65, YEL); mark(run, c, a, b, YEL_O, 0.65, YEL);   // centre double line runs straight through every junction (the ring is the main road)
+      // white edge lines: broken only where a side road opens on that side (the side the road lies on: the inner side for feeders, the outer side for new roads)
+      for (const side of [-1, 1]) {
+        const gaps = js.filter(j => Math.sign(run === 'x' ? j.dir[1] : j.dir[0]) === side)   // the road leaves the ring towards this side
+          .map(j => [j.u - j.hw / Math.max(j.perp, 0.3) - 2, j.u + j.hw / Math.max(j.perp, 0.3) + 2]).sort((p, q) => p[0] - q[0]);
+        let cur = a;
+        for (const [g0, g1] of gaps) { if (g0 > cur) mark(run, c, cur, Math.min(g0, b), side * EDGE_O, 0.55, WHITE); cur = Math.max(cur, g1); }
+        if (cur < b) mark(run, c, cur, b, side * EDGE_O, 0.55, WHITE);
+      }
+      // lane dashes (4 lanes) and direction arrows, kept clear of every junction's zebra / stop-line zone
+      const busy = u => js.some(j => Math.abs(u - j.u) < j.ringClear + 18);
+      for (let q = Math.ceil((a + 2) / DASH_P) * DASH_P; q <= b - DASH_L; q += DASH_P) { if (busy(q) || busy(q + DASH_L)) continue; for (const o of [-12, 12]) mark(run, c, q, q + DASH_L, o, 0.5, WHITE); }
+      for (let q = Math.ceil((a + 40) / 70) * 70; q < b - 40; q += 70) {   // +u traffic keeps to the +n side: n = (0, 1) along x, (-1, 0) along z
+        if (busy(q) || busy(q - 8) || busy(q + 8)) continue;
+        if (run === 'x') { arrow(q, c + 9.1, 1, 0); arrow(q + 35, c - 9.1, -1, 0); } else { arrow(c - 9.1, q, 0, 1); arrow(c + 9.1, q + 35, 0, -1); }
       }
     }
-    // North-south perimeter runs and east/west old-city road feeders.
-    for (const side of [-1, 1]) {
-      const xc = side * RING;
-      if (xc >= x0 - HALF && xc <= x1 + HALF) {
-        const a = Math.max(z0, -RING), b = Math.min(z1, RING);
-        if (b > a) {
-          stripZ(a, b, xc, HALF, Y, ASPH);
-          markZ(a, b, xc, -0.8, 0.65, YEL); markZ(a, b, xc, 0.8, 0.65, YEL);
-          markZ(a, b, xc, -HALF + 1.2, 0.55, WHITE); markZ(a, b, xc, HALF - 1.2, 0.55, WHITE);
-        }
-        const first = Math.ceil(Math.max(z0, -5040) / oldRoadSpacing) * oldRoadSpacing;
-        for (let z = first; z <= Math.min(z1, 5040); z += oldRoadSpacing) {
-          const idx = Math.round(z / oldRoadSpacing);
-          if (!inZ(z) || !oldRoadLive('z', idx, side * 5170, 8)) continue;
-          const xa = side * 5180, xb = side * (RING - HALF);
-          stripX(Math.min(xa, xb), Math.max(xa, xb), z, oldRoadHalf, Y, ASPH);
-          markX(Math.min(xa, xb), Math.max(xa, xb), z, -0.8, 0.65, YEL); markX(Math.min(xa, xb), Math.max(xa, xb), z, 0.8, 0.65, YEL);
-        }
+    // ---- feeders: old-city avenue ends carried on to the ring, painted exactly like the avenue (yellow double, white edges, white dashes, arrows), with a stop line + zebra at the ring
+    for (const j of near) {
+      if (j.kind !== 'feeder') continue;
+      const run = j.run, c = j.u, sd = j.sd;   // the feeder runs across the ring: along z when the ring runs along x
+      const fa = run === 'x' ? 'z' : 'x', f0 = sd * 5180, f1 = sd * (RING - HALF);   // feeder spans f0 .. f1 along fa
+      const lo = Math.min(f0, f1), hi = Math.max(f0, f1), cl = lo + 0, ch = hi + 0;
+      const inChunk = run === 'x' ? inX(c) : inZ(c); if (!inChunk) continue;
+      // asphalt
+      if (run === 'x') stripZ(lo, hi, c, oldRoadHalf, Y, ASPH); else stripX(lo, hi, c, oldRoadHalf, Y, ASPH);
+      // paint runs from the gate (5180) to 44 before the ring's edge (zebra + stop line + arrows live in that last stretch)
+      const edgeP = RING - (j.clear + 16);   // distance of the last lane mark from the origin (the ring's centre line is at RING)
+      const q0 = sd > 0 ? 5180 : -edgeP, q1 = sd > 0 ? edgeP : -5180;
+      const fm = (o, w, col, a2 = q0, b2 = q1) => { if (fa === 'z') quad(P, [c+o-w/2, a2], [c+o+w/2, a2], [c+o+w/2, b2], [c+o-w/2, b2], MARK, col); else quad(P, [a2, c+o-w/2], [b2, c+o-w/2], [b2, c+o+w/2], [a2, c+o+w/2], MARK, col); };
+      fm(-YEL_O, 0.65, YEL); fm(YEL_O, 0.65, YEL); fm(-EDGE_O, 0.6, WHITE); fm(EDGE_O, 0.6, WHITE);
+      for (let q = Math.ceil((q0 + 2) / DASH_P) * DASH_P; q <= q1 - DASH_L; q += DASH_P) for (const o of [-12, 12]) fm(o, 0.5, WHITE, q, q + DASH_L);
+      // arrows: traffic from the city (outbound, towards the ring) and from the ring (inbound), +n side rule; direction vectors
+      const out = [-j.dir[0], -j.dir[1]];   // towards the ring
+      for (let q = q0 + 40; q < q1 - 34; q += 56) {
+        const px = fa === 'z' ? c : q, pz = fa === 'z' ? q : c, nx = -out[1], nz = out[0];
+        arrow(px + nx * 9.1, pz + nz * 9.1, out[0], out[1]); arrow(px - nx * 9.1 + out[0] * 28, pz - nz * 9.1 + out[1] * 28, -out[0], -out[1]);
       }
+    }
+    // ---- stop lines + zebras: feeder arm, and the ring's own two approaches of every junction owned by this chunk
+    const zebra = (j, arm, clear, hw) => {   // arm = { dx, dz } outward from the junction; clear = distance from the junction centre to the first zebra stripe
+      const dx = arm.dx, dz = arm.dz, nx = -dz, nz = dx, at = (s, o) => pt(j.x + dx * s + nx * o, j.z + dz * s + nz * o);
+      for (let o = -hw + 1.5; o < hw - 1; o += 4) P.quad(at(clear + 2, o - 0.9), at(clear + 8, o - 0.9), at(clear + 8, o + 0.9), at(clear + 2, o + 0.9), [0, 1, 0], WHITE);
+      P.quad(at(clear + 10.2, -0.3), at(clear + 11.6, -0.3), at(clear + 11.6, -(hw - 0.3)), at(clear + 10.2, -(hw - 0.3)), [0, 1, 0], WHITE);   // stop line across the inbound lanes (right-hand traffic: -n side)
+    };
+    for (const j of junctionsIn(x0, x1, z0, z1)) {
+      if (j.kind === 'feeder') zebra(j, { dx: j.dir[0], dz: j.dir[1] }, j.clear, j.hw);
+      const ra = j.run === 'x' ? [[1, 0, j.paintHi], [-1, 0, j.paintLo]] : [[0, 1, j.paintHi], [0, -1, j.paintLo]];
+      for (const [dx, dz, ok] of ra) if (ok) zebra(j, { dx, dz }, j.ringClear, HALF);
+      // ---- traffic lights: a gantry on every approach, same controller / phases as the new-city junctions
+      const mk = (dx, dz, hw, info, clear, line) => ({ seg: { len: 600, line, trimA: { clear }, trimB: { clear } }, end: 'A', dx, dz, hw, hwy: info.hwy, lanes: info.lanes, line, info, ang: Math.atan2(dz, dx) });
+      const ringInfo = { lanes: 4, med: 0, hw: HALF, walk: 0, hwy: false, speed: 50 };
+      const arms = (j.run === 'x' ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1]]).map(([dx, dz]) => mk(dx, dz, HALF, ringInfo, j.ringClear, 'RING'))
+        .concat([mk(j.dir[0], j.dir[1], j.hw, j.info, j.clear, j.kind === 'road' ? 'RINGSIDE' : 'FEEDER')]);
+      ringSignals(st, { x: j.x, z: j.z, arms }, Math.max(HALF, j.hw));
     }
     // Join the four corners so the collector is a continuous loop.
     if ((cx === -18 || cx === 17) && (cz === -18 || cz === 17)) {

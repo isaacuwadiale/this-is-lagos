@@ -182,18 +182,18 @@ export function makeEdge(t, i, k) {
   e = { key, t, i, k, ax: a[0], az: a[1], bx: b[0], bz: b[1], len, dx: dx / len, dz: dz / len, info, line: info.id, lineT: t, lineIdx,
         base: info.hwy || hash(t === 'H' ? 21 : 23, i, k) < 0.9, pieces: [] };
   // clip: stay on the map, stay out of the old city (highways stop at the old avenue ends = gateways) and out of the sea block
-  const og = info.hwy ? OLD_GATE : OLD_HALF;
+  const og = RING;   // every road ends exactly on the perimeter collector (a proper junction), never in a stub or taper short of it
   let pcs = [], inMap = !exists ? null : interval(a[0], a[1], b[0], b[1], -WORLD_HALF, WORLD_HALF, -WORLD_HALF, WORLD_HALF);
   if (inMap) {
     pcs = [inMap.slice()];
     for (const R of [[-og, og, -og, og, 'old'], [-OLD_HALF, OLD_HALF, OLD_HALF, 1e9, 'sea']]) {
       const next = [];
-      for (const [p0, p1] of pcs) {
+      for (const [p0, p1, g2, g3] of pcs) {   // g2 / g3: how the piece's start / end were cut by an earlier box (kept, so a ring end is never lost)
         const iv = interval(a[0] + dx * p0, a[1] + dz * p0, a[0] + dx * p1, a[1] + dz * p1, R[0], R[1], R[2], R[3]);
-        if (!iv) { next.push([p0, p1]); continue; }
+        if (!iv) { next.push([p0, p1, g2, g3]); continue; }
         const s0 = p0 + (p1 - p0) * iv[0], s1 = p0 + (p1 - p0) * iv[1];
-        if (s0 - p0 > 1e-6) next.push([p0, s0, null, R[4] === 'old' && info.hwy ? 'B' : 'cap']);
-        if (p1 - s1 > 1e-6) next.push([s1, p1, R[4] === 'old' && info.hwy ? 'A' : 'cap', null]);
+        if (s0 - p0 > 1e-6) next.push([p0, s0, g2, R[4] === 'old' ? 'ring' : 'cap']);
+        if (p1 - s1 > 1e-6) next.push([s1, p1, R[4] === 'old' ? 'ring' : 'cap', g3]);
       }
       pcs = next;
     }
@@ -494,7 +494,7 @@ export function network(cx, cz) {
         const A = pts[n], B = pts[n + 1], ax = e.ax + (e.bx - e.ax) * A.t, az = e.az + (e.bz - e.az) * A.t, bx = e.ax + (e.bx - e.ax) * B.t, bz = e.az + (e.bz - e.az) * B.t;
         const len = (B.t - A.t) * e.len; if (len < 6) continue;
         const seg = { e, line: e.line, info: e.info, ax, az, bx, bz, dx: e.dx, dz: e.dz, len, ta: A.t, tb: B.t, A: {}, B: {}, trimA: { l: 0, r: 0 }, trimB: { l: 0, r: 0 }, mx: (ax + bx) / 2, mz: (az + bz) / 2 };
-        const endRef = (pt, node, which) => {
+        const endRef = (pt, node, which) => { const end0 = which;
           if (pt.jk) return { j: pt.jk };
           if (pt.end === 'node') {
             if (e.t === 'X') { const jk = 'C' + e.i + ':' + 'H'; const here = which === 'A' ? e.az : e.bz; /* slab boundary: junction exists only if a crossing was registered there */
@@ -503,6 +503,10 @@ export function network(cx, cz) {
             const i2 = which === 'A' ? e.i : (e.t === 'H' ? e.i + 1 : e.i), k2 = which === 'A' ? e.k : (e.t === 'V' ? e.k + 1 : e.k);
             const [nx, nz] = nodeXZ(i2, k2); if (!isLand(nx, nz) || (!e.info.hwy && (inOld(nx, nz) || false))) return { cap: true };
             return { j: 'N' + i2 + ':' + k2, nx, nz };
+          }
+          if (pt.end === 'ring') {   // junction with the perimeter collector: the road's own paint stops at the ring edge, the ring junction code does the rest
+            const px = end0 === 'A' ? ax : bx, pz = end0 === 'A' ? az : bz, perp = Math.abs(Math.abs(px) - RING) < 2 ? Math.abs(e.dx) : Math.abs(e.dz);
+            return { ring: true, ringClear: (RING_HALF + e.info.hw * Math.sqrt(Math.max(0, 1 - perp * perp))) / Math.max(perp, 0.3) + 4 };
           }
           return { cap: pt.end || true, gate: pt.end === 'gate' };
         };
@@ -635,9 +639,24 @@ export function rectHitsFeeder(x0, x1, z0, z1, m = 0) {   // old-city avenues (m
   return false;
 }
 // Is (x, z) on (or within `margin` of) the carriageway of any road, or on the perimeter collector? `skipLine` = the road the caller belongs to.
+const laneCache = new Map();
+function lanesNear(cx, cz) {   // service lanes of one chunk (cached: onRoad asks very often)
+  const k = cx + ',' + cz; let l = laneCache.get(k);
+  if (!l) { if (laneCache.size > 600) laneCache.clear(); l = lanesInChunk(cx, cz); laneCache.set(k, l); }
+  return l;
+}
+// Is (x, z) on a service lane (the minor two-lane roads between stacked blocks / green fields)?
+export function onLane(x, z, margin = 0) {
+  const cx = Math.floor(x / CS), cz = Math.floor(z / CS);
+  for (let i = -2; i <= 2; i++) for (let k = -1; k <= 1; k++) for (const ln of lanesNear(cx + i, cz + k))
+    if (z > ln.z0 - margin && z < ln.z1 + margin && x > ln.xa - margin && x < ln.xb + margin) return true;
+  return false;
+}
 export function onRoad(x, z, margin = 0, skipLine = null) {
   const m = Math.max(Math.abs(x), Math.abs(z));
   if (Math.abs(m - RING) < RING_HALF + margin && m < RING + RING_HALF + margin + 1) return true;
+  if (onLane(x, z, margin)) return true;
+  if (m > OLD_GATE - 30 && m < RING - RING_HALF + 30 && rectHitsFeeder(x, x, z, z, margin)) return true;   // the feeder roads between the old gate and the ring
   for (const e of edgesInBox(x - 150, z - 150, x + 150, z + 150)) {
     if (!e.pieces.length || !isPresent(e) || e.line === skipLine) continue;
     for (const p of e.pieces) {
