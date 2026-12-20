@@ -101,10 +101,31 @@ export function buildTram(st, net) {
           inst.sign[SIGN_CELLS.warn].push({ x: ox, y: 16.4, z: oz, ry });
         }
       }
-      // tram signal: very short, one per track, beside the outer rail on the approach side, facing the oncoming tram; blue = the tram may pass
+      // tram signal: very short, one per track, beside the outer rail on the approach side, facing the oncoming tram; blue = the tram may pass.
+      // v53: a signal never stands on a road. Candidates are tried from close to the rail outward and from the crossing backward until one is
+      // clear of every road (new-city roads, lanes, the ring, old-city avenues) and of every other crossing's carriageway: i.e. on the roadside / grass before the junction.
+      const offRoad = (x, z) => {
+        if (D.onRoad(x, z, 3)) return false;
+        if (Math.max(Math.abs(x), Math.abs(z)) < D.OLD_HALF + 30) {   // old city grid: avenues every 210 units, half-width OLDROAD.half
+          const sp = D.OLDROAD.spacing, hf = D.OLDROAD.half + 3;
+          const nx2 = Math.abs(((x % sp) + sp * 1.5) % sp - sp / 2), nz2 = Math.abs(((z % sp) + sp * 1.5) % sp - sp / 2);
+          if (nx2 > sp / 2 - hf || nz2 > sp / 2 - hf) return false;
+        }
+        return true;
+      };
       for (const sd of [1, -1]) {
-        const uu = q.u - sd * (q.hu + 1.5 + RMP + 6), o = sd * (T.TRACK + 4.4), [sx, , sz] = pt(uu, o, 0);
         const fx = -sd * dx, fz = -sd * dz, ry = Math.atan2(fx, fz);
+        let sx = 0, sz = 0, found = false;
+        const o0 = T.TRACK + 4.4, offs = [o0, 14, 18, 22, 27, 31, 36];
+        for (let back = 0; back < 9 && !found; back++) {
+          const uu = q.u - sd * (q.hu + 1.5 + RMP + 6 + back * 10);
+          if (crs.some(o2 => o2 !== q && Math.abs(o2.u - uu) < o2.hu + 4)) continue;   // would stand inside another crossing road
+          for (const oo of offs) {
+            const [px2, , pz2] = pt(uu, sd * oo, 0);
+            if (offRoad(px2, pz2)) { sx = px2; sz = pz2; found = true; break; }
+          }
+        }
+        if (!found) continue;   // no clear spot: better no signal than one on the road
         inst.pole.push({ x: sx, y: 0, z: sz, sx: 0.5, sy: 5.2, sz: 0.5 }); colliders.push({ minX: sx - 0.5, maxX: sx + 0.5, minZ: sz - 0.5, maxZ: sz + 0.5 });
         inst.sigHead.push({ x: sx, y: 3.9, z: sz, ry, sx: 1.9, sy: 3.4, sz: 1.2 });
         xs.lamps.push({ i: inst.sigLamp.length, k: 'b' }); inst.sigLamp.push({ x: sx + fx * 0.8, y: 4.8, z: sz + fz * 0.8, ry, sx: 1.5, sy: 1.5, sz: 0.4, fixed: true, r: XC.BLU_OFF[0], g: XC.BLU_OFF[1], b: XC.BLU_OFF[2] });
