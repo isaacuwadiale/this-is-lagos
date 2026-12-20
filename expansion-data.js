@@ -1129,7 +1129,9 @@ export function tramCrossings(L) {
   // the perimeter collector (ring road)
   for (const s of [-1, 1]) {
     const u = s * RING;
-    if (along) add(c, u, RING_HALF, 1, 0, 'ring', false); else add(u, c, RING_HALF, 0, 1, 'ring', false);
+    // v57: where an old-city feeder runs along this tram line into the ring, the ring junction's own lights already stop the road (they go red for the tram): no second road light there
+    const feeder = OLDROAD.live(along ? 'x' : 'z', Math.round(c / 210), s * 5170, 8);
+    if (along) add(c, u, RING_HALF, 1, 0, 'ring', feeder); else add(u, c, RING_HALF, 0, 1, 'ring', feeder);
   }
   // old city: every open cross avenue (a signalled junction of the old grid, the tram runs straight through it)
   for (let g = -5180; g <= 5180; g += 210) {

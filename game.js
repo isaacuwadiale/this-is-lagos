@@ -1867,6 +1867,8 @@ const EDGE_W = 0.6, EDGE_O = 24 - 1.1;                  // continuous white edge
 function buildRoads(cx, cz, group, asphaltRecs) {
   const xMin = cx * CHUNK_SIZE, xMax = xMin + CHUNK_SIZE, zMin = cz * CHUNK_SIZE, zMax = zMin + CHUNK_SIZE;
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
+  // v57: the old avenues end flush at the old gate (+-5180); from there the feeder roads (expansion.js) run on to the ring, so nothing of an avenue crosses the ring road
+  const OLD_END = 5180, zLo = Math.max(zMin, -OLD_END), zHi = Math.min(zMax, OLD_END), xLo = Math.max(xMin, -OLD_END), xHi = Math.min(xMax, OLD_END);
   const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [], roadArrows = [];
   const tlMast = [], tlLamp = [], tlHeadMeta = [], tlTurn = [], tlTurnMeta = [], tlTurnBody = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
@@ -1882,8 +1884,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   for (let gx = Math.floor(xMin / ROAD_SPACING) * ROAD_SPACING; gx < xMax; gx += ROAD_SPACING) {   // avenues running along z
     if (gx < -5180 || gx > 5180 || gx < xMin) continue;
     const isAve = true, half = AVE_HALF, gi = Math.round(gx / ROAD_SPACING);
-    for (const [a, b] of roadRuns('x', gi, zMin, zMax)) asphaltRecs.push({ x: gx, y: -0.12, z: (a + b) / 2, sx: half * 2, sy: 0.18, sz: b - a });   // asphalt only where the road really exists
-    for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zMin, zMax)) {
+    for (const [a, b] of roadRuns('x', gi, zLo, zHi)) asphaltRecs.push({ x: gx, y: -0.12, z: (a + b) / 2, sx: half * 2, sy: 0.18, sz: b - a });   // asphalt only where the road really exists
+    for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zLo, zHi)) {
       const mz = (s0 + e0) / 2, len = e0 - s0;
       for (const side of [-1, 1]) {
         kerb.push({ x: gx + side * (half + 0.12), y: 0.05, z: mz, sx: 0.24, sy: 0.18, sz: len });
@@ -1899,9 +1901,9 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           white.push({ x: gx - 12, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L }, { x: gx + 12, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
       }
     }
-    const fa = furnitureAlong(gx, zMin, zMax, 'x');
+    const fa = furnitureAlong(gx, zLo, zHi, 'x');
     // Direction arrows along the avenue (the new city's arrow style), every 56 units per direction, alternating kerb lane / inner lane; never on a bus-stop legend.
-    for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zMin, zMax)) {
+    for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zLo, zHi)) {
       const [m0, m1] = markSpan(s0, e0, loDead, hiDead);
       for (let q = Math.ceil((m0 + 26) / ARROW_STEP) * ARROW_STEP; q <= m1 - 40; q += ARROW_STEP) {
         const lane = Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6, q2 = q + ARROW_STEP / 2;
@@ -1949,8 +1951,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   for (let gz = Math.floor(zMin / ROAD_SPACING) * ROAD_SPACING; gz < zMax; gz += ROAD_SPACING) {   // avenues running along x
     if (gz < -5180 || gz > 5180 || gz < zMin) continue;
     const isAve = true, half = AVE_HALF, gi = Math.round(gz / ROAD_SPACING);
-    for (const [a, b] of roadRuns('z', gi, xMin, xMax)) asphaltRecs.push({ x: (a + b) / 2, y: -0.12, z: gz, sx: b - a, sy: 0.18, sz: half * 2 });
-    for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xMin, xMax)) {
+    for (const [a, b] of roadRuns('z', gi, xLo, xHi)) asphaltRecs.push({ x: (a + b) / 2, y: -0.12, z: gz, sx: b - a, sy: 0.18, sz: half * 2 });
+    for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xLo, xHi)) {
       const mx = (s0 + e0) / 2, len = e0 - s0;
       for (const side of [-1, 1]) {
         kerb.push({ x: mx, y: 0.05, z: gz + side * (half + 0.12), sx: len, sy: 0.18, sz: 0.24 });
@@ -1966,8 +1968,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           white.push({ x: q, y: -0.015, z: gz - 12, sx: DASH_L, sy: 0.03, sz: DASH_W }, { x: q, y: -0.015, z: gz + 12, sx: DASH_L, sy: 0.03, sz: DASH_W });
       }
     }
-    const fa = furnitureAlong(gz, xMin, xMax, 'z');
-    for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xMin, xMax)) {
+    const fa = furnitureAlong(gz, xLo, xHi, 'z');
+    for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xLo, xHi)) {
       const [m0, m1] = markSpan(s0, e0, loDead, hiDead);
       for (let q = Math.ceil((m0 + 26) / ARROW_STEP) * ARROW_STEP; q <= m1 - 40; q += ARROW_STEP) {
         const lane = Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6, q2 = q + ARROW_STEP / 2;

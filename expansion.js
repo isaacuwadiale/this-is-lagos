@@ -152,6 +152,16 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         if (gap < 0 && -gap < need) j.paintLo = false;
       }
     }
+    // v57: a feeder and a new-city road can meet the ring at (almost) the same place: their ring approaches would then carry two gantries side by side.
+    // The first junction (lowest index) keeps its ring lights, the next one drops a ring approach whose gantry would stand within 18 units of one already there.
+    for (let i = 0; i < RJ.length; i++) {
+      const j = RJ[i]; j.dupHi = j.dupLo = false;
+      for (let k = 0; k < i; k++) {
+        const o = RJ[k]; if (o.run !== j.run || o.sd !== j.sd) continue;
+        if (Math.abs((j.u + j.ringClear) - (o.u + o.ringClear)) < 18) j.dupHi = true;
+        if (Math.abs((j.u - j.ringClear) - (o.u - o.ringClear)) < 18) j.dupLo = true;
+      }
+    }
     return RJ;
   }
   const junctionsIn = (x0, x1, z0, z1, pad = 0) => ringJunctions().filter(j => j.x >= x0 - pad && j.x < x1 + pad && j.z >= z0 - pad && j.z < z1 + pad);
@@ -231,7 +241,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       // ---- traffic lights: a gantry on every approach, same controller / phases as the new-city junctions
       const mk = (dx, dz, hw, info, clear, line) => ({ seg: { len: 600, line, trimA: { clear }, trimB: { clear } }, end: 'A', dx, dz, hw, hwy: info.hwy, lanes: info.lanes, line, info, ang: Math.atan2(dz, dx) });
       const ringInfo = { lanes: 4, med: 0, hw: HALF, walk: 0, hwy: false, speed: 50 };
-      const arms = (j.run === 'x' ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1]]).map(([dx, dz]) => mk(dx, dz, HALF, ringInfo, j.ringClear, 'RING'))
+      const arms = (j.run === 'x' ? [[1, 0, j.dupHi], [-1, 0, j.dupLo]] : [[0, 1, j.dupHi], [0, -1, j.dupLo]]).filter(a => !a[2]).map(([dx, dz]) => mk(dx, dz, HALF, ringInfo, j.ringClear, 'RING'))
         .concat([mk(j.dir[0], j.dir[1], j.hw, j.info, j.clear, j.kind === 'road' ? 'RINGSIDE' : 'FEEDER')]);
       ringSignals(st, { x: j.x, z: j.z, arms }, Math.max(HALF, j.hw));
     }

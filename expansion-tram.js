@@ -29,6 +29,8 @@ export function buildTram(st, net) {
     const elevated = spans.length && spans.some(sp => { const a = sp.u0, b = sp.u1; return b > u0 && a < u1; });
     // level crossings of this line: the track is BURIED there (asphalt all across, only the flat top of each rail shows, level with the road)
     const crs = D.tramCrossings(L), zones = crs.map(q => [q.u - q.hu - 1.5, q.u + q.hu + 1.5]).filter(z => z[1] > u0 - RMP - 1 && z[0] < u1 + RMP + 1);
+    // v57: inside the old city and on the feeder roads to the ring the rails lie on the avenue asphalt: buried flush the whole way (no ballast, no sleepers), like at every crossing
+    if (u1 > -5326 && u0 < 5326) zones.push([Math.max(u0 - 1, -5326), Math.min(u1 + 1, 5326)]);
     const ramp = u => { let r = 0; for (const z of zones) { if (u >= z[0] && u <= z[1]) return 1; r = Math.max(r, 1 - (u < z[0] ? z[0] - u : u - z[1]) / RMP); } return Math.max(0, r); };
     const inZone = u => zones.some(z => u > z[0] && u < z[1]);
     const step = elevated ? 8 : 1e9, us = []; { const n = Math.max(1, Math.ceil((u1 - u0) / step)); for (let q = 0; q <= n; q++) us.push(u0 + (u1 - u0) * q / n); }
