@@ -444,6 +444,21 @@ export function routeFromData(spec, env) {
     const r = simulate(env, P, vc, T, 0, true, hold, tm, ha);
     if (r.S && r.layover >= 0) return packRoute(spec, P, r, cyc, vc, hold, tm);
   }
+  // v53: the saved timing no longer fits (a shelter moved, a junction clock changed, an end junction became a T...). Fit the roads again:
+  // first as saved, then with the line's ends pulled back one junction at a time (a turn-round that no longer fits inside its junction), and
+  // each time adding buses one by one: a lap of (fleet + k) x 4 minutes always has room, the buses stay exactly 4 minutes apart,
+  // so every stop of the line still sees a bus every 4 minutes.
+  const full = spec.path, cuts = [];
+  if (full) for (let tot = 0; tot <= 5; tot++) for (let a = 0; a <= tot; a++) { const b2 = tot - a; if (full.length - a - b2 >= 2) cuts.push([a, b2]); }
+  else cuts.push([0, 0]);
+  for (const [ca, cb] of cuts) {
+    const cy = full ? pathToCycle(full.slice(ca, full.length - cb)) : cyc, PP = (ca || cb) ? prepare(env, cy) : P; if (!PP) continue;
+    const lap = simulate(env, PP, MAX_V, 24000, 0, false, 0, 0).L; if (!isFinite(lap)) continue;   // stuck at a light for ever: no number of buses helps
+    for (let fl = Math.max(spec.fleet, Math.ceil((lap + 25) / HEADWAY)), k = 0; k < 6; k++, fl++) {
+      const r = fitRoute({ ...spec, fleet: fl, phase: spec.phase || 0, stopHolds: [] }, env, cy, PP);
+      if (r) { r.refit = fl - spec.fleet; r.trimmed = ca + cb; return r; }
+    }
+  }
   return null;
 }
 
@@ -458,5 +473,20 @@ export function stateAt(route, m, now) {   // bus number m of the route at absol
 export function pointAt(route, sRel, out) {   // position on the loop; sRel counts from the first stop
   const N = route.N, sp = (((sRel + route.s0) % route.L) + route.L) % route.L, f = sp / route.ds, i = Math.floor(f) % N, u = f - Math.floor(f), j = (i + 1) % N;
   out.x = route.X[i] + (route.X[j] - route.X[i]) * u; out.z = route.Z[i] + (route.Z[j] - route.Z[i]) * u; out.ind = route.ind[i];
+  return out;
+}
+
+// v53: short out-and-back "feeder" paths over one road block, for a stop location that no line reaches (candidates, shortest first)
+export function feederPaths(axis, gi, c) {
+  const A = axis === 'x' ? [gi, c] : [c, gi], B = axis === 'x' ? [gi, c + 1] : [c + 1, gi], P = axis === 'x' ? [gi, c - 1] : [c - 1, gi], Q = axis === 'x' ? [gi, c + 2] : [c + 2, gi];
+  return [[A, B], [P, A, B], [A, B, Q], [P, A, B, Q]];
+}
+// ... and one-way loops round a block (for a block whose end junctions cannot turn a bus round): rev = the other direction of travel on the target block
+export function feederCycles(axis, gi, c, rev) {
+  const out = [];
+  for (const s of [1, -1]) {
+    const A = axis === 'x' ? [gi, c] : [c, gi], B = axis === 'x' ? [gi, c + 1] : [c + 1, gi], A2 = axis === 'x' ? [gi + s, c] : [c, gi + s], B2 = axis === 'x' ? [gi + s, c + 1] : [c + 1, gi + s];
+    out.push(rev ? [B, A, A2, B2] : [A, B, B2, A2]);
+  }
   return out;
 }

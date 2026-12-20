@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { routeFromData, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.js';
+import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, HEADWAY, DWELL } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
 import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
@@ -447,16 +447,37 @@ export function createBusSystem(ctx) {
     const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
     return { cv, c, t, mat: new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), at: 0 };
   })();
-  let started = false, planning = null;
+  let started = false, planning = null, feedersDone = false, feederNext = 0;
 
   // ---- building the routes from the saved network data (one small simulation per route, spread over many frames so the game never stutters)
   function startPlanning() {
     if (started) return; started = true;
     for (const spec of BUS_ROUTES) pending.push(spec);
     const tick = () => {
-      const spec = pending.shift(); if (!spec) { console.info(`[BRT] ${routes.size} routes running, ${[...routes.values()].reduce((n, r) => n + r.fleet, 0)} buses`); ctx.onRouteReady && ctx.onRouteReady(); return; }
+      let spec = pending.shift();
+      if (!spec && !feedersDone) {   // v53: every stop location that no line reaches gets a short out-and-back feeder line (4 minute interval too)
+        feedersDone = true;
+        const have = new Set(); for (const r of routes.values()) for (const st of r.stops) have.add(st.axis + ',' + st.gi + ',' + st.c);
+        let nid = Math.max(...BUS_ROUTES.map(d => d.id)) + 1; const nid0 = nid;
+        for (const k of (ctx.stopLocations ? ctx.stopLocations() : [])) if (!have.has(k)) { const [axis, gi, c] = k.split(','), col = busColour(nid - 10); pending.push({ id: nid, name: 'BUS ' + nid, fleet: 1, phase: 0, vc: 30, hold: 0, feeder: [axis, +gi, +c], colorName: col[0], color: col[1], color2: col[2] || col[1], stopHolds: [] }); nid++; }
+        feederNext = nid + 1000;
+        spec = pending.shift();
+      }
+      if (!spec) { console.info(`[BRT] ${routes.size} routes running, ${[...routes.values()].reduce((n, r) => n + r.fleet, 0)} buses`); ctx.onRouteReady && ctx.onRouteReady(); return; }
       try {
-        const route = routeFromData({ ...spec, hold: spec.hold }, env);
+        let route = null;
+        if (spec.feeder) {
+          for (const path of feederPaths(...spec.feeder)) { route = routeFromData({ ...spec, path }, env); if (route) break; }
+          if (!route) {   // end junctions cannot turn a bus round: one-way loops round the block, one per direction (each serves one shelter of the pair)
+            let first = true;
+            for (const rev of [false, true]) for (const cycle of feederCycles(...spec.feeder, rev)) {
+              const sp = first ? spec : (() => { const id = feederNext++, col = busColour(id - 10); return { ...spec, id, name: 'BUS ' + id, colorName: col[0], color: col[1], color2: col[2] || col[1] }; })();
+              const rt = routeFromData({ ...sp, cycle }, env);
+              if (rt) { if (first) { route = rt; first = false; } else finishRoute(rt, sp); break; }
+            }
+          }
+        }
+        else route = routeFromData({ ...spec, hold: spec.hold }, env);
         if (route) finishRoute(route, spec); else console.warn('[BRT] ' + spec.name + ' does not match the current roads - skipped');
       } catch (e) { console.error('[BRT] could not build', spec.name, e); }
       setTimeout(tick, IS_MOBILE ? 40 : 12);
