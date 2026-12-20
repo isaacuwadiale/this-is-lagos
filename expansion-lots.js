@@ -17,7 +17,7 @@ export function emitLot(st, lot) {
   if (D.isBuilt(lot.type)) return paved(st, lot, R);   // buildings come from the old-city generator in game.js
   switch (lot.type) {
     case 'park': return;   // gardens removed: the plot stays plain empty ground (it may now carry a new building, see lotSpec)
-    case 'bush': return bushland(st, lot, R);
+    case 'bush': return D.bushAt(lot.cx, lot.cz) ? bushland(st, lot, R) : undefined;   // scattered garden-like patches removed (plain grass); only the big bushland areas keep their plants
     case 'tower': case 'highrise': case 'hotel': case 'hospital': case 'mall': case 'mid': return block(st, lot, R);
     case 'house': return house(st, lot, R, 1);
     case 'compound': return house(st, lot, R, 3 + Math.floor(R() * 4));
