@@ -171,6 +171,25 @@ function interval(ax, az, bx, bz, x0, x1, z0, z1) {   // Liang-Barsky: parameter
   }
   return t0 < t1 ? [t0, t1] : null;
 }
+// The expansion drops ~10% of its lateral road sections at random. A drop that touches a tram corridor leaves the road dead-ending at the tram line while its other part carries on
+// beyond it, so such a gap is filled in (only when the road really carries on at both sides, so no new dead end is created).
+const randomBase = (t, i, k) => hash(t === 'H' ? 21 : 23, i, k) < 0.9;
+function tramGap(t, i, k) {
+  if (t === 'X' || randomBase(t, i, k) || !lineExists(t, t === 'H' ? k : i)) return false;
+  const at = n => t === 'H' ? [i + n, k] : [i, k + n];
+  const touches = n => {
+    const [ii, kk] = at(n), a = t === 'H' ? nodeXZ(ii, kk) : nodeXZ(ii, kk), b = t === 'H' ? nodeXZ(ii + 1, kk) : nodeXZ(ii, kk + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let s = 0; s <= len; s += 15) { const f = s / len; if (tramDist(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f) < TRAM.CLEAR + 60) return true; }
+    return false;
+  };
+  // the run of consecutive dropped sections around this one (at most 3), bounded by kept sections on both sides
+  let lo = -1, hi = 1;
+  while (lo >= -4 && !randomBase(t, ...at(lo))) lo--;
+  while (hi <= 4 && !randomBase(t, ...at(hi))) hi++;
+  if (lo < -4 || hi > 4 || hi - lo - 1 > 3) return false;
+  for (let n = lo + 1; n < hi; n++) if (touches(n)) return true;   // the run touches a tram corridor: the road is cut off there although it carries on beyond it
+  return false;
+}
 export function makeEdge(t, i, k) {
   const key = t + i + ':' + k;
   let e = edgeCache.get(key); if (e) return e;
@@ -180,7 +199,7 @@ export function makeEdge(t, i, k) {
   else { a = [i * HW_STEP, k * DZ]; b = [i * HW_STEP, (k + 1) * DZ]; lineIdx = i; }
   const info = lineInfo(t, lineIdx), dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), exists = lineExists(t, lineIdx);
   e = { key, t, i, k, ax: a[0], az: a[1], bx: b[0], bz: b[1], len, dx: dx / len, dz: dz / len, info, line: info.id, lineT: t, lineIdx,
-        base: info.hwy || hash(t === 'H' ? 21 : 23, i, k) < 0.9, pieces: [] };
+        base: info.hwy || hash(t === 'H' ? 21 : 23, i, k) < 0.9 || tramGap(t, i, k), pieces: [] };
   // clip: stay on the map, stay out of the old city (highways stop at the old avenue ends = gateways) and out of the sea block
   const og = RING;   // every road ends exactly on the perimeter collector (a proper junction), never in a stub or taper short of it
   let pcs = [], inMap = !exists ? null : interval(a[0], a[1], b[0], b[1], -WORLD_HALF, WORLD_HALF, -WORLD_HALF, WORLD_HALF);
