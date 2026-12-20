@@ -154,12 +154,13 @@ function ltab(env) {
   if (LT && LT.env === env) return LT;
   const go = [[[], []], [[], []]], other = [[[], []], [[], []]];   // go[jType][grp] = [{S,R,L} per bin],  other[jType][grp][bin] = does the crossing group have green or an arrow?
   for (let jt = 0; jt < 2; jt++) for (let g = 0; g < 2; g++) for (let k = 0; k < 120; k++) {
-    const st = env.tl(k * 0.25 + 0.01)[jt], green = st[g * 2] === 2, arrow = st[g * 2 + 1] === 1, o = 1 - g;
-    go[jt][g][k] = { S: green, R: green || arrow, L: arrow, U: arrow }; other[jt][g][k] = st[o * 2] === 2 || st[o * 2 + 1] === 1;
+    const st = env.tl(k * 0.25 + 0.01)[jt], o = 1 - g;   // st = [g0 main, g0 left bulb, g0 right bulb, g1 main, g1 left, g1 right, stage]; 2 = green
+    const main = st[g * 3] === 2, left = st[g * 3 + 1] === 2, right = st[g * 3 + 2] === 2;
+    go[jt][g][k] = { S: main, R: right, L: left, U: left }; other[jt][g][k] = st[o * 3] === 2 || st[o * 3 + 1] === 2 || st[o * 3 + 2] === 2;
   }
   return (LT = { env, go, other });
 }
-function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?  straight: green. right: green or arrow. left / U-turn: arrow only
+function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?  straight: main green. right: right bulb green. left / U-turn: left bulb green only
   const tm = ((t % 30) + 30) % 30; return ltab(env).go[h.jType][h.grp][Math.floor(tm * 4)][h.turn];
 }
 // Permission is not enough: the bus must also be out of the junction before the crossing road gets a green or an arrow.

@@ -447,7 +447,10 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
 
   const trains = createTrains(scene);
   // ------------------------------------------------------------ per frame
-  const phase = (t) => [t < 14 ? 2 : t < 17 ? 1 : 0, t < 19 ? 0 : t < 33 ? 2 : t < 36 ? 1 : 0];
+  // 38 s cycle, two 19 s slots (one per road group): 4 s protected LEFT phase (3 s green + 1 s amber, everything else red), then main green with the RIGHT bulb (green, 2 s amber), 1 s all-red.
+  // A group's left bulb is green only while every other approach is red, and its right bulb is red during that phase, so turning traffic never meets opposing traffic.
+  const slot = r => [r < 4 ? 0 : r < 15 ? 2 : r < 18 ? 1 : 0, r < 3 ? 2 : r < 4 ? 1 : 0, r < 4 ? 0 : r < 16 ? 2 : r < 18 ? 1 : 0];   // [main, left, right]
+  const phase = (t) => t < 19 ? [slot(t), [0, 0, 0]] : [[0, 0, 0], slot(t - 19)];
   let waterT = 0;
   EXP.update = (dt, px, pz) => {
     waterT += dt; waterTex.offset.set(waterT * 0.011, waterT * 0.007);
@@ -459,9 +462,12 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       for (const jr of st.sig) {
         const ph = phase((now + jr.off) % 38);
         for (let g = 0; g < 2; g++) {
-          if (ph[g] === jr.last[g]) continue; jr.last[g] = ph[g];
-          const c = [ph[g] === 0 ? RED_ON : RED_OFF, ph[g] === 1 ? YEL_ON : YEL_OFF, ph[g] === 2 ? GRN_ON : GRN_OFF];
+          const [pm, pl, pr] = ph[g], key = pm * 9 + pl * 3 + pr;
+          if (key === jr.last[g]) continue; jr.last[g] = key;
+          const c = [pm === 0 ? RED_ON : RED_OFF, pm === 1 ? YEL_ON : YEL_OFF, pm === 2 ? GRN_ON : GRN_OFF], bulb = [RED_ON, YEL_ON, GRN_ON];
           for (const lamps of jr.groups[g]) for (let q = 0; q < 3; q++) st.lampMesh.setColorAt(lamps[q], _c.setRGB(c[q][0], c[q][1], c[q][2]));
+          for (const i of jr.turn[g].L) st.lampMesh.setColorAt(i, _c.setRGB(bulb[pl][0], bulb[pl][1], bulb[pl][2]));
+          for (const i of jr.turn[g].R) st.lampMesh.setColorAt(i, _c.setRGB(bulb[pr][0], bulb[pr][1], bulb[pr][2]));
           dirty = true;
         }
       }

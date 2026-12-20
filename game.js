@@ -1772,11 +1772,11 @@ for (const e of deadEnds) {           // "DEAD END" board beside the entrance si
 //   road's turns into the stem, then through road 8 s green + 3 s amber.
 // Heads are 30% smaller than before and the masts 30% taller.
 // ============================================================================
-const TL_SIZE = 0.7, TL_TALL = 1.3 * 1.5;
+const TL_SIZE = 0.7, TL_TALL = 1.3 * 1.5 * 0.8;   // masts / arms / head height 20% lower (head size unchanged)
 const TL_POLE_H = 15.5 * TL_TALL, TL_HEAD_Y = 13.0 * TL_TALL, TL_ARM_LEN = AVE_HALF / 2 + 2.5;   // the arm reaches the middle of the approaching lanes
 const TL_ARM_OUT = 2.5, TL_ZEBRA_MID = 6;                        // pole stands 2.5 beyond the kerb, level with the middle of the zebra
 const TL_HOUSE_H = 6.8 * TL_SIZE, TL_LAMP_R = 0.88 * TL_SIZE, TL_LAMP_DY = [2.2 * TL_SIZE, 0, -2.2 * TL_SIZE];   // red on top, amber, green at the bottom
-const TL_ARROW_Y = TL_HEAD_Y - TL_HOUSE_H / 2 - 0.05 - 1.0, TL_ARROW_DX = 0.78;                              // arrow head hangs under the round head
+const TL_TURN_DX = 1.25 * TL_SIZE + 0.4, TL_TURN_R = 0.36, TL_TURN_W = 0.9, TL_TURN_H = 1.3, TL_TURN_D = 1.3;   // turn bulb: one small round lamp in its own little housing right beside the amber lamp (left or right)
 function mergeSimple(parts) {   // [[geometry, Matrix4]] -> one indexed geometry (position + normal only)
   const pos = [], nor = [], idx = []; let base = 0;
   for (const [g0, m] of parts) {
@@ -1797,58 +1797,59 @@ const tlMastGeo = mergeSimple([
   [new THREE.BoxGeometry(0.25, TL_POLE_H - 0.45 - (TL_HEAD_Y + TL_HOUSE_H / 2), 0.25), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, (TL_POLE_H - 0.45 + TL_HEAD_Y + TL_HOUSE_H / 2) / 2, 0)],   // hanger
   [new THREE.BoxGeometry(2.5 * TL_SIZE, TL_HOUSE_H, 2.0 * TL_SIZE), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0)],                       // round head
   [new THREE.BoxGeometry(2.9 * TL_SIZE, TL_HOUSE_H + 0.25, 0.25 * TL_SIZE), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_HEAD_Y, 0.85 * TL_SIZE)],   // back plate
-  [new THREE.BoxGeometry(3.1, 2.0, 1.2), new THREE.Matrix4().makeTranslation(TL_ARM_LEN, TL_ARROW_Y, 0)],                                                   // arrow head
 ]);
 const tlMastMat = mat(0x2d3338, 0.6, 0.3); keepVisible(tlMastMat, { extX: 0.8, extZ: 0.8, key: 'mast' });
 const tlLampGeo = new THREE.CylinderGeometry(TL_LAMP_R, TL_LAMP_R, 0.2, 14); tlLampGeo.rotateX(Math.PI / 2); tlLampGeo.translate(0, 0, -1.0 * TL_SIZE);   // on the driver-facing side
-const tlArrowGeo = (() => {   // flat arrow pointing +x; right-turn arrows are the same shape mirrored by the instance
-  const sh = new THREE.Shape(); sh.moveTo(-0.5, -0.15); sh.lineTo(0.05, -0.15); sh.lineTo(0.05, -0.4); sh.lineTo(0.55, 0); sh.lineTo(0.05, 0.4); sh.lineTo(0.05, 0.15); sh.lineTo(-0.5, 0.15); sh.closePath();
-  const g = new THREE.ShapeGeometry(sh); g.translate(0, 0, -0.62); return g;
-})();
+const tlTurnGeo = new THREE.CylinderGeometry(TL_TURN_R, TL_TURN_R, 0.2, 14); tlTurnGeo.rotateX(Math.PI / 2); tlTurnGeo.translate(0, 0, -(TL_TURN_D / 2 + 0.02));   // bulb on the driver-facing face of its housing
 const roadArrowGeo = (() => {   // the new city's direction arrow, painted flat on the road: triangle head (tip +5.2, base -2.6, half-width 1.65) + shaft (-6.8 .. -2.6, width 1.1)
   const sh = new THREE.Shape(); sh.moveTo(-6.8, -0.55); sh.lineTo(-2.6, -0.55); sh.lineTo(-2.6, -1.65); sh.lineTo(5.2, 0); sh.lineTo(-2.6, 1.65); sh.lineTo(-2.6, 0.55); sh.lineTo(-6.8, 0.55); sh.closePath();
   const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); return g;   // lies flat, faces up
 })();
 const tlLampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });     // colour comes from the instances
-const tlArrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side: THREE.DoubleSide });
 const TL_LIT = [new THREE.Color(0xff2a1a), new THREE.Color(0xffc21a), new THREE.Color(0x27e870)];
 const TL_DIM = [new THREE.Color(0x3a0c08), new THREE.Color(0x3a2c06), new THREE.Color(0x06301a)];
 const tlLampMeshes = new Set();                                   // lamp + arrow meshes of the loaded chunks
 let tlStage = -1;
-// phase tables: [state of group 0, arrow of group 0, state of group 1, arrow of group 1, stage id]; state 0 red, 1 amber, 2 green
+// phase tables, one record per junction type: [g0 main, g0 left bulb, g0 right bulb, g1 main, g1 left bulb, g1 right bulb, stage id]; every value 0 red, 1 amber, 2 green.
 // crossroads: group 0 = roads along z, group 1 = roads along x.  T-junctions: group 0 = through road, group 1 = the stem.
+// The turn bulbs never let opposing traffic meet:
+//   LEFT bulb  = its own protected 4 s phase (3 s green + 1 s amber) while EVERYTHING else is red, so a left turn never crosses oncoming cars;
+//   RIGHT bulb = follows the main green (green, then a short 2 s amber) and is red during the left phase, so a right turn never merges with an opposing left turn.
 // ---- shared world clock (seconds): the traffic lights AND the BRT buses run on it, so every player sees the same lights and the same buses.
 // It is the device clock corrected by an internet time server (lagos-time.js), so a wrong phone clock does not matter.
 let tilFrameT = LT.nowSec();
 const tilClock = () => LT.nowSec();   // true Lagos time in seconds (device clock corrected by a time server, see lagos-time.js)
-function tlCross(t) {
-  if (t < 4) return [0, 1, 0, 0, 0];
-  if (t < 12) return [2, 0, 0, 0, 1];
-  if (t < 15) return [1, 0, 0, 0, 2];
-  if (t < 19) return [0, 0, 0, 1, 3];
-  if (t < 27) return [0, 0, 2, 0, 4];
-  return [0, 0, 1, 0, 5];
+// one group's slot: r = seconds into its own slot.  left phase 0-4, main green + right green after that, then amber.
+function tlGroup(r, greenEnd, rightGreenEnd, ambEnd) {   // -> [main, left, right]
+  const left = r < 3 ? 2 : r < 4 ? 1 : 0;
+  const main = r < 4 ? 0 : r < greenEnd ? 2 : r < ambEnd ? 1 : 0;
+  const right = r < 4 ? 0 : r < rightGreenEnd ? 2 : r < ambEnd ? 1 : 0;
+  return [main, left, right];
 }
+const TL_RED3 = [0, 0, 0];
+// crossroads (30 s): group 0 slot 0-15 (4 s left, green to 12, amber 12-15), group 1 slot 15-30 the same.
+function tlCross(t) {
+  const a = t < 15, g = tlGroup(a ? t : t - 15, 12, 13, 15), stage = Math.floor((a ? t : t - 15) < 3 ? 0 : (a ? t : t - 15) < 4 ? 1 : (a ? t : t - 15) < 12 ? 2 : (a ? t : t - 15) < 13 ? 3 : 4) + (a ? 0 : 5);
+  return a ? [...g, ...TL_RED3, stage] : [...TL_RED3, ...g, stage];
+}
+// T-junction (30 s): the stem (group 1) goes first: 4 s left phase, green to 10, amber 10-13; then the through road (group 0): 4 s left phase (its turns into the stem), green to 27, amber 27-30.
 function tlTee(t) {
-  if (t < 4) return [0, 0, 0, 1, 0];
-  if (t < 10) return [0, 0, 2, 0, 1];
-  if (t < 13) return [0, 0, 1, 0, 2];
-  if (t < 17) return [0, 1, 0, 0, 3];
-  if (t < 27) return [2, 0, 0, 0, 4];   // was 25: the T-junction cycle is now 30 s like the crossroads, so buses can keep an exact 4-minute rhythm
-  return [1, 0, 0, 0, 5];
+  const a = t < 13, r = a ? t : t - 13, g = a ? tlGroup(r, 10, 11, 13) : tlGroup(r, 14, 15, 17);   // through road: green 17..27 (= r 4..14), amber 27..30 (= r 14..17)
+  const stage = (r < 3 ? 0 : r < 4 ? 1 : r < (a ? 10 : 14) ? 2 : r < (a ? 11 : 15) ? 3 : 4) + (a ? 0 : 5);
+  return a ? [...TL_RED3, ...g, stage] : [...g, ...TL_RED3, stage];
 }
 function tlStates(now = tilClock()) { return [tlCross(now % 30), tlTee(now % 30)]; }   // index = junction type (0 crossroads, 1 T)
 function tlColour(mesh, snap) {
-  const meta = mesh.userData.tlMeta, arrow = mesh.userData.tlArrow;
+  const meta = mesh.userData.tlMeta, turn = mesh.userData.tlTurn;
   for (let i = 0; i < meta.length; i++) {
     const st = snap[meta[i][0]], g = meta[i][1];
-    if (arrow) mesh.setColorAt(i, st[g * 2 + 1] ? TL_LIT[2] : TL_DIM[2]);
-    else { const s = st[g * 2]; for (let k = 0; k < 3; k++) mesh.setColorAt(i * 3 + k, k === s ? TL_LIT[k] : TL_DIM[k]); }
+    if (turn) mesh.setColorAt(i, TL_LIT[st[g * 3 + meta[i][2]]]);   // turn bulb: always shows red / amber / green (meta[2]: 1 left, 2 right)
+    else { const s = st[g * 3]; for (let k = 0; k < 3; k++) mesh.setColorAt(i * 3 + k, k === s ? TL_LIT[k] : TL_DIM[k]); }
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 function updateTrafficLights() {
-  const snap = tlStates(), id = snap[0][4] * 10 + snap[1][4];
+  const snap = tlStates(), id = snap[0][6] * 10 + snap[1][6];
   if (id === tlStage) return;
   tlStage = id;
   for (const m of tlLampMeshes) tlColour(m, snap);
@@ -1863,7 +1864,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   const xMin = cx * CHUNK_SIZE, xMax = xMin + CHUNK_SIZE, zMin = cz * CHUNK_SIZE, zMax = zMin + CHUNK_SIZE;
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
   const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [], roadArrows = [];
-  const tlMast = [], tlLamp = [], tlHeadMeta = [], tlArrow = [], tlArrowMeta = [];   // traffic lights of the junctions in this chunk
+  const tlMast = [], tlLamp = [], tlHeadMeta = [], tlTurn = [], tlTurnMeta = [], tlTurnBody = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
   const ZW = WALK_W, ZEBRA_T = 0.15 * 3 * 2;   // zebra: stripes run along the drive direction, ZW long (= red walkway width), 6x the lane-line thickness (3x, then doubled)
   const PAVE_W = WALK_W - 0.24, PAVE_C = 0.24 + PAVE_W / 2;   // red walkway: from the kerb out to the building line
@@ -2090,8 +2091,12 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           tlMast.push({ x: mx, y: 0, z: mz, ry, sx: 1, sy: 1, sz: 1 });
           for (const dy of TL_LAMP_DY) tlLamp.push({ x: mx + TL_ARM_LEN * cs, y: TL_HEAD_Y + dy, z: mz - TL_ARM_LEN * sn, ry, sx: 1, sy: 1, sz: 1 });
           tlHeadMeta.push([jType, grp]);
-          if (openOut(hdz, -hdx)) { tlArrow.push({ x: mx + (TL_ARM_LEN + TL_ARROW_DX) * cs, y: TL_ARROW_Y, z: mz - (TL_ARM_LEN + TL_ARROW_DX) * sn, ry, sx: 1, sy: 1, sz: 1 }); tlArrowMeta.push([jType, grp]); }    // left-turn arrow
-          if (openOut(-hdz, hdx)) { tlArrow.push({ x: mx + (TL_ARM_LEN - TL_ARROW_DX) * cs, y: TL_ARROW_Y, z: mz - (TL_ARM_LEN - TL_ARROW_DX) * sn, ry, sx: -1, sy: 1, sz: 1 }); tlArrowMeta.push([jType, grp]); }   // right-turn arrow
+          // turn bulbs: local +x is the driver's LEFT; the left bulb sits left of the amber lamp, the right bulb right of it (only where that turn leads to a road)
+          for (const [lx, kind, ox, oz] of [[TL_ARM_LEN + TL_TURN_DX, 1, hdz, -hdx], [TL_ARM_LEN - TL_TURN_DX, 2, -hdz, hdx]]) {
+            if (!openOut(ox, oz)) continue;
+            tlTurnBody.push({ x: mx + lx * cs, y: TL_HEAD_Y, z: mz - lx * sn, ry, sx: TL_TURN_W, sy: TL_TURN_H, sz: TL_TURN_D });
+            tlTurn.push({ x: mx + lx * cs, y: TL_HEAD_Y, z: mz - lx * sn, ry, sx: 1, sy: 1, sz: 1 }); tlTurnMeta.push([jType, grp, kind]);
+          }
         }
       }
     }
@@ -2126,7 +2131,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(heads, headGeo, lampGlow, group);
   batch(tlMast, tlMastGeo, tlMastMat, group);
   { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
-  { const am = batch(tlArrow, tlArrowGeo, tlArrowMat, group); if (am) { am.userData.tlMeta = tlArrowMeta; am.userData.tlArrow = true; tlColour(am, tlStates()); tlLampMeshes.add(am); } }
+  batch(tlTurnBody, UNIT_BOX, tlMastMat, group);
+  { const am = batch(tlTurn, tlTurnGeo, tlLampMat, group); if (am) { am.userData.tlMeta = tlTurnMeta; am.userData.tlTurn = true; tlColour(am, tlStates()); tlLampMeshes.add(am); } }
   batch(shelterRoofs, UNIT_BOX, shelterRoofMat, group);
   batch(shelterBacks, UNIT_BOX, shelterGlassMat, group);
   batch(shelterSides, UNIT_BOX, shelterGlassMat, group);

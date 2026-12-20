@@ -297,29 +297,37 @@ function junctionPaint(P, j) {
 }
 
 // ---------------------------------------------------------------- overhead lane-control gantry on highways: a green lamp hangs above EVERY lane
+const SIG_POLE_H = 29.4 * 0.8, SIG_BEAM_Y = 28.5 * 0.8, SIG_HEAD_Y = SIG_BEAM_Y - 7.6;   // traffic-light bars 20% lower; head (7.2 tall) hangs 0.4 under the beam as before
 function gantry(st, s, a, base) {
   const info = s.info, nx = -s.dz, nz = s.dx, x = s.ax + s.dx * a, z = s.az + s.dz * a, hwd = info.hw + 4, half = info.lanes / 2, medH = info.med / 2;
-  for (const sd of [-1, 1]) st.inst.pole.push({ x: x + nx * sd * hwd, y: 0, z: z + nz * sd * hwd, sx: 1.2, sy: 29.4, sz: 1.2 });
-  st.inst.beam.push({ x, y: 28.5, z, ry: Math.atan2(-nz, nx), sx: hwd * 2, sy: 1.1, sz: 1.1 });
+  for (const sd of [-1, 1]) st.inst.pole.push({ x: x + nx * sd * hwd, y: 0, z: z + nz * sd * hwd, sx: 1.2, sy: SIG_POLE_H, sz: 1.2 });
+  st.inst.beam.push({ x, y: SIG_BEAM_Y, z, ry: Math.atan2(-nz, nx), sx: hwd * 2, sy: 1.1, sz: 1.1 });
   st.colliders.push({ minX: x + nx * hwd - 0.8, maxX: x + nx * hwd + 0.8, minZ: z + nz * hwd - 0.8, maxZ: z + nz * hwd + 0.8 }, { minX: x - nx * hwd - 0.8, maxX: x - nx * hwd + 0.8, minZ: z - nz * hwd - 0.8, maxZ: z - nz * hwd + 0.8 });
   for (const sd of [-1, 1]) for (let l = 0; l < half; l++) {
     const o = sd * (medH + (l + 0.5) * 12), hx = x + nx * o, hz = z + nz * o, fx = -sd * s.dx, fz = -sd * s.dz;   // right-hand traffic: lanes on the +n side travel +d, and look at a head that faces -d
     head(st, hx, hz, fx, fz, -1, 0);
   }
 }
-function head(st, x, z, fx, fz, group, hi) {   // one signal head hanging 11.6 above the road; group -1 = static green
-  const ry = Math.atan2(fx, fz), idx = st.inst.sigHead.length;
-  st.inst.sigHead.push({ x, y: 20.9, z, ry, sx: 3, sy: 7.2, sz: 2 });
-  st.inst.hanger.push({ x, y: 28.1, z, ry, sx: 0.5, sy: 0.7, sz: 0.5 });
+function head(st, x, z, fx, fz, group, hi, turns) {   // one signal head hanging from the beam; group -1 = static green; turns = { L, R }: add a turn bulb beside the amber lamp
+  const ry = Math.atan2(fx, fz), Y0 = SIG_HEAD_Y;
+  st.inst.sigHead.push({ x, y: Y0, z, ry, sx: 3, sy: 7.2, sz: 2 });
+  st.inst.hanger.push({ x, y: Y0 + 7.2, z, ry, sx: 0.5, sy: 0.7, sz: 0.5 });
   const lampIdx = [];
-  for (let q = 0; q < 3; q++) { lampIdx.push(st.inst.sigLamp.length); st.inst.sigLamp.push({ x: x + fx * 1.05, y: 20.9 + 1.1 + (2 - q) * 2.1, z: z + fz * 1.05, ry, sx: 1.7, sy: 1.7, sz: 0.5, grp: group, q }); }
+  for (let q = 0; q < 3; q++) { lampIdx.push(st.inst.sigLamp.length); st.inst.sigLamp.push({ x: x + fx * 1.05, y: Y0 + 1.1 + (2 - q) * 2.1, z: z + fz * 1.05, ry, sx: 1.7, sy: 1.7, sz: 0.5, grp: group, q }); }
+  if (turns) for (const [kind, u] of [['L', -2.15], ['R', 2.15]]) {   // local +x = the driver's right: the left bulb sits left of the amber lamp, the right bulb right of it
+    if (!turns[kind]) continue;
+    const bx = x + fz * u, bz = z - fx * u;
+    st.inst.sigHead.push({ x: bx, y: Y0 + 2.0, z: bz, ry, sx: 1.5, sy: 2.4, sz: 1.6 });   // its own little housing, level with the amber lamp
+    lampIdx[kind] = st.inst.sigLamp.length;
+    st.inst.sigLamp.push({ x: bx + fx * 0.85, y: Y0 + 3.2, z: bz + fz * 0.85, ry, sx: 1.1, sy: 1.1, sz: 0.4, grp: group, q: 0, turn: kind });   // starts red
+  }
   return lampIdx;
 }
 // traffic signals: heads over every lane of every inbound approach, on a gantry beam.
 // RIGHT-hand traffic: an arm points away from the junction (direction a), inbound traffic drives -a on the right of its own direction,
 // which is the -n side of the arm (n = (-dz, dx)). So the pole, the beam and the heads are all on the -n side, over the inbound lanes.
 export function signals(st, j, maxHW) {
-  const ref = j.arms[0].ang, phaseOff = D.hash(Math.round(j.x), Math.round(j.z), 17) * 38, jr = { off: phaseOff, groups: [[], []], last: [-1, -1] };
+  const ref = j.arms[0].ang, phaseOff = D.hash(Math.round(j.x), Math.round(j.z), 17) * 38, jr = { off: phaseOff, groups: [[], []], turn: [{ L: [], R: [] }, { L: [], R: [] }], last: [-1, -1] };
   for (const a of j.arms) {
     const info = a.info, nx = -a.dz, nz = a.dx, tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB'], clear = tr.clear || 60, half = Math.max(1, info.lanes / 2), medH = info.med / 2;
     let d = Math.abs(((a.ang - ref) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d;
@@ -331,13 +339,18 @@ export function signals(st, j, maxHW) {
       if (!D.onRoad(px, pz, 2, a.seg.line)) { found = true; break; }
     }
     if (!found) continue;                                  // (only links too short to hold a gantry: the neighbouring junction's lights govern them)
-    st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: 29.4, sz: 1.1 });
+    st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: SIG_POLE_H, sz: 1.1 });
     st.colliders.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 });
     const c0 = (hwd + medH) / 2, L = hwd - medH;
-    st.inst.beam.push({ x: bx - nx * c0, y: 28.5, z: bz - nz * c0, ry: Math.atan2(-nz, nx), sx: L, sy: 1, sz: 1 });
+    st.inst.beam.push({ x: bx - nx * c0, y: SIG_BEAM_Y, z: bz - nz * c0, ry: Math.atan2(-nz, nx), sx: L, sy: 1, sz: 1 });
     for (let l = 0; l < half; l++) {
-      const o = -(medH + (l + 0.5) * 12), lamps = head(st, bx + nx * o, bz + nz * o, a.dx, a.dz, grp, 0);
+      // a left / right turn bulb exists only where that turn leads to a road: on the leftmost lane's head (lane next to the centre) and the rightmost lane's head
+      const lx = -a.dz, lz = a.dx, rx = a.dz, rz = -a.dx;   // the driver's left / right (heading = -a)
+      const hasL = j.arms.some(b => b !== a && b.dx * lx + b.dz * lz > 0.35), hasR = j.arms.some(b => b !== a && b.dx * rx + b.dz * rz > 0.35);
+      const o = -(medH + (l + 0.5) * 12), lamps = head(st, bx + nx * o, bz + nz * o, a.dx, a.dz, grp, 0, { L: hasL && l === 0, R: hasR && l === half - 1 });
       jr.groups[grp].push(lamps);
+      if (lamps.L !== undefined) jr.turn[grp].L.push(lamps.L);
+      if (lamps.R !== undefined) jr.turn[grp].R.push(lamps.R);
     }
   }
   st.sig.push(jr);
