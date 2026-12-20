@@ -113,7 +113,8 @@ export function buildTram(st, net) {
         }
         return true;
       };
-      for (const sd of [1, -1]) {
+      // Each approach (sd = which end the tram comes from) gets TWO signals, one on each side of the tram line (side = +1 / -1), both facing the oncoming tram.
+      for (const sd of [1, -1]) for (const side of [1, -1]) {
         const fx = -sd * dx, fz = -sd * dz, ry = Math.atan2(fx, fz);
         let sx = 0, sz = 0, found = false;
         const o0 = T.TRACK + 4.4, offs = [o0, 14, 18, 22, 27, 31, 36];
@@ -121,7 +122,7 @@ export function buildTram(st, net) {
           const uu = q.u - sd * (q.hu + 1.5 + RMP + 6 + back * 10);
           if (crs.some(o2 => o2 !== q && Math.abs(o2.u - uu) < o2.hu + 4)) continue;   // would stand inside another crossing road
           for (const oo of offs) {
-            const [px2, , pz2] = pt(uu, sd * oo, 0);
+            const [px2, , pz2] = pt(uu, side * oo, 0);
             if (offRoad(px2, pz2)) { sx = px2; sz = pz2; found = true; break; }
           }
         }
