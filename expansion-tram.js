@@ -8,7 +8,7 @@ import { SIGN_CELLS } from './expansion-gfx.js';
 import { orientedBox } from './expansion-roads.js';
 
 const T = D.TRAM, BALLAST = [0.43, 0.41, 0.38], SLEEP = [0.3, 0.26, 0.22], RAIL = [0.02, 0.02, 0.02], PLAT = [0.78, 0.78, 0.76], YEL = [0.95, 0.78, 0.2], RED = [0.85, 0.15, 0.12];
-const YB = 0.36, YS = 0.4, YR = 0.5, FB = 0.06, FR = 0.14, RMP = 3;   // ballast / sleeper / rail heights; FB / FR = level with the road at a crossing; RMP = length of the ramp down to it
+const YB = 0.06, YS = 0.08, YR = 0.14, FB = 0.06, FR = 0.14, RMP = 3;   // ballast / sleeper / rail heights; FB / FR = level with the road at a crossing; RMP = length of the ramp down to it
 const col3 = h => new THREE.Color(h).toArray();
 export const XC = { RED_ON: col3(0xff2a1a), RED_OFF: col3(0x3a0c08), GRN_ON: col3(0x27e870), GRN_OFF: col3(0x06301a), BLU_ON: col3(0x2f8dff), BLU_OFF: col3(0x0a1a3c) };
 const STATIONS = ['Yaba Junction', 'Oshodi Central', 'Ikeja Terminal', 'Marina Square', 'Apapa Wharf', 'Lekki Gate', 'Surulere Park', 'Maryland Mall', 'Ajah Cross', 'Mile 12 Market', 'Ketu Plaza', 'Obalende Hub', 'Festac Town', 'Agege Junction', 'Ojota Interchange', 'Ikoyi Quay', 'Victoria Island', 'Ebute Metta', 'Iyana Ipaja', 'Ikorodu Road',
