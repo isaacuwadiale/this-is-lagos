@@ -16,7 +16,7 @@ export function emitLot(st, lot) {
   if (lot.type === 'dealer') { if (lot.acc0) st.A.quad([lot.cx - 13, 0.05, lot.z0 - lot.acc0], [lot.cx + 13, 0.05, lot.z0 - lot.acc0], [lot.cx + 13, 0.05, lot.z0 + 1], [lot.cx - 13, 0.05, lot.z0 + 1], [0, 1, 0], APRON); return; }
   if (D.isBuilt(lot.type)) return paved(st, lot, R);   // buildings come from the old-city generator in game.js
   switch (lot.type) {
-    case 'park': return park(st, lot, R);
+    case 'park': return;   // gardens removed: the plot stays plain empty ground (it may now carry a new building, see lotSpec)
     case 'bush': return bushland(st, lot, R);
     case 'tower': case 'highrise': case 'hotel': case 'hospital': case 'mall': case 'mid': return block(st, lot, R);
     case 'house': return house(st, lot, R, 1);

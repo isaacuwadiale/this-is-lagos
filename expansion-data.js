@@ -919,8 +919,19 @@ function lotSpec(x0, x1, z0, z1, seed) {
   else if (u > 0.42) { type = r < 0.14 ? 'school' : r < 0.22 ? 'church' : r < 0.3 ? 'mosque' : r < 0.4 ? 'market' : r < 0.47 ? 'fuel' : r < 0.55 ? 'warehouse' : r < 0.62 ? 'hotel' : 'mid'; floors = 4 + Math.floor(r2 * 13); }
   else if (u > 0.22) { type = r < 0.1 ? 'school' : r < 0.17 ? 'church' : r < 0.23 ? 'mosque' : r < 0.32 ? 'shop' : r < 0.4 ? 'market' : r < 0.46 ? 'warehouse' : r < 0.52 ? 'mid' : r < 0.62 ? 'compound' : 'house'; floors = type === 'mid' ? 4 + Math.floor(r2 * 5) : 1 + Math.floor(r2 * 3); }
   else { type = r < 0.35 ? 'house' : r < 0.5 ? 'compound' : r < 0.58 ? 'shop' : r < 0.64 ? 'church' : r < 0.7 ? 'warehouse' : 'bush'; floors = 1 + Math.floor(r2 * 2); }
+  // NEW BUILDINGS (+40%): a share of the empty plots (scattered bush plots and the former garden plots; never the big bushland areas) now carries a building.
+  // The choice is made from the lot's own seed, so every browser gets the same city and existing built lots stay exactly as they were.
+  if ((type === 'park' || (type === 'bush' && !bush)) && hash(seed, 77) < NEW_BUILD_SHARE) {
+    const q = hash(seed, 78), q2 = hash(seed, 79), q3 = hash(seed, 80);
+    if (u > 0.8) { type = q < 0.12 ? 'highrise' : q < 0.2 ? 'hotel' : 'tower'; floors = type === 'tower' ? 40 + Math.floor(q2 * 56) : 18 + Math.floor(q2 * 22); }
+    else if (u > 0.62) { type = q < 0.28 ? 'tower' : q < 0.45 ? 'hotel' : q < 0.55 ? 'hospital' : q < 0.62 ? 'mall' : 'highrise'; floors = type === 'tower' ? 36 + Math.floor(q2 * 28) : type === 'mall' ? 3 + Math.floor(q2 * 3) : 14 + Math.floor(q2 * 24); }
+    else if (u > 0.42) { type = q < 0.14 ? 'school' : q < 0.22 ? 'church' : q < 0.3 ? 'mosque' : q < 0.4 ? 'market' : q < 0.47 ? 'fuel' : q < 0.55 ? 'warehouse' : q < 0.62 ? 'hotel' : 'mid'; floors = 4 + Math.floor(q2 * 13); }
+    else if (u > 0.22) { type = q < 0.1 ? 'school' : q < 0.17 ? 'church' : q < 0.23 ? 'mosque' : q < 0.32 ? 'shop' : q < 0.4 ? 'market' : q < 0.46 ? 'warehouse' : q < 0.52 ? 'mid' : q < 0.62 ? 'compound' : 'house'; floors = type === 'mid' ? 4 + Math.floor(q2 * 5) : 1 + Math.floor(q2 * 3); }
+    else { type = q < 0.4 ? 'house' : q < 0.56 ? 'compound' : q < 0.66 ? 'shop' : q < 0.72 ? 'church' : 'warehouse'; floors = 1 + Math.floor(q2 * 2); }
+  }
   return { x0, x1, z0, z1, cx, cz, w, d, type, floors, seed, u };
 }
+const NEW_BUILD_SHARE = 0.75;   // share of empty plots that get a new building (tuned so the building count rises by about 40%)
 
 // ------------------------------------------------------------------ map helpers
 export function roadsForMap(x0, z0, x1, z1, hwyOnly) {

@@ -161,15 +161,30 @@ function junctionPaint(P, j) {
     const usable = len - Math.max(cA, 0) - Math.max(cB, 0) - 30;
     const tramFree = () => { for (let a = 0; a < len; a += 30) { if (D.tramDist(s.ax + s.dx * a, s.az + s.dz * a) < D.TRAM.CLEAR + 30) return false; } return true; };
     const stops = [];
-    if (!tiny && !anyElev && !taper && tramFree()) {
-      // old-city spacing: one shelter pair every 630 units along each road. A target that lands in a junction slides along its road piece
-      // to the nearest legal spot, so far more roads get their shelters than before.
+    // EVERY road (2-lane, 4-lane, highways, roads with flyovers / bridges / gateway tapers) gets a shelter pair at the old-city spacing of 630 units.
+    // The old whole-segment bans (any bridge, any taper, any tram nearby) removed almost every highway shelter; now each 630-unit target is checked
+    // on its own: level ground, full road width, clear of trams / decks / other roads. A target that fails slides along the road to the nearest legal spot.
+    if (!tiny) {
       const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;
+      const gateLo = gateA ? 140 : 0, gateHi = gateB ? len - 140 : len;   // keep the shelter off the narrowing gateway taper
+      const legal = a => {
+        if (a < Math.max(lo, gateLo + 22) || a > Math.min(hi, gateHi - 22)) return false;
+        for (let e = -20; e <= 20.1; e += 5) if (elev(a + e) > 0.01) return false;      // level ground only (not on a bridge / flyover ramp)
+        for (const sd of [1, -1]) for (const e of [-18, -12, 0, 12, 18]) for (const o of [hw + 1, hw + 6, hw + 12]) {
+          const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o;
+          if (D.onRoad(x, zz, 2, s.line)) return false;                                   // never on another road
+          if (D.tramDist(x, zz) < D.TRAM.HALF + 14) return false;                         // never on the tram corridor
+          if (D.decksAt(x, zz)) return false;                                              // never under a flyover / bridge deck
+        }
+        return true;
+      };
       if (hi > lo) for (let T = 315 + Math.ceil((g0 - 70 - 315) / 630) * 630; T < g0 + len + 70; T += 630) {
-        const a = Math.max(lo, Math.min(hi, T - g0));
-        let clear = true;
-        for (const sd of [1, -1]) for (const e of [-12, 0, 12]) for (const o of [hw + 1, hw + 12]) { const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o; if (D.onRoad(x, zz, 2, s.line)) clear = false; }
-        if (clear) { const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z); st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 }); }
+        const a0 = Math.max(lo, Math.min(hi, T - g0));
+        let a = null;
+        for (const d of [0, 10, -10, 22, -22, 36, -36, 54, -54, 80, -80, 110, -110, 150, -150, 200, -200, 260, -260, 320, -320]) { const q = a0 + d; if (legal(q)) { a = q; break; } }
+        if (a === null) continue;
+        if (stops.some(z => Math.abs(z.shel - a) < 60)) continue;
+        const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z); st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 });
       }
     }
     const inStop = a => stops.some(z => a > z.s0 - 6 && a < z.s1 + 6);
@@ -363,10 +378,10 @@ function nameBoards(st, j) {
     const { a, b, C, R } = c, wk = a.info.walk;
     const dx = c.P[0] - C[0], dz = c.P[1] - C[1], l = Math.hypot(dx, dz) || 1;
     let px = 0, pz = 0, ok = false;
-    for (const k of [wk * 0.5 + 6, wk * 0.5 + 10, wk * 0.5 + 15, wk * 0.5 + 22]) {
+    for (const k of [wk * 0.5 + 8, wk * 0.5 + 12, wk * 0.5 + 17, wk * 0.5 + 24]) {
       if (R - k < 4) break;
       px = C[0] + dx / l * (R - k); pz = C[1] + dz / l * (R - k);
-      if (!D.onRoad(px, pz, 6)) { ok = true; break; }
+      if (!D.onRoad(px, pz, 9)) { ok = true; break; }
     }
     if (!ok) continue;
     st.poleRecs.push({ x: px, y: 0, z: pz, sx: 0.9, sy: 16.4, sz: 0.9 });   // the pole reaches above the top board

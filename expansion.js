@@ -382,7 +382,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         for (const [s, face] of [[-26, -1], [sp.len + 26, 1]]) {
           const [x, z] = P(s, 0);
           // the two posts stand beside the carriageway; if a crossing road runs there they step outward until both are clear of every road
-          let po = outer + 2; for (let t = 0; t < 34; t++) { const a1 = P(s, po), b1 = P(s, -po); if (!D.onRoad(a1[0], a1[1], 2.5) && !D.onRoad(b1[0], b1[1], 2.5)) break; po += 3; }
+          let po = outer + 2; for (let t = 0; t < 34; t++) { const a1 = P(s, po), b1 = P(s, -po); if (!D.onRoad(a1[0], a1[1], 6) && !D.onRoad(b1[0], b1[1], 6)) break; po += 3; }
           for (const sd of [-1, 1]) { const [px2, pz2] = P(s, sd * po); inst.pole.push({ x: px2, y: 0, z: pz2, sx: 1.3, sy: 21, sz: 1.3 }); colliders.push({ minX: px2 - 1, maxX: px2 + 1, minZ: pz2 - 1, maxZ: pz2 + 1 }); }
           const bry = Math.atan2(-nz, nx);
           inst.beam.push({ x, y: 20, z, ry: bry, sx: po * 2, sy: 1.2, sz: 1.2 });
@@ -420,8 +420,34 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     for (const c of Object.keys(I.sign)) fix(I.sign[c], 3);
   }
 
+  // ------------------------------------------------------------ trees under a flyover / bridge deck: only their HEIGHT is reduced so the crown never pokes through the deck
+  const geoH = g => { if (!g) return 20; if (!g.boundingBox) g.computeBoundingBox(); return Math.max(4, g.boundingBox.max.y); };
+  function lowerTreesUnderDecks(st) {
+    const I = st.inst, groups = [[I.tree, treeGeos.broad], [I.palm, treeGeos.palm], [I.palmOld0, palmGeos && palmGeos[0]], [I.palmOld1, palmGeos && palmGeos[1]]];
+    const probe = [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]];
+    for (const [arr, geo] of groups) {
+      if (!arr || !arr.length) continue;
+      const H = geoH(geo);
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const p = arr[i]; let room = Infinity, buried = false;
+        for (const [ox, oz] of probe) {
+          const dk = D.decksAt(p.x + ox, p.z + oz); if (!dk) continue;
+          for (const d of dk) {
+            if (d.y < 1.5) continue;
+            if (d.y <= (d.sp.solid || 11.2) && d.sp.kind === 'flyover' && !(ox || oz)) { buried = true; break; }   // inside a solid ramp embankment
+            room = Math.min(room, d.y - 3.0 - 0.6);                                                                   // deck underside minus a margin
+          }
+          if (buried) break;
+        }
+        if (buried) { arr.splice(i, 1); continue; }
+        if (room < Infinity) { const sy0 = p.sy || 1, need = Math.max(0.12, room) / H; if (need < sy0) p.sy = need; }
+      }
+    }
+  }
+
   function finish(st, entry, group) {
     keepOffRoad(st);
+    lowerTreesUnderDecks(st);
     const add = (mb, mat) => { const m = mb.mesh(mat); if (m) { group.add(m); entry.disposables.push(m.userData.geo); } };
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
@@ -551,7 +577,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   // (3) cheap while you pan / zoom (land, rivers, highways, trams only), then it fills in with every road, bridge, flyover and building.
   const BLOCKS = [[-1, -1, 'IKEJA HEIGHTS'], [0, -1, 'OGUN GATEWAY'], [1, -1, 'IKORODU RIDGE'], [-1, 0, 'BADAGRY CORRIDOR'], [1, 0, 'LEKKI-EPE CORRIDOR'], [-1, 1, 'AMUWO WATERSIDE'], [1, 1, 'IBEJU COAST']];
   const layer = { key: '', lastKey: '', canvas: null, roads: [] };
-  const FOOT = { tower: '#aeb7c6', highrise: '#bcc4d1', hotel: '#c9bdd3', hospital: '#e3bcbc', mall: '#d8cfb6', park: '#c5e2b4', bush: '#b3d49e', house: '#e1d8c8', compound: '#e1d8c8', shop: '#e6cfae', market: '#e8c9b0', school: '#d9d2ea', church: '#dcd0c0', mosque: '#cfe3d8', warehouse: '#cfd2d4', fuel: '#e8d9a8', mid: '#d3d3d3' };
+  const FOOT = { tower: '#aeb7c6', highrise: '#bcc4d1', hotel: '#c9bdd3', hospital: '#e3bcbc', mall: '#d8cfb6', park: '#b3d49e', bush: '#b3d49e', house: '#e1d8c8', compound: '#e1d8c8', shop: '#e6cfae', market: '#e8c9b0', school: '#d9d2ea', church: '#dcd0c0', mosque: '#cfe3d8', warehouse: '#cfd2d4', fuel: '#e8d9a8', mid: '#d3d3d3' };
   const DENS = ['#efece5', '#e6e3dc', '#dcdad6', '#cfd1d6', '#bfc4cd'];
   // ---- OVERVIEW OF EVERY NEW-CITY BUILDING LOT (like the old city, buildings show at every zoom level).
   // The whole new city is painted once into a 2048 x 2048 picture (15 m per pixel), a few chunks per tick in the background, and blitted
