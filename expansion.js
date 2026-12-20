@@ -9,6 +9,7 @@ import { emitLot } from './expansion-lots.js';
 import { buildTram, createTrains, drawTramMap, stationName } from './expansion-tram.js';
 import { obbVsAabb, circleVsAabb } from './collision.js';
 
+const CLIMB_RISE = 1.7;   // deck rise (above the vehicle) that still counts as a ramp to drive up; anything taller is the solid side of an embankment
 const CS = D.CS, CONC = [0.6, 0.61, 0.62], PAR = [0.74, 0.75, 0.76], key = (a, b) => a + ',' + b;
 const RED_ON = new THREE.Color(0xff2a1a).toArray(), RED_OFF = new THREE.Color(0x3a0c08).toArray(), YEL_ON = new THREE.Color(0xffc21a).toArray(), YEL_OFF = new THREE.Color(0x3a2c06).toArray(), GRN_ON = new THREE.Color(0x27e870).toArray(), GRN_OFF = new THREE.Color(0x06301a).toArray();   // exactly the old city's lit / dim lamp colours
 
@@ -352,10 +353,11 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       const nx = -sp.dz, nz = sp.dx, outer = sp.hwid - 2, info = sp.info;
       const P = (s, o) => [sp.px + sp.dx * s + nx * o, sp.pz + sp.dz * s + nz * o];
       const overWater = (s) => { const [x, z] = P(s, 0), q = D.riverQuery(x, z); return !!q && q.sd < 12; };
-      const hollow = (s, y) => sp.kind === 'flyover' ? y >= 11.2 : overWater(s);
+      const hollow = (s, y) => sp.kind === 'flyover' ? y >= (sp.solid || 11.2) : overWater(s);
       const ss = []; for (let s = 0; s <= sp.len + 0.01; s += 10) ss.push(Math.min(s, sp.len)); if (ss[ss.length - 1] < sp.len) ss.push(sp.len);
       for (let q = 0; q < ss.length - 1; q++) {
         const a = ss[q], b = ss[q + 1], ya = D.spanProfile(sp, a), yb = D.spanProfile(sp, b), hl = hollow((a + b) / 2, (ya + yb) / 2);
+        if (ya < 0.02 && yb < 0.02) continue;   // still level with the road (e.g. through a junction): no walls there
         for (const sd of [-1, 1]) {
           const pa = P(a, sd * outer), pb = P(b, sd * outer), ta = ya + 0.22, tb = yb + 0.22;
           const ba = hl ? Math.max(-0.2, ya - 2.8) : -0.3, bb = hl ? Math.max(-0.2, yb - 2.8) : -0.3;
@@ -498,8 +500,9 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     const dk = D.decksAt(x, z);
     if (y < 2.2) {
       const sea = D.seaDepth(x, z); if (sea > 0) pen = Math.max(pen, sea);
-      const q = D.riverQuery(x, z); if (q && q.sd < D.RIVER_BLOCK) pen = Math.max(pen, D.RIVER_BLOCK - q.sd);
-      if (dk) for (const d of dk) if (d.y - y > 1.0 && d.y <= 11.2) pen = Math.max(pen, d.y - y - 0.5);     // embankment of a ramp: solid at ground level
+      const q = D.riverQuery(x, z), onDeck = !!dk && dk.some(d => d.y >= 1.5 && Math.abs(d.y - y) < 3.4 && Math.abs(d.o) < d.sp.hwid - 3);   // a probe already over the carriageway of a bridge is not in the river
+      if (q && q.sd < D.RIVER_BLOCK && !onDeck) pen = Math.max(pen, D.RIVER_BLOCK - q.sd);
+      if (dk) for (const d of dk) if (d.y - y > CLIMB_RISE && d.y <= (d.sp.solid || 11.2)) pen = Math.max(pen, d.y - y - 0.5);     // embankment of a ramp: solid at ground level (a car's probes reach ~8 units ahead, so a gentle ramp must read as 'climbable', not as a wall)
     } else if (dk) {
       let on = null, bd = 1e9; for (const d of dk) { const df = Math.abs(d.y - y); if (df < bd) { bd = df; on = d; } }
       if (on && bd < 3.4) { const edge = on.sp.hwid - 2.8; if (Math.abs(on.o) > edge) pen = Math.max(pen, Math.abs(on.o) - edge); }

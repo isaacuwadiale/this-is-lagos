@@ -236,7 +236,9 @@ const spanBuckets = new Map(), spansByLine = new Map();
 export const FLY = { H: 17, RL: 180, FLAT: 80, UNDER: 130 }, BRG = { H: 7.5, RL: 90 };
 export function spanProfile(sp, s) {
   if (s <= 0 || sp.len - s <= 0) return 0;
-  const x = Math.min(1, s / (sp.rl0 || sp.rl), (sp.len - s) / (sp.rl1 || sp.rl)); return sp.h * x * x * (3 - 2 * x);   // rl0 / rl1: optional shorter ramp at the start / end
+  const g0 = sp.g0 || 0, g1 = sp.g1 || 0;   // g0 / g1: stretch at each end that stays level with the road (through a junction) before the ramp starts
+  if (s <= g0 || sp.len - s <= g1) return 0;
+  const x = Math.min(1, (s - g0) / (sp.rl0 || sp.rl), (sp.len - g1 - s) / (sp.rl1 || sp.rl)); return sp.h * x * x * (3 - 2 * x);   // rl0 / rl1: optional shorter ramp at the start / end
 }
 function addSpan(sp) {
   sp.id = SPANS.length; SPANS.push(sp);
@@ -248,6 +250,78 @@ function addSpan(sp) {
 }
 export const spansNearChunk = (cx, cz) => spanBuckets.get(bk(cx, cz)) || [];
 export const spansOnLine = line => spansByLine.get(line) || [];
+// ------------------------------------------------------------------ junction clearance
+// A ramp must never run through a junction: the sloping deck, its solid embankment and its parapets would block the lanes of the crossing road.
+// BRG_LOW = lowest deck that still counts as "on a bridge" (>2.2, so a car on it is not blocked by the river below); RAMP_MIN = shortest ramp that is still easy to drive up
+// (rise 3.6 over 48 -> peak slope 0.11, a car's front probe 8 units ahead sees only ~0.9 of rise).
+export const BRG_LOW = 3.6, RAMP_MIN = 48, RAMP_HWY = 36, JGAP = 2, SOLID_MAX = 11.2, FLY_RAMP_MIN = 60, FLY_LOW = 8, FLY_TARGET = 160;
+let FLYS = [];   // flyover spans already decided (highways carried over a point are not 'in the way' of the road beneath)
+// every present road whose centre line meets the span's axis (extended by ext at both ends); c = station of the crossing along the span, A = half length of its junction apron measured along the span
+export function deckJunctions(sp, ext = 520) {
+  const out = [], seen = new Set(), reach = sp.len / 2 + sp.hwid + ext + 200;
+  for (const e of edgesInBox(sp.cx - reach, sp.cz - reach, sp.cx + reach, sp.cz + reach)) {
+    if (e.line === sp.line || !e.pieces.length || !isPresent(e) || seen.has(e.key)) continue;
+    const r = segInt(sp.px - sp.dx * ext, sp.pz - sp.dz * ext, sp.px + sp.dx * (sp.len + ext), sp.pz + sp.dz * (sp.len + ext), e.ax, e.az, e.bx, e.bz);
+    const tol = 100 / e.len;   // a road that stops just short of the span's axis (its end node lies inside the deck footprint) still runs into the ramp
+    if (!r || r[0] < 0 || r[0] > 1 || r[1] < -tol || r[1] > 1 + tol) continue;
+    if (!e.pieces.some(p => r[1] >= p.t0 - tol && r[1] <= p.t1 + tol)) continue;   // the road is really there at the crossing
+    seen.add(e.key);
+    if (e.t === 'X') { const qx = sp.px + sp.dx * (-ext + r[0] * (sp.len + 2 * ext)), qz = sp.pz + sp.dz * (-ext + r[0] * (sp.len + 2 * ext)); if (FLYS.some(f => f.line === e.line && ((o) => o.s > 0 && o.s < f.len)(spanLocal(f, qx, qz)))) continue; }   // that highway rides over this road on a flyover
+    const c = -ext + r[0] * (sp.len + 2 * ext), sinA = Math.max(0.3, Math.abs(sp.dx * e.dz - sp.dz * e.dx));
+    out.push({ e, c, A: (e.info.hw + e.info.walk + 16) / sinA, sinA, cosA: Math.abs(sp.dx * e.dx + sp.dz * e.dz), rh: e.info.hw + e.info.walk + 16 });
+  }
+  return out.sort((a, b) => a.c - b.c);
+}
+// is any part of this junction's apron under a sloping, solid part of the deck (above the road, below the free-standing part)?
+export const apronBlocked = (sp, j) => {
+  for (let s = Math.max(0, j.c - j.A); s <= Math.min(sp.len, j.c + j.A); s += 4) { const y = spanProfile(sp, s); if (y > 0.4 && y <= (sp.solid || SOLID_MAX)) return true; }
+  return false;
+};
+// two bridges whose decks / ramps overlap would wall each other in: sample a's footprint against b's
+function footprintsMeet(a, b) {
+  for (let s = -10; s <= a.len + 10; s += 12) for (const off of [-a.hwid, 0, a.hwid]) {
+    const x = a.px + a.dx * s - a.dz * off, z = a.pz + a.dz * s + a.dx * off, q = spanLocal(b, x, z);
+    if (q.s > -10 && q.s < b.len + 10 && Math.abs(q.o) < b.hwid + 4) return true;
+  }
+  return false;
+}
+// a river bridge whose ramp would run through a junction: the bridge keeps its size, but its deck is lowered and stays level with the road through the junction;
+// the (shorter, low) ramp only starts once the junction is behind it. No road is ever closed for this.
+function trimBridge(sp) {
+  if (sp.kind !== 'bridge' || sp.tram) return sp;
+  const full = BRG.RL;   // deck reaches full height at the river bank = station `full` from the start (and `len - full` from the end)
+  let g0 = 0, g1 = 0;
+  for (const j of deckJunctions(sp)) {
+    const A = Math.max(j.A, j.rh / j.sinA + sp.hwid * j.cosA / j.sinA);   // junction apron, or (shallow road) how far its body runs inside the deck's footprint
+    if (j.c + A < 0 || j.c - A > sp.len || (j.c > full && j.c < sp.len - full)) continue;
+    if (j.c <= full) g0 = Math.max(g0, Math.min(j.c + A + JGAP, full - (j.e.info.hwy ? RAMP_HWY : RAMP_MIN)));
+    else g1 = Math.max(g1, Math.min(sp.len - (j.c - A - JGAP), full - (j.e.info.hwy ? RAMP_HWY : RAMP_MIN)));
+  }
+  if (g0 <= 0 && g1 <= 0) return sp;
+  STATS.trimmed = (STATS.trimmed || 0) + 1;
+  return Object.assign(sp, { h: BRG_LOW, g0: Math.max(0, g0), g1: Math.max(0, g1), rl0: full - Math.max(0, g0), rl1: full - Math.max(0, g1) });
+}
+// A flyover whose ramp would run through a junction is LOWERED instead of closing roads: the deck stays level with the road through the junction, the ramp starts after it
+// (shorter, so the whole deck is lower to keep the slope drivable) and roads beneath the top still pass under. A road that crosses at a shallow angle runs alongside the ramp for
+// a long way (rh / sin + hwid / tan along the span): if even a lowered ramp cannot clear it the flyover is not built there (strict) - a road is never closed for a flyover.
+function lowerFlyover(sp, strict) {
+  if (sp.kind !== 'flyover') return sp;
+  const full = FLY.RL, ysolid = sp.solid || SOLID_MAX;
+  let g0 = 0, g1 = 0, bad = false;
+  for (const j of deckJunctions(sp)) {
+    const ext = j.rh / j.sinA + sp.hwid * j.cosA / j.sinA;   // how far along the span the road body is inside the deck's footprint
+    let hits = false;
+    for (let s = Math.max(0, j.c - ext); s <= Math.min(sp.len, j.c + ext); s += 4) { const y = spanProfile(sp, s); if (y > 0.4 && y <= ysolid) { hits = true; break; } }
+    if (!hits) continue;
+    if (j.c < sp.len / 2) g0 = Math.max(g0, j.c + ext + JGAP); else g1 = Math.max(g1, sp.len - (j.c - ext - JGAP));
+  }
+  if (g0 <= 0 && g1 <= 0) return sp;
+  const cap = full - FLY_RAMP_MIN;
+  if (g0 > cap || g1 > cap) { if (strict) return null; g0 = Math.min(g0, cap); g1 = Math.min(g1, cap); }
+  const rl0 = full - Math.max(0, g0), rl1 = full - Math.max(0, g1), h = Math.min(FLY.H, Math.max(FLY_LOW, 0.1 * Math.min(rl0, rl1)));
+  STATS.lowFly = (STATS.lowFly || 0) + 1;
+  return Object.assign(sp, { g0: Math.max(0, g0), g1: Math.max(0, g1), rl0, rl1, h, solid: h < FLY.H ? Math.min(SOLID_MAX, 0.62 * h) : undefined });
+}
 function makeSpan(kind, t, idx, u0, u1, extra) {   // u0..u1 = parameter range along the line
   const info = lineInfo(t, idx), [px, pz] = linePoint(t, idx, u0), [dx, dz] = lineDir(t), len = lineStation(t, u1 - u0);
   const sp = { kind, line: info.id, t, idx, u0, u1, px, pz, dx, dz, len, cx: px + dx * len / 2, cz: pz + dz * len / 2,
@@ -258,7 +332,12 @@ export function spanLocal(sp, x, z) { const rx = x - sp.px, rz = z - sp.pz; retu
 export function decksAt(x, z) {   // deck heights over (x,z): [{y, sp, s, o}]
   const l = spanBuckets.get(bk(Math.floor(x / CS), Math.floor(z / CS))); if (!l) return null;
   let out = null;
-  for (const sp of l) { const q = spanLocal(sp, x, z); if (q.s < 0 || q.s > sp.len || Math.abs(q.o) > sp.hwid) continue; (out || (out = [])).push({ y: spanProfile(sp, q.s), sp, s: q.s, o: q.o }); }
+  // a stretch still level with the road is not a deck (two overlapping spans must not hide each other's ramp)
+  for (const sp of l) {
+    const q = spanLocal(sp, x, z); if (q.s < 0 || q.s > sp.len || Math.abs(q.o) > sp.hwid) continue;
+    const y = spanProfile(sp, q.s); if (y < 0.02) continue;
+    (out || (out = [])).push({ y, sp, s: q.s, o: q.o });
+  }
   return out;
 }
 export const elevOnLine = (line, x, z) => {
@@ -373,6 +452,10 @@ export function initExpansion(usedNames, seed = 4242) {
       g.h = Math.min(g.h, 3.6);   // keep the full-length ramp (90): a low deck on a long ramp is a gentle slope cars and buses climb easily
     }
   }
+  // 2c. ramps must not run through junctions (e.g. a river bridge that starts a few metres past a crossroads): trim / shorten the bridge, or close the side road
+  FLYS = spans.filter(x => x.kind === 'flyover');
+  for (const x of FLYS) lowerFlyover(x, false);
+  for (let i = 0; i < spans.length; i++) spans[i] = trimBridge(spans[i]);
   // spans of the road lines that were chosen get registered; every other river-touching edge is closed at the river
   const bridged = new Set();
   for (const sp of spans) { addSpan(sp); for (let u = sp.u0; u <= sp.u1; u += 10) { const [x, z] = linePoint(sp.t, sp.idx, u); const kk = Math.floor(z / DZ); bridged.add(sp.t === 'H' ? 'H' + Math.floor((x - sp.idx * SHIFT) / SX) + ':' + sp.idx : sp.t === 'V' ? 'V' + sp.idx + ':' + kk : 'X' + sp.idx + ':' + kk); } }
@@ -411,35 +494,32 @@ export function initExpansion(usedNames, seed = 4242) {
   }
   const order = flyCand.map(c => [hash(c.m, Math.round(c.z), 91), c]).sort((a, b) => a[0] - b[0]).map(a => a[1]);
   const placed = [];
-  for (const minD of [900, 650, 450]) {
+  for (const minD of [900, 650, 450, 340, 260]) {
     for (const c of order) {
-      if (fly.length >= 100) break;
+      if (fly.length >= FLY_TARGET) break;
       if (placed.includes(c)) continue;
-      const half = FLY.FLAT + FLY.RL, x = c.m * HW_STEP;
+      const x = c.m * HW_STEP;
       if (placed.some(p => Math.hypot(p.m * HW_STEP - x, p.z - c.z) < minD)) continue;
-      let ok = !tramHitsRect(x - 140, x + 140, c.z - half - 60, c.z + half + 60, TRAM.CLEAR + 20);
-      for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
-        const zz = c.z + s;
-        if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300) ) ok = false;
-        const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
-        if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60)) ok = false;
+      // a road that crosses at a shallow angle runs alongside the ramps for hundreds of units: such sites get a longer flat top so the deck stays high above it
+      let sp = null;
+      for (const flat of [FLY.FLAT, 200, 320, 460, 600]) {
+        const half = flat + FLY.RL;
+        let ok = !tramHitsRect(x - 140, x + 140, c.z - half - 60, c.z + half + 60, TRAM.CLEAR + 20);
+        for (let s = -half - 60; s <= half + 60 && ok; s += 40) {
+          const zz = c.z + s;
+          if (!isLand(x, zz) || Math.abs(zz) > WORLD_HALF - 600 || (Math.abs(x) < OLD_HALF + 200 && Math.abs(zz) < OLD_HALF + 300) ) ok = false;
+          const q = riverQuery(x, zz); if (q && q.sd < 160) ok = false;
+          if (spans.some(sp => sp.line === 'X' + c.m && Math.abs(sp.pz + sp.len / 2 - zz) < sp.len / 2 + 60) || fly.some(f => f.line === 'X' + c.m && Math.abs(f.pz + f.len / 2 - zz) < f.len / 2 + 80)) ok = false;
+        }
+        if (!ok) break;   // a longer deck would run into water / the old city / a tram line as well
+        sp = lowerFlyover(makeSpan('flyover', 'X', c.m, c.z - half, c.z + half, { crossKey: c.key }), true);   // crossing roads inside the ramps stay open: the flyover is lowered through their junctions
+        if (sp) break;
       }
-      if (!ok) continue;
-      // crossing edges inside the ramps get closed; another highway inside the ramps rules the site out
-      const ramps = [];
-      for (const e of edgesInBox(x - 400, c.z - half - 10, x + 400, c.z + half + 10)) {
-        if (!e.pieces.length || !isPresent(e)) continue;
-        const r = segInt(x, c.z - half - 10, x, c.z + half + 10, e.ax, e.az, e.bx, e.bz); if (!r || r[1] < -0.001 || r[1] > 1.001 || r[0] < 0 || r[0] > 1) continue;
-        const d = Math.abs(c.z - half - 10 + r[0] * (2 * half + 20) - c.z);
-        if (e.t === 'X') continue;
-        if (d > FLY.UNDER) { if (e.info.hwy) { ok = false; break; } ramps.push(e.key); }
-      }
-      if (!ok) continue;
+      if (!sp) continue;   // a road would stay walled in even by a lowered / longer flyover: build it somewhere else
       placed.push(c);
-      const sp = makeSpan('flyover', 'X', c.m, c.z - half, c.z + half, { crossKey: c.key });
-      fly.push(sp); for (const k of ramps) cut.add(k);
+      fly.push(sp);
     }
-    if (fly.length >= 100) break;
+    if (fly.length >= FLY_TARGET) break;
   }
   for (const sp of fly) addSpan(sp);
   STATS.flyovers = fly.length;
@@ -449,7 +529,7 @@ export function initExpansion(usedNames, seed = 4242) {
     for (const e of edgesInBox(sp.cx - ex, sp.cz - ez, sp.cx + ex, sp.cz + ez)) {
       if (e.line === sp.line || e.t === 'X' || !e.pieces.length) continue;
       const r = segInt(sp.px, sp.pz, sp.px + sp.dx * sp.len, sp.pz + sp.dz * sp.len, e.ax, e.az, e.bx, e.bz);
-      if (r && sp.kind === 'flyover' && sp.river && Math.abs(r[0] * sp.len - sp.len / 2) <= FLY.UNDER) continue;   // passes under the raised deck: stays open
+      if (r && sp.kind === 'flyover') continue;   // passes under the raised deck, or crosses the lowered ramp at road level: stays open
       if (r && r[0] > -0.02 && r[0] < 1.02 && r[1] > -0.02 && r[1] < 1.02) cut.add(e.key);
     }
   }
