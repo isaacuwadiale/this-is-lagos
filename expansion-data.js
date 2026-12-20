@@ -1072,3 +1072,100 @@ export function allStreets() {
   return out;
 }
 export const PERIMETER_NAME = 'Lagos Perimeter Road';
+
+// ------------------------------------------------------------------ tram LEVEL CROSSINGS and STATIONS (shared by the track builder, the trains, the signals and the old-city lights)
+// A crossing = a road of the same level that meets a tram corridor. Everything is computed once per line from the road edges (new city), the ring road, and the old-city avenue grid.
+export const OLDROAD = { live: () => false, spacing: 210, half: 24 };   // set by createExpansion: is old-city road (axis, index) open at position q?
+export const TRAM_WARN = 6;      // seconds: the road lights go red this long before the tram reaches the crossing
+export const TRAM_LEN = 94;      // three cars
+const nodeArms = (i, k) => {     // how many present road edges meet grid node (i, k)
+  let n = 0;
+  for (const [t, ii, kk, atStart] of [['H', i, k, 1], ['H', i - 1, k, 0], ['V', i, k, 1], ['V', i, k - 1, 0]]) {
+    const e = makeEdge(t, ii, kk); if (!e.pieces.length || !isPresent(e)) continue;
+    if (e.pieces.some(p => atStart ? p.t0 <= 1e-6 : p.t1 >= 1 - 1e-6)) n++;
+  }
+  return n;
+};
+export function tramCrossings(L) {
+  if (L.cross) return L.cross;
+  const out = [], along = L.ax === 'z', c = L.c;
+  const add = (px, pz, hw, rdx, rdz, kind, lit, line = null) => {
+    const u = along ? pz : px, perp = Math.abs(along ? rdx : rdz); if (perp < 0.3) return;
+    if (u < L.a0 + 40 || u > L.a1 - 6) return;
+    if (elevOnLine(L.id, px, pz) > 0.1) return;                         // the tram is on a bridge here
+    const dk = decksAt(px, pz); if (dk && dk.some(d => d.y >= 1.5 && d.sp.line !== L.id)) return;   // the road is on a bridge / flyover: not a level crossing
+    const hu = Math.min(90, hw / perp), prev = out.find(q => Math.abs(q.u - u) < 24);
+    if (prev) { prev.hw = Math.max(prev.hw, hw); prev.hu = Math.max(prev.hu, hu); prev.lit = prev.lit || lit; return; }
+    out.push({ id: L.id + ':' + Math.round(u), L, u, px, pz, hw, hu, rdx, rdz, perp, kind, lit, line });
+  };
+  // new city: every present road edge piece that crosses the corridor
+  const W = 2400;
+  for (let w0 = L.a0; w0 < L.a1; w0 += W) {
+    const w1 = Math.min(L.a1, w0 + W), es = along ? edgesInBox(c - 3, w0, c + 3, w1) : edgesInBox(w0, c - 3, w1, c + 3);
+    for (const e of es) {
+      if (!e.pieces.length || !isPresent(e)) continue;
+      const da = along ? e.bx - e.ax : e.bz - e.az; if (Math.abs(da) < 1e-6) continue;
+      const t = ((along ? c - e.ax : c - e.az)) / da;
+      for (const p of e.pieces) {
+        if (t < p.t0 || t > p.t1) continue;
+        const px = e.ax + (e.bx - e.ax) * t, pz = e.az + (e.bz - e.az) * t, u = along ? pz : px;
+        if (u < w0 || u >= w1) continue;
+        if (Math.min((t - p.t0) * e.len, (p.t1 - t) * e.len) < 14) {   // the road's grid node sits ON the corridor: it is a crossing only if the road carries on at both sides (two edges meet there)
+          const sx = e.dx * 26, sz = e.dz * 26;
+          if (!onRoad(px - sx, pz - sz, 0) || !onRoad(px + sx, pz + sz, 0)) continue;
+        }
+        const q = riverQuery(px, pz); if (q && q.sd < 30) continue;
+        // is a signalised junction (3+ roads) close by on this road?
+        let lit = false;
+        if (e.t !== 'X') for (const [flag, tt, dist] of [[p.endA, p.t0, (t - p.t0) * e.len], [p.endB, p.t1, (p.t1 - t) * e.len]]) {
+          if (dist > 105 || (flag !== null && flag !== undefined) ) continue;
+          const i2 = tt === p.t0 ? e.i : (e.t === 'H' ? e.i + 1 : e.i), k2 = tt === p.t0 ? e.k : (e.t === 'V' ? e.k + 1 : e.k);
+          if (nodeArms(i2, k2) >= 3) lit = true;
+        }
+        add(px, pz, e.info.hw, e.dx, e.dz, 'new', lit, e.line);
+      }
+    }
+  }
+  // the perimeter collector (ring road)
+  for (const s of [-1, 1]) {
+    const u = s * RING;
+    if (along) add(c, u, RING_HALF, 1, 0, 'ring', false); else add(u, c, RING_HALF, 0, 1, 'ring', false);
+  }
+  // old city: every open cross avenue (a signalled junction of the old grid, the tram runs straight through it)
+  for (let g = -5180; g <= 5180; g += 210) {
+    const gi = Math.round(g / 210);
+    if (along ? OLDROAD.live('z', gi, c, 7) : OLDROAD.live('x', gi, c, 7)) { if (along) add(c, g, OLDROAD.half, 1, 0, 'old', true); else add(g, c, OLDROAD.half, 0, 1, 'old', true); }
+  }
+  out.sort((a, b) => a.u - b.u);
+  L.cross = out; return out;
+}
+// the crossing nearest to (x, z) within r units (null if none)
+export function crossingNear(x, z, r) {
+  let best = null, bd = r;
+  for (const L of TRAM.LINES) {
+    const along = L.ax === 'z', off = Math.abs((along ? x : z) - L.c); if (off > r) continue;
+    const u = along ? z : x;
+    for (const q of tramCrossings(L)) { if (q.u < u - r) continue; if (q.u > u + r) break; const d = Math.hypot(q.px - x, q.pz - z); if (d < bd) { bd = d; best = q; } }
+  }
+  return best;
+}
+// Station centres (u along the line). Every station is a free stretch between crossings (the tram stops only there), on level ground, away from rivers.
+export function tramStations(L) {
+  if (L.stn) return L.stn;
+  const cr = tramCrossings(L), PLAT = 62, n = L.nst, lo = L.a0 + 80, hi = L.a1 - 80, out = [];
+  const okAt = s => {
+    if (s < lo || s > hi) return false;
+    for (const q of cr) if (Math.abs(q.u - s) < q.hu + 2 + PLAT) return false;
+    for (const e of [-PLAT, 0, PLAT]) { const [x, z] = tramPoint(L, s + e); if (elevOnLine(L.id, x, z) > 0.05) return false; const rq = riverQuery(x, z); if (rq && rq.sd < 60) return false; }
+    return true;
+  };
+  let prev = -1e9;
+  for (let k = 0; k <= n; k++) {
+    const nom = lo + (hi - lo) * k / n; let best = null;
+    for (let d = 0; d <= 1000 && best === null; d += 6) for (const sg of d ? [1, -1] : [1]) { const s = nom + sg * d; if (s - prev >= 500 && okAt(s)) { best = s; break; } }
+    if (best === null) best = Math.max(nom, prev + 500);
+    out.push(best); prev = best;
+  }
+  L.stn = out; return out;
+}
+export const tramStationPoint = (L, k) => tramPoint(L, tramStations(L)[k]);

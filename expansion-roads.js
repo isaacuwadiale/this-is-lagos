@@ -342,7 +342,7 @@ function head(st, x, z, fx, fz, group, hi, turns) {   // one signal head hanging
 // RIGHT-hand traffic: an arm points away from the junction (direction a), inbound traffic drives -a on the right of its own direction,
 // which is the -n side of the arm (n = (-dz, dx)). So the pole, the beam and the heads are all on the -n side, over the inbound lanes.
 export function signals(st, j, maxHW) {
-  const ref = j.arms[0].ang, phaseOff = D.hash(Math.round(j.x), Math.round(j.z), 17) * 38, jr = { off: phaseOff, groups: [[], []], turn: [{ L: [], R: [] }, { L: [], R: [] }], last: [-1, -1] };
+  const ref = j.arms[0].ang, phaseOff = D.hash(Math.round(j.x), Math.round(j.z), 17) * 38, jr = { x: j.x, z: j.z, off: phaseOff, groups: [[], []], turn: [{ L: [], R: [] }, { L: [], R: [] }], last: [-1, -1] };
   for (const a of j.arms) {
     const info = a.info, nx = -a.dz, nz = a.dx, tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB'], clear = tr.clear || 60, half = Math.max(1, info.lanes / 2), medH = info.med / 2;
     let d = Math.abs(((a.ang - ref) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d;

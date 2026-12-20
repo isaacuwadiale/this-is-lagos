@@ -1109,6 +1109,8 @@ function fieldItems(r) {         // bushes in clusters, grass clumps, boulders, 
   }
   for (let k = Math.round(area / 1500 * (0.3 + R() * 1.3)); k > 0; k--)                        // a few palms standing in the fields
     it.trees.push({ x: r.x0 + 5 + R() * (w - 10), z: r.z0 + 5 + R() * (d - 10), type: R() < 0.5 ? 0 : 1, s: 0.75 + R() * 0.5, rot: R() * 6.28, tr: 0.9 + R() * 0.14, tg: 0.92 + R() * 0.14, tb: 0.88 + R() * 0.16 });
+  { const onTram = o => XD.tramDist(o.x, o.z) < XD.TRAM.BALLAST + 8;   // nothing grows on a tram line
+    it.bushes = it.bushes.filter(o => !onTram(o)); it.tufts = it.tufts.filter(o => !onTram(o)); it.rocks = it.rocks.filter(o => !onTram(o)); it.trees = it.trees.filter(o => !onTram(o)); }
   fieldCache.set(key, it);
   if (fieldCache.size > 48) fieldCache.delete(fieldCache.keys().next().value);
   return it;
@@ -1589,6 +1591,7 @@ function chunkTrees(cx, cz) {
           const x = axis === 'z' ? off : jq, z = axis === 'z' ? jq : off;
           if (Math.floor(x / CHUNK_SIZE) !== cx || Math.floor(z / CHUNK_SIZE) !== cz) continue;
           if (doorBlockedAt(x, z, 1.8)) continue;                                   // tree would stand in a building / garage doorway: removed
+          if (XD.tramDist(x, z) < XD.TRAM.BALLAST + 8) continue;                     // nothing grows on a tram line
           const gc = Math.round(jq / ROAD_SPACING) * ROAD_SPACING;                // nearest crossing avenue
           if (Math.abs(jq - gc) < roadHalfAt(gc) + CORNER_PAD) continue;           // keep the corner walkways clear
           if (!roadLive(rAxis, gI, jq, 7)) continue;                                // no roadside trees along closed roads
@@ -1809,7 +1812,7 @@ const tlLampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: fal
 const TL_LIT = [new THREE.Color(0xff2a1a), new THREE.Color(0xffc21a), new THREE.Color(0x27e870)];
 const TL_DIM = [new THREE.Color(0x3a0c08), new THREE.Color(0x3a2c06), new THREE.Color(0x06301a)];
 const tlLampMeshes = new Set();                                   // lamp + arrow meshes of the loaded chunks
-let tlStage = -1;
+let tlStage = -1, tlTramKey = '';
 // phase tables, one record per junction type: [g0 main, g0 left bulb, g0 right bulb, g1 main, g1 left bulb, g1 right bulb, stage id]; every value 0 red, 1 amber, 2 green.
 // crossroads: group 0 = roads along z, group 1 = roads along x.  T-junctions: group 0 = through road, group 1 = the stem.
 // The turn bulbs never let opposing traffic meet:
@@ -1842,16 +1845,17 @@ function tlStates(now = tilClock()) { return [tlCross(now % 30), tlTee(now % 30)
 function tlColour(mesh, snap) {
   const meta = mesh.userData.tlMeta, turn = mesh.userData.tlTurn;
   for (let i = 0; i < meta.length; i++) {
-    const st = snap[meta[i][0]], g = meta[i][1];
-    if (turn) mesh.setColorAt(i, TL_LIT[st[g * 3 + meta[i][2]]]);   // turn bulb: always shows red / amber / green (meta[2]: 1 left, 2 right)
-    else { const s = st[g * 3]; for (let k = 0; k < 3; k++) mesh.setColorAt(i * 3 + k, k === s ? TL_LIT[k] : TL_DIM[k]); }
+    const st = snap[meta[i][0]], g = meta[i][1], tramRed = meta[i][3] && EXP.tramActive(meta[i][3]);   // meta[3]: the tram crossing in this junction (a tram on / near it = RED everywhere, trams have priority)
+    if (turn) mesh.setColorAt(i, TL_LIT[tramRed ? 0 : st[g * 3 + meta[i][2]]]);   // turn bulb: always shows red / amber / green (meta[2]: 1 left, 2 right)
+    else { const s = tramRed ? 0 : st[g * 3]; for (let k = 0; k < 3; k++) mesh.setColorAt(i * 3 + k, k === s ? TL_LIT[k] : TL_DIM[k]); }
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 function updateTrafficLights() {
   const snap = tlStates(), id = snap[0][6] * 10 + snap[1][6];
-  if (id === tlStage) return;
-  tlStage = id;
+  let tk = ''; for (const m of tlLampMeshes) { const s = m.userData.tramCrs; if (s) for (const cr of s) if (EXP.tramActive(cr)) tk += cr.id + ','; }   // which tram crossings are live right now
+  if (id === tlStage && tk === tlTramKey) return;
+  tlStage = id; tlTramKey = tk;
   for (const m of tlLampMeshes) tlColour(m, snap);
 }
 
@@ -2080,6 +2084,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       // Traffic lights: only where 3+ roads meet. One mast per approach on the right-hand kerb beside the zebra, arm over the approaching lanes.
       if (nOpen >= 3) {
         const jType = nOpen === 4 ? 0 : 1;   // 0 crossroads, 1 T-junction
+        const tramCr = EXP.tramCrossingAt(ix, iz);   // a tram line runs through this junction: its lights go red for every approach while a tram is near
         const openOut = (ox, oz) => (ox === 0 ? (oz < 0 ? aN : aS) : (ox < 0 ? aW : aE));   // is the arm leading away in direction (ox, oz) a road?
         for (const [open, hdx, hdz, along, across] of [[aN, 0, 1, hz, hx], [aS, 0, -1, hz, hx], [aW, 1, 0, hx, hz], [aE, -1, 0, hx, hz]]) {
           if (!open) continue;
@@ -2090,12 +2095,12 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           const cs = Math.cos(ry), sn = Math.sin(ry);
           tlMast.push({ x: mx, y: 0, z: mz, ry, sx: 1, sy: 1, sz: 1 });
           for (const dy of TL_LAMP_DY) tlLamp.push({ x: mx + TL_ARM_LEN * cs, y: TL_HEAD_Y + dy, z: mz - TL_ARM_LEN * sn, ry, sx: 1, sy: 1, sz: 1 });
-          tlHeadMeta.push([jType, grp]);
+          tlHeadMeta.push([jType, grp, 0, tramCr]);
           // turn bulbs: local +x is the driver's LEFT; the left bulb sits left of the amber lamp, the right bulb right of it (only where that turn leads to a road)
           for (const [lx, kind, ox, oz] of [[TL_ARM_LEN + TL_TURN_DX, 1, hdz, -hdx], [TL_ARM_LEN - TL_TURN_DX, 2, -hdz, hdx]]) {
             if (!openOut(ox, oz)) continue;
             tlTurnBody.push({ x: mx + lx * cs, y: TL_HEAD_Y, z: mz - lx * sn, ry, sx: TL_TURN_W, sy: TL_TURN_H, sz: TL_TURN_D });
-            tlTurn.push({ x: mx + lx * cs, y: TL_HEAD_Y, z: mz - lx * sn, ry, sx: 1, sy: 1, sz: 1 }); tlTurnMeta.push([jType, grp, kind]);
+            tlTurn.push({ x: mx + lx * cs, y: TL_HEAD_Y, z: mz - lx * sn, ry, sx: 1, sy: 1, sz: 1 }); tlTurnMeta.push([jType, grp, kind, tramCr]);
           }
         }
       }
@@ -2130,9 +2135,9 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
   batch(tlMast, tlMastGeo, tlMastMat, group);
-  { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
+  { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; lm.userData.tramCrs = new Set(tlHeadMeta.map(m => m[3]).filter(Boolean)); tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
   batch(tlTurnBody, UNIT_BOX, tlMastMat, group);
-  { const am = batch(tlTurn, tlTurnGeo, tlLampMat, group); if (am) { am.userData.tlMeta = tlTurnMeta; am.userData.tlTurn = true; tlColour(am, tlStates()); tlLampMeshes.add(am); } }
+  { const am = batch(tlTurn, tlTurnGeo, tlLampMat, group); if (am) { am.userData.tlMeta = tlTurnMeta; am.userData.tramCrs = new Set(tlTurnMeta.map(m => m[3]).filter(Boolean)); am.userData.tlTurn = true; tlColour(am, tlStates()); tlLampMeshes.add(am); } }
   batch(shelterRoofs, UNIT_BOX, shelterRoofMat, group);
   batch(shelterBacks, UNIT_BOX, shelterGlassMat, group);
   batch(shelterSides, UNIT_BOX, shelterGlassMat, group);

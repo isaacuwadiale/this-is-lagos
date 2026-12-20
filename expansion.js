@@ -6,7 +6,7 @@ import { keepVisible, keepVisibleLat, mipmapped } from './render-fixes.js';   //
 import { MB, rgb, tint, makeFacadeTextures, makeWaterTexture, makeSignAtlas, signCellGeo, SIGN_CELLS, nameTexture, boxBase, makeTreeGeos, FACADE_COUNT } from './expansion-gfx.js';
 import { buildRoads, signals as ringSignals, ASPH, WHITE, YEL } from './expansion-roads.js';
 import { emitLot } from './expansion-lots.js';
-import { buildTram, createTrains, drawTramMap, stationName } from './expansion-tram.js';
+import { buildTram, createTrains, drawTramMap, stationName, crossingActive, XC } from './expansion-tram.js';
 import { obbVsAabb, circleVsAabb } from './collision.js';
 
 const CLIMB_RISE = 1.7;   // deck rise (above the vehicle) that still counts as a ramp to drive up; anything taller is the solid side of an embankment
@@ -14,6 +14,7 @@ const CS = D.CS, CONC = [0.6, 0.61, 0.62], PAR = [0.74, 0.75, 0.76], key = (a, b
 const RED_ON = new THREE.Color(0xff2a1a).toArray(), RED_OFF = new THREE.Color(0x3a0c08).toArray(), YEL_ON = new THREE.Color(0xffc21a).toArray(), YEL_OFF = new THREE.Color(0x3a2c06).toArray(), GRN_ON = new THREE.Color(0x27e870).toArray(), GRN_OFF = new THREE.Color(0x06301a).toArray();   // exactly the old city's lit / dim lamp colours
 
 export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, usedNames = [], oldRoadLive = () => false, oldRoadSpacing = 210, oldRoadHalf = 24 }) {
+  D.OLDROAD.live = oldRoadLive; D.OLDROAD.spacing = oldRoadSpacing; D.OLDROAD.half = oldRoadHalf;   // tram crossings of the old avenue grid
   D.initExpansion(usedNames);
   const EXP = { WORLD_HALF: D.WORLD_HALF, stats: D.STATS };
 
@@ -254,7 +255,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   EXP.buildChunk = (cx, cz, entry, job) => {
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
-      colliders: [], sig: [], boards: [], poleRecs: [],
+      colliders: [], sig: [], xs: [], boards: [], poleRecs: [],
       GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], head: [], beam: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], flower: [[], [], [], [], [], []], bloom: [[], [], [], []], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
     st.inst.pole = st.poleRecs;
     entry.exp = st; states.set(k, st); collGrid.set(k, st.colliders);
@@ -445,8 +446,23 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     }
   }
 
+  // Nothing grows on the tram line: every tree, palm, bush and flower inside the corridor (rails, ballast, platforms, wire poles) is removed with its collision box.
+  const TRAM_CLEAR = D.TRAM.BALLAST + 8;
+  function clearTramLine(st) {
+    const I = st.inst, bad = p => D.tramDist(p.x, p.z) < TRAM_CLEAR;
+    const strip = arr => {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const p = arr[i]; if (!bad(p)) continue; arr.splice(i, 1);
+        const cb = st.colliders.findIndex(c => c.maxX - c.minX < 2.6 && Math.abs((c.minX + c.maxX) / 2 - p.x) < 0.06 && Math.abs((c.minZ + c.maxZ) / 2 - p.z) < 0.06);
+        if (cb >= 0) st.colliders.splice(cb, 1);
+      }
+    };
+    for (const a of [I.tree, I.palm, I.palmOld0, I.palmOld1, I.bush, ...I.flower, ...I.bloom]) if (a && a.length) strip(a);
+  }
+
   function finish(st, entry, group) {
     keepOffRoad(st);
+    clearTramLine(st);
     lowerTreesUnderDecks(st);
     const add = (mb, mat) => { const m = mb.mesh(mat); if (m) { group.add(m); entry.disposables.push(m.userData.geo); } };
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
@@ -480,15 +496,19 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const slot = r => [r < 4 ? 0 : r < 15 ? 2 : r < 18 ? 1 : 0, r < 3 ? 2 : r < 4 ? 1 : 0, r < 4 ? 0 : r < 16 ? 2 : r < 18 ? 1 : 0];   // [main, left, right]
   const phase = (t) => t < 19 ? [slot(t), [0, 0, 0]] : [[0, 0, 0], slot(t - 19)];
   let waterT = 0;
+  let tramNow = performance.now() / 1000;
   EXP.update = (dt, px, pz) => {
     waterT += dt; waterTex.offset.set(waterT * 0.011, waterT * 0.007);
-    const now = performance.now() / 1000; trains.update(now, px, pz);
+    const now = performance.now() / 1000; tramNow = now; trains.update(now, px, pz);
     for (const st of states.values()) {
-      if (!st.sig.length || !st.lampMesh) continue;
+      if ((!st.sig.length && !st.xs.length) || !st.lampMesh) continue;
       if (Math.abs((st.cx + 0.5) * CS - px) > 700 || Math.abs((st.cz + 0.5) * CS - pz) > 700) continue;
       let dirty = false;
       for (const jr of st.sig) {
-        const ph = phase((now + jr.off) % 38);
+        let ph = phase((now + jr.off) % 38);
+        // a junction next to a tram crossing: every approach shows RED while a tram is near / on the crossing (the tram has priority)
+        if (jr.cr === undefined) jr.cr = D.crossingNear(jr.x, jr.z, 110);
+        if (jr.cr && crossingActive(jr.cr, now)) ph = [[0, 0, 0], [0, 0, 0]];
         for (let g = 0; g < 2; g++) {
           const [pm, pl, pr] = ph[g], key = pm * 9 + pl * 3 + pr;
           if (key === jr.last[g]) continue; jr.last[g] = key;
@@ -499,9 +519,18 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
           dirty = true;
         }
       }
+      // level-crossing lights: road RED + tram signal BLUE while a tram is within 6 s of the crossing or on it; otherwise road GREEN, tram signal dark
+      for (const x of st.xs) {
+        const on = crossingActive(x.cr, now); if (on === x.on) continue; x.on = on;
+        for (const l of x.lamps) { const c = l.k === 'r' ? (on ? XC.RED_ON : XC.RED_OFF) : l.k === 'g' ? (on ? XC.GRN_OFF : XC.GRN_ON) : (on ? XC.BLU_ON : XC.BLU_OFF); st.lampMesh.setColorAt(l.i, _c.setRGB(c[0], c[1], c[2])); }
+        dirty = true;
+      }
       if (dirty && st.lampMesh.instanceColor) st.lampMesh.instanceColor.needsUpdate = true;
     }
   };
+  // for the old city's lights (game.js): the tram crossing at a junction, and whether a tram is on / near it right now
+  EXP.tramCrossingAt = (x, z) => D.crossingNear(x, z, 3);
+  EXP.tramActive = cr => !!cr && crossingActive(cr, tramNow);
   EXP.setNight = (n) => {   // n 0 (day) .. 1 (night)
     for (const m of facadeMats) m.emissiveIntensity = 0.95 * n;
     paintMat.color.setScalar(1 - 0.55 * n); lampHeadMat.color.setRGB(0.81 + 0.19 * n, 0.79 + 0.12 * n, 0.69 - 0.1 * n);
@@ -560,7 +589,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     for (const [bx, bz, nm] of BLOCKS) out.push({ name: nm.split(' ').map(w => w[0] + w.slice(1).toLowerCase()).join(' '), sub: 'District \u00b7 New Lagos', x: bx * D.BLOCK, z: bz * D.BLOCK, s: 0.05 });
     out.push({ name: 'Atlantic Ocean', sub: 'Sea', x: 0, z: 10500, s: 0.05 });
     D.RIVERS.forEach((r, i) => { const m = r.pts[r.pts.length >> 1]; out.push({ name: D.RIVER_NAMES[i % D.RIVER_NAMES.length], alias: 'river creek water', sub: 'River \u00b7 New Lagos', x: m.x, z: m.z, s: 0.3 }); });
-    for (const L of D.TRAM.LINES) { const a = D.tramPointAt(L, L.len / 2); out.push({ name: L.name, alias: 'train tram rail', sub: 'Tram line', x: a[0], z: a[1], s: 0.06 }); for (let k = 0; k <= L.nst; k++) { const p = D.tramPointAt(L, k * L.gap); out.push({ name: stationName(L, k) + ' Tram Station', alias: 'train tram rail', sub: L.name, x: p[0], z: p[1], s: 0.9 }); } }
+    for (const L of D.TRAM.LINES) { const a = D.tramPointAt(L, L.len / 2); out.push({ name: L.name, alias: 'train tram rail', sub: 'Tram line', x: a[0], z: a[1], s: 0.06 }); for (let k = 0; k <= L.nst; k++) { const p = D.tramStationPoint(L, k); out.push({ name: stationName(L, k) + ' Tram Station', alias: 'train tram rail', sub: L.name, x: p[0], z: p[1], s: 0.9 }); } }
     let f = 0, b = 0; for (const sp of D.SPANS) { if (sp.tram) continue; if (sp.kind === 'flyover') { if (f++ % 4 === 0) out.push({ name: 'Flyover ' + f, alias: 'overpass bridge', sub: 'Flyover \u00b7 ' + D.roadName(sp.line, 0), x: sp.cx, z: sp.cz, s: 0.5 }); } else out.push({ name: 'Bridge ' + (++b), alias: 'river crossing', sub: 'Bridge \u00b7 ' + D.roadName(sp.line, D.namePart(sp.t, sp.idx, sp.t === 'H' ? sp.cx : sp.cz)), x: sp.cx, z: sp.cz, s: 0.5 }); }
     return out;
   };

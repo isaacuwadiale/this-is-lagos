@@ -8,7 +8,9 @@ import { SIGN_CELLS } from './expansion-gfx.js';
 import { orientedBox } from './expansion-roads.js';
 
 const T = D.TRAM, BALLAST = [0.43, 0.41, 0.38], SLEEP = [0.3, 0.26, 0.22], RAIL = [0.72, 0.74, 0.76], PLAT = [0.78, 0.78, 0.76], YEL = [0.95, 0.78, 0.2], RED = [0.85, 0.15, 0.12];
-const YB = 0.36, YS = 0.4, YR = 0.5;
+const YB = 0.36, YS = 0.4, YR = 0.5, FB = 0.06, FR = 0.14, RMP = 3;   // ballast / sleeper / rail heights; FB / FR = level with the road at a crossing; RMP = length of the ramp down to it
+const col3 = h => new THREE.Color(h).toArray();
+export const XC = { RED_ON: col3(0xff2a1a), RED_OFF: col3(0x3a0c08), GRN_ON: col3(0x27e870), GRN_OFF: col3(0x06301a), BLU_ON: col3(0x2f8dff), BLU_OFF: col3(0x0a1a3c) };
 const STATIONS = ['Yaba Junction', 'Oshodi Central', 'Ikeja Terminal', 'Marina Square', 'Apapa Wharf', 'Lekki Gate', 'Surulere Park', 'Maryland Mall', 'Ajah Cross', 'Mile 12 Market', 'Ketu Plaza', 'Obalende Hub', 'Festac Town', 'Agege Junction', 'Ojota Interchange', 'Ikoyi Quay', 'Victoria Island', 'Ebute Metta', 'Iyana Ipaja', 'Ikorodu Road',
   'Badagry Creek', 'Epe Lagoon', 'Sangotedo', 'Ibeju Coast', 'Amuwo Odofin', 'Ojo Barracks', 'Alimosho', 'Mushin Square', 'Gbagada Park', 'Bariga Waterside', 'Shomolu Link', 'Ilupeju Works', 'Isolo Depot', 'Ejigbo Road', 'Magodo Phase 2', 'Ogba Estate', 'Berger Yard', 'Idimu Cross', 'Egbeda Hill', 'Iba Terminus'];
 export const stationName = (L, k) => STATIONS[(L.n * 11 + k * 7) % STATIONS.length];
@@ -25,15 +27,26 @@ export function buildTram(st, net) {
     const pt = (u, o, y) => along ? [c + nx * o, y, u] : [u, y, c + nz * o];
     const spans = D.spansOnLine(L.id), elev = u => { if (!spans.length) return 0; const p = L.ax === 'z' ? [c, u] : [u, c]; return D.elevOnLine(L.id, p[0], p[1]); };
     const elevated = spans.length && spans.some(sp => { const a = sp.u0, b = sp.u1; return b > u0 && a < u1; });
+    // level crossings of this line: the track is BURIED there (asphalt all across, only the flat top of each rail shows, level with the road)
+    const crs = D.tramCrossings(L), zones = crs.map(q => [q.u - q.hu - 1.5, q.u + q.hu + 1.5]).filter(z => z[1] > u0 - RMP - 1 && z[0] < u1 + RMP + 1);
+    const ramp = u => { let r = 0; for (const z of zones) { if (u >= z[0] && u <= z[1]) return 1; r = Math.max(r, 1 - (u < z[0] ? z[0] - u : u - z[1]) / RMP); } return Math.max(0, r); };
+    const inZone = u => zones.some(z => u > z[0] && u < z[1]);
     const step = elevated ? 8 : 1e9, us = []; { const n = Math.max(1, Math.ceil((u1 - u0) / step)); for (let q = 0; q <= n; q++) us.push(u0 + (u1 - u0) * q / n); }
-    // ballast bed
-    for (let q = 0; q < us.length - 1; q++) { const a = us[q], b = us[q + 1], ya = YB + elev(a), yb = YB + elev(b); A.quad(pt(a, -T.BALLAST, ya), pt(b, -T.BALLAST, yb), pt(b, T.BALLAST, yb), pt(a, T.BALLAST, ya), [0, 1, 0], BALLAST); }
-    // sleepers every 4 units, then 4 rails
-    for (let u = Math.ceil(u0 / 4) * 4; u < u1; u += 4) { const y = YS + elev(u); for (const o of [-T.TRACK, T.TRACK]) P.quad(pt(u - 0.5, o - 4.2, y), pt(u + 0.5, o - 4.2, y), pt(u + 0.5, o + 4.2, y), pt(u - 0.5, o + 4.2, y), [0, 1, 0], SLEEP); }
-    for (const o of [-T.TRACK - 2.2, -T.TRACK + 2.2, T.TRACK - 2.2, T.TRACK + 2.2]) for (let q = 0; q < us.length - 1; q++) { const a = us[q], b = us[q + 1], ya = YR + elev(a), yb = YR + elev(b); P.quad(pt(a, o - 0.35, ya), pt(b, o - 0.35, yb), pt(b, o + 0.35, yb), pt(a, o + 0.35, ya), [0, 1, 0], RAIL); }
-    // overhead line: poles between the two tracks every 60 units, an arm over each track, and a contact wire per track
-    if (!elevated || true) {
-      for (let u = Math.ceil(u0 / 60) * 60 + 30; u < u1; u += 60) {
+    for (const z of zones) for (const e of [z[0] - RMP, z[0], z[1], z[1] + RMP]) if (e > u0 + 0.01 && e < u1 - 0.01) us.push(e);
+    us.sort((p, q) => p - q);
+    const hB = u => YB + (FB - YB) * ramp(u), hS = u => YS + (FB + 0.02 - YS) * ramp(u), hR = u => YR + (FR - YR) * ramp(u);
+    // ballast bed (none inside a crossing: the road asphalt is there)
+    for (let q = 0; q < us.length - 1; q++) { const a = us[q], b = us[q + 1]; if (inZone((a + b) / 2)) continue; const ya = hB(a) + elev(a), yb = hB(b) + elev(b); A.quad(pt(a, -T.BALLAST, ya), pt(b, -T.BALLAST, yb), pt(b, T.BALLAST, yb), pt(a, T.BALLAST, ya), [0, 1, 0], BALLAST); }
+    // sleepers every 4 units (not on the ramps / crossings), then 4 rails (their ends ramp down into the crossing, where only the flat top strip remains)
+    for (let u = Math.ceil(u0 / 4) * 4; u < u1; u += 4) { if (ramp(u) > 0) continue; const y = YS + elev(u); for (const o of [-T.TRACK, T.TRACK]) P.quad(pt(u - 0.5, o - 4.2, y), pt(u + 0.5, o - 4.2, y), pt(u + 0.5, o + 4.2, y), pt(u - 0.5, o + 4.2, y), [0, 1, 0], SLEEP); }
+    for (const o of [-T.TRACK - 2.2, -T.TRACK + 2.2, T.TRACK - 2.2, T.TRACK + 2.2]) for (let q = 0; q < us.length - 1; q++) { const a = us[q], b = us[q + 1], flat = inZone((a + b) / 2), w = flat ? 0.55 : 0.35, ya = hR(a) + elev(a), yb = hR(b) + elev(b); P.quad(pt(a, o - w, ya), pt(b, o - w, yb), pt(b, o + w, yb), pt(a, o + w, ya), [0, 1, 0], RAIL); }
+    // overhead line: poles between the two tracks every 60 units, an arm over each track, and a contact wire per track.
+    // At a crossing there is NO pole in the road: one pole stands on each side of it, just outside the carriageway.
+    {
+      const poleU = [];
+      for (let u = Math.ceil(u0 / 60) * 60 + 30; u < u1; u += 60) if (!crs.some(q => Math.abs(u - q.u) < q.hu + 28)) poleU.push(u);
+      for (const q of crs) for (const sg of [-1, 1]) { const u = q.u + sg * (q.hu + 6.5); if (u >= u0 && u < u1 && !crs.some(o => o !== q && Math.abs(u - o.u) < o.hu + 4)) poleU.push(u); }
+      for (const u of poleU) {
         const y = elev(u), px = along ? c : u, pz = along ? u : c;
         if (D.riverQuery(px, pz) && D.riverQuery(px, pz).sd < 24 && y < 0.5) continue;
         inst.pole.push({ x: px, y: y + 0.3, z: pz, sx: 0.9, sy: 13, sz: 0.9 });
@@ -47,11 +60,12 @@ export function buildTram(st, net) {
       }
     }
     // stations: two platforms (one beside each track), canopy + bench outside the old city, a name board, a yellow safety line
+    const stn = D.tramStations(L);
     for (let k = 0; k <= L.nst; k++) {
-      const su = L.a0 + k * L.gap; if (su < u0 - 70 || su > u1 + 70) continue;
+      const su = stn[k]; if (su < u0 - 70 || su > u1 + 70) continue;
       const ex = along ? [c, su] : [su, c]; if (elev(su) > 0.1) continue;
       const q = D.riverQuery(ex[0], ex[1]); if (q && q.sd < 60) continue;
-      const half = 50, a = Math.max(u0, su - half), b = Math.min(u1, su + half); if (b - a < 2) continue;
+      const half = 55, a = Math.max(u0, su - half), b = Math.min(u1, su + half); if (b - a < 2) continue;
       for (const sd of [-1, 1]) {
         const o0 = sd * (T.TRACK + 2.6), o1 = sd * (T.TRACK + 9.6);
         A.quad(pt(a, o0, 0.7), pt(b, o0, 0.7), pt(b, o1, 0.7), pt(a, o1, 0.7), [0, 1, 0], PLAT);
@@ -70,22 +84,32 @@ export function buildTram(st, net) {
       inst.pole.push({ x: bx, y: 0.7, z: bz, sx: 0.8, sy: 13, sz: 0.8 }); colliders.push({ minX: bx - 0.6, maxX: bx + 0.6, minZ: bz - 0.6, maxZ: bz + 0.6 });
       st.boards.push({ text: nm + ' \u2022 Tram', kind: 'hwy', x: bx, y: 14.5, z: bz, ry: along ? Math.PI / 2 : 0, w: 22, h: 4 });
     }
-    // level crossings where roads of the expansion cross the corridor: red-lamp posts + warning signs on both sides of every crossing
-    if (net) for (const s of net.segs) {
-      const t = along ? (c - s.ax) / (s.bx - s.ax || 1e-9) : (c - s.az) / (s.bz - s.az || 1e-9);
-      if (t < 0.02 || t > 0.98 || Math.abs(along ? s.dx : s.dz) < 0.05) continue;
-      const px = s.ax + (s.bx - s.ax) * t, pz = s.az + (s.bz - s.az) * t;
-      if ((along ? pz : px) < u0 || (along ? pz : px) > u1) continue;
-      if (spans.length && elev(along ? pz : px) > 0.1) continue;
-      const rnx = -s.dz, rnz = s.dx, off = s.info.hw + 3.2;
-      for (const sd of [-1, 1]) for (const rs of [-1, 1]) {
-        const ox = px + s.dx * sd * 16 + rnx * rs * off, oz = pz + s.dz * sd * 16 + rnz * rs * off;
-        inst.pole.push({ x: ox, y: 0, z: oz, sx: 0.7, sy: 9, sz: 0.7 }); colliders.push({ minX: ox - 0.6, maxX: ox + 0.6, minZ: oz - 0.6, maxZ: oz + 0.6 });
-        const fx = -sd * s.dx, fz = -sd * s.dz;
-        inst.sigHead.push({ x: ox, y: 7.6, z: oz, ry: Math.atan2(fx, fz), sx: 2.6, sy: 3.4, sz: 1.6 });
-        for (const lo of [-0.7, 0.7]) inst.sigLamp.push({ x: ox + fx * 1.05 + (-fz) * lo, y: 9.1, z: oz + fz * 1.05 + fx * lo, ry: Math.atan2(fx, fz), sx: 1.2, sy: 1.2, sz: 0.4, fixed: true, r: 1, g: 0.12, b: 0.08 });
-        inst.sign[SIGN_CELLS.warn].push({ x: ox, y: 11.4, z: oz, ry: Math.atan2(fx, fz) });
+    // level crossings: live road lights (new city, where no junction light is close by) + a short BLUE tram signal for each track
+    for (const q of crs) {
+      if (q.px < x0 || q.px >= x1 || q.pz < z0 || q.pz >= z1) continue;
+      const xs = { cr: q, lamps: [], on: false };
+      if (q.kind !== 'old' && !q.lit) {
+        for (const sg of [1, -1]) {   // one light for each direction of road traffic, on its right-hand roadside, before the rails
+          const hx = q.rdx * sg, hz = q.rdz * sg, rx = -hz, rz = hx, fx = -hx, fz = -hz, ry = Math.atan2(fx, fz);
+          let along2 = T.BALLAST / q.perp + 10, ox, oz;
+          for (let tries = 0; tries < 4; tries++, along2 += 8) { ox = q.px - hx * along2 + rx * (q.hw + 3); oz = q.pz - hz * along2 + rz * (q.hw + 3); if (D.tramDist(ox, oz) > T.BALLAST + 4 && !D.onRoad(ox, oz, 1.5, q.line)) break; }
+          inst.pole.push({ x: ox, y: 0, z: oz, sx: 0.8, sy: 13.4, sz: 0.8 }); colliders.push({ minX: ox - 0.7, maxX: ox + 0.7, minZ: oz - 0.7, maxZ: oz + 0.7 });
+          inst.sigHead.push({ x: ox, y: 8.0, z: oz, ry, sx: 2.6, sy: 5.4, sz: 1.7 });
+          const lx = ox + fx * 1.1, lz = oz + fz * 1.1;
+          xs.lamps.push({ i: inst.sigLamp.length, k: 'r' }); inst.sigLamp.push({ x: lx, y: 11.3, z: lz, ry, sx: 1.7, sy: 1.7, sz: 0.5, fixed: true, r: XC.RED_OFF[0], g: XC.RED_OFF[1], b: XC.RED_OFF[2] });
+          xs.lamps.push({ i: inst.sigLamp.length, k: 'g' }); inst.sigLamp.push({ x: lx, y: 8.8, z: lz, ry, sx: 1.7, sy: 1.7, sz: 0.5, fixed: true, r: XC.GRN_ON[0], g: XC.GRN_ON[1], b: XC.GRN_ON[2] });
+          inst.sign[SIGN_CELLS.warn].push({ x: ox, y: 16.4, z: oz, ry });
+        }
       }
+      // tram signal: very short, one per track, beside the outer rail on the approach side, facing the oncoming tram; blue = the tram may pass
+      for (const sd of [1, -1]) {
+        const uu = q.u - sd * (q.hu + 1.5 + RMP + 6), o = sd * (T.TRACK + 4.4), [sx, , sz] = pt(uu, o, 0);
+        const fx = -sd * dx, fz = -sd * dz, ry = Math.atan2(fx, fz);
+        inst.pole.push({ x: sx, y: 0, z: sz, sx: 0.5, sy: 5.2, sz: 0.5 }); colliders.push({ minX: sx - 0.5, maxX: sx + 0.5, minZ: sz - 0.5, maxZ: sz + 0.5 });
+        inst.sigHead.push({ x: sx, y: 3.9, z: sz, ry, sx: 1.9, sy: 3.4, sz: 1.2 });
+        xs.lamps.push({ i: inst.sigLamp.length, k: 'b' }); inst.sigLamp.push({ x: sx + fx * 0.8, y: 4.8, z: sz + fz * 0.8, ry, sx: 1.5, sy: 1.5, sz: 0.4, fixed: true, r: XC.BLU_OFF[0], g: XC.BLU_OFF[1], b: XC.BLU_OFF[2] });
+      }
+      st.xs.push(xs);
     }
   }
 }
@@ -108,20 +132,11 @@ export function createTrains(scene) {
   T.LINES.forEach((Ln, li) => { for (let k = 0; k < 2; k++) { trains.push({ Ln, phase: k * 0.5, idx: trains.length }); for (let car = 0; car < 3; car++) mesh.setColorAt((trains.length - 1) * 3 + car, col.setHex(Ln.col).lerp(new THREE.Color(0xffffff), 0.35)); } });
   mesh.instanceColor.needsUpdate = true;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), AY = new THREE.Vector3(0, 1, 0), HIDE = new THREE.Matrix4().makeScale(0, 0, 0);
-  const ease = u => u * u * (3 - 2 * u);
-  // one-way run: stations every L.gap, each followed by a dwell. Returns distance along the line and whether it is moving.
-  function runPos(Ln, tt) {
-    const Tm = Ln.gap / T.SPEED, Ti = Tm + T.DWELL, i = Math.min(Ln.nst - 1, Math.floor(tt / Ti)), r = tt - i * Ti;
-    return i * Ln.gap + (r < T.DWELL ? 0 : Ln.gap * ease(Math.min(1, (r - T.DWELL) / Tm)));
-  }
-  const spansCache = new Map();
   function update(now, px, pz) {
     for (const tr of trains) {
-      const Ln = tr.Ln, Tm = Ln.gap / T.SPEED, Tf = Ln.nst * (Tm + T.DWELL), cyc = 2 * (Tf + 12), tt = ((now + tr.phase * cyc) % cyc);
-      let dist, dir; if (tt < Tf + 12) { dist = runPos(Ln, Math.min(tt, Tf - 0.001)); dir = 1; } else { dist = Ln.len - runPos(Ln, Math.min(tt - Tf - 12, Tf - 0.001)); dir = -1; }
+      const Ln = tr.Ln, { head, dir } = trainHead(Ln, tr.phase, now);
       // right-hand running: forward trains use the +n track (right of +d), returning trains the -n track
       const side = dir > 0 ? 1 : -1, nx = -Ln.dz, nz = Ln.dx;
-      const head = Ln.a0 + dist;
       for (let car = 0; car < 3; car++) {
         const idx = tr.idx * 3 + car, u = head - dir * (car * 31.5 + 15);
         const [x, z] = D.tramPoint(Ln, u), vx = x + nx * side * T.TRACK, vz = z + nz * side * T.TRACK;
@@ -136,6 +151,41 @@ export function createTrains(scene) {
   return { update, mesh };
 }
 
+// ---------------------------------------------------------------- train timetable (shared by the trains and the crossing signals)
+// A train runs station to station and stops ONLY at a station. Stations are chosen between crossings (see D.tramStations), so a tram never stands on a crossing.
+// Forward trains stop with the head at (station centre + 47), returning trains at (centre - 47): either way the 94-unit set sits centred on the platform.
+const ease = u => u * u * (3 - 2 * u), HALFSET = D.TRAM_LEN / 2, TURN = 12;
+function sched(Ln) {
+  if (Ln.sch) return Ln.sch;
+  const st = D.tramStations(Ln), n = Ln.nst, F = st.map(s => s + HALFSET), B = st.map(s => s - HALFSET).reverse();
+  const mk = P => { const cum = [0]; for (let i = 0; i < n; i++) cum.push(cum[i] + Math.abs(P[i + 1] - P[i]) / T.SPEED + T.DWELL); return cum; };
+  const cF = mk(F), cB = mk(B), Tf = cF[n], Tb = cB[n];
+  return Ln.sch = { F, B, cF, cB, Tf, Tb, cyc: Tf + Tb + 2 * TURN };
+}
+function posAlong(P, cum, tt) {
+  const n = P.length - 1; if (tt >= cum[n]) return P[n]; if (tt <= 0) return P[0];
+  let i = 0; while (i < n - 1 && tt >= cum[i + 1]) i++;
+  const r = tt - cum[i], Tm = cum[i + 1] - cum[i] - T.DWELL;
+  return P[i] + (P[i + 1] - P[i]) * (r < T.DWELL ? 0 : ease(Math.min(1, (r - T.DWELL) / Tm)));
+}
+// head position (coordinate along the line) and direction of one train at time `now`
+export function trainHead(Ln, phase, now) {
+  const S = sched(Ln), tt = (((now + phase * S.cyc) % S.cyc) + S.cyc) % S.cyc;
+  if (tt < S.Tf + TURN) return { head: posAlong(S.F, S.cF, tt), dir: 1 };
+  return { head: posAlong(S.B, S.cB, tt - S.Tf - TURN), dir: -1 };
+}
+const PHASES = [0, 0.5];
+// Is a tram on, or within TRAM_WARN seconds of, this crossing? (road lights red / tram signal blue until the last car has cleared it)
+export function crossingActive(cr, now) {
+  if (cr._t === now) return cr._v;
+  const lo = cr.u - cr.hu - 3, hi = cr.u + cr.hu + 3; let on = false;
+  outer: for (const ph of PHASES) for (let t = 0; t <= D.TRAM_WARN + 1e-6; t += 0.5) {
+    const { head, dir } = trainHead(cr.L, ph, now + t), a = dir > 0 ? head - D.TRAM_LEN : head, b = dir > 0 ? head : head + D.TRAM_LEN;
+    if (b > lo && a < hi) { on = true; break outer; }
+  }
+  cr._t = now; cr._v = on; return on;
+}
+
 // ---------------------------------------------------------------- map layer: purple dashed corridors with station dots
 export function drawTramMap(ctx, v) {
   const { X, Y, S, vis } = v; if (S < 0.025) return;
@@ -143,6 +193,6 @@ export function drawTramMap(ctx, v) {
     const a = D.tramPoint(L, L.a0), b = D.tramPoint(L, L.a1), col = '#' + L.col.toString(16).padStart(6, '0');
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(2.4, 26 * S + 1.5); ctx.beginPath(); ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.6, 20 * S); ctx.setLineDash([Math.max(6, 120 * S), Math.max(3, 40 * S)]); ctx.beginPath(); ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); ctx.stroke(); ctx.setLineDash([]);
-    for (let k = 0; k <= L.nst; k++) { const p = D.tramPointAt(L, k * L.gap); if (!vis(p[0], p[1], 40, 40)) continue; ctx.fillStyle = '#fff'; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), Math.max(2.5, 9 * S), 0, 6.283); ctx.fill(); ctx.stroke(); }
+    for (let k = 0; k <= L.nst; k++) { const p = D.tramStationPoint(L, k); if (!vis(p[0], p[1], 40, 40)) continue; ctx.fillStyle = '#fff'; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), Math.max(2.5, 9 * S), 0, 6.283); ctx.fill(); ctx.stroke(); }
   }
 }
