@@ -1279,7 +1279,9 @@ const dealerShops = [];
       const tx=x+ox*ROAD_SPACING, tz=z+oz*ROAD_SPACING;
       const hitsSports=cityMapFacilities.some(f=>f.type==='sportscomplex' && Math.abs(f.x-tx)<(f.w+w)/2+5 && Math.abs(f.z-tz)<(f.d+d)/2+5);
       const southRoadOpen=roadLive('z',Math.floor(tz/ROAD_SPACING),tx,8);
-      if (Math.abs(tx)<CITY_HALF-80 && Math.abs(tz)<CITY_HALF-80 && southRoadOpen && !overlaps(occupied,tx,tz,w,d) && !hitsSports) { sx=tx; sz=tz; break; }
+      const [bx0, bx1] = blockSpan(tx), [bz0, bz1] = blockSpan(tz);   // v62: the showroom must fit inside its block (blocks beside a widened tram avenue are narrower): no bus shelter or walkway ends up inside the building
+      const fitsBlock = bx1 - bx0 >= w + 2 && bz1 - bz0 >= d + 2;
+      if (Math.abs(tx)<CITY_HALF-80 && Math.abs(tz)<CITY_HALF-80 && southRoadOpen && fitsBlock && !overlaps(occupied,tx,tz,w,d) && !hitsSports) { sx=tx; sz=tz; break; }
     }
     const shop = { id, name: `Grand Garage ${String(n).padStart(2, '0')}`, x:sx, z:sz, w, d };
     dealerShops.push(shop);
