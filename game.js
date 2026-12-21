@@ -3693,6 +3693,7 @@ function applyCamAdjust() {
   if (o.z) camera.translateZ(-o.z);   // forward = along the view direction
 }
 camera.rotation.order = 'YXZ';
+const CAM_MIN_ABOVE_GROUND = 0.6;   // lowest the camera may go above the ground the player stands on
 function updateCamera() {
   if (!!activeVehicle !== carUiOn) syncCarUi();
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
@@ -3707,7 +3708,8 @@ function updateCamera() {
   if (cameraMode === 0) {
     const horizontal = Math.cos(lookPitch) * cameraDistance;
     const focusY = activeVehicle ? 1.6 * VEHICLE_SCALE : 1.18;   // look at the middle of the car, not its wheels
-    camera.position.set(px + Math.sin(lookAngle) * horizontal, py + focusY + Math.sin(lookPitch) * cameraDistance, pz + Math.cos(lookAngle) * horizontal);
+    // v61: the camera never dips below ground level (the player's feet): looking up from the ground or zooming out far can no longer show the underside of the world
+    camera.position.set(px + Math.sin(lookAngle) * horizontal, Math.max(py + CAM_MIN_ABOVE_GROUND, py + focusY + Math.sin(lookPitch) * cameraDistance), pz + Math.cos(lookAngle) * horizontal);
     camera.lookAt(px, py + focusY, pz);
   } else if (cameraMode === 1) {
     if (activeVehicle) {   // DRIVER VIEW: the driver's eyes (left-hand drive), steering wheel and dashboard in front; drag to look around
@@ -3736,6 +3738,7 @@ function updateCamera() {
     player.visible = cameraMode !== 1;
   }
   applyCamAdjust();
+  if (camera.position.y < py + CAM_MIN_ABOVE_GROUND) camera.position.y = py + CAM_MIN_ABOVE_GROUND;   // v61: also after any manual camera adjustment
 }
 
 const SKY_NIGHT = new THREE.Color(0x101d37), SKY_DAY = new THREE.Color(0x9fc9d4), SKY_DUSK = new THREE.Color(0x25324c);
