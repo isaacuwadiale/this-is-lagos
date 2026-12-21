@@ -40,6 +40,22 @@ function laneOf(pts, hw) {   // right-hand lane of a road, with a smooth imagina
   out.push(seg[seg.length - 1].b);
   return out;
 }
+function offRoad(road, cache) {   // share of a path (new-city part) that is not on a built road piece
+  let all = 0, off = 0;
+  for (let i = 1; i < road.length; i++) {
+    const a = road[i - 1], b = road[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 40));
+    for (let k = 0; k < n; k++) {
+      const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n; if (Math.max(Math.abs(x), Math.abs(z)) <= D.OLD_HALF + 200) continue;
+      all++; let ok = false;
+      for (let ci = -1; ci <= 1 && !ok; ci++) for (let cj = -1; cj <= 1 && !ok; cj++) {
+        const key = 'r' + (Math.floor(x / D.CS) + ci) + ',' + (Math.floor(z / D.CS) + cj); let segs = cache.get(key); if (!segs) cache.set(key, segs = D.network(Math.floor(x / D.CS) + ci, Math.floor(z / D.CS) + cj).segs);
+        ok = segs.some(s => { const u = Math.max(0, Math.min(s.len, (x - s.ax) * s.dx + (z - s.az) * s.dz)); return Math.hypot(x - s.ax - s.dx * u, z - s.az - s.dz * u) < s.info.hw + 6; });
+      }
+      if (!ok) off++;
+    }
+  }
+  return all ? off / all : 0;
+}
 function geometry(ctx, road, widths) {   // out on the right-hand lane, turn round, back on the other side
   const dense = [];
   for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, widths?.[i - 1]]); }
@@ -90,6 +106,7 @@ export async function buildNewCityLines(bus, ctx) {
     const [colorName, color] = colourFor(n);
     try {
       const road = job.p || ctx.path(...job.ends.slice(0, 4)); if (!road) { console.warn('[NEW BUS] no road', colorName); continue; }
+      if (!job.p && offRoad(road, cache) > 0.03) { console.warn('[NEW BUS] ' + colorName + ' skipped: its path leaves the built roads'); continue; }
       await wait();
       const g = geometry(ctx, road, job.w), list = job.s ? job.s.map(([x, z, t]) => { const [dx, dz] = DIR(t); return { x, z, dx, dz, axis: 'n', gi: x, c: z }; }) : await shelters(ctx, g.dense, cache);
       const { stops, s0 } = stopsOnLoop(g, list);

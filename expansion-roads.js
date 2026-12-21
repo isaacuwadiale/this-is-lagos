@@ -362,6 +362,7 @@ export function signals(st, j, maxHW) {
       bx = j.x + a.dx * s; bz = j.z + a.dz * s; px = bx - nx * hwd; pz = bz - nz * hwd;
       if (!D.onRoad(px, pz, 2, a.seg.line)) { found = true; break; }
     }
+    if (found && [0, 0.25, 0.5, 0.75, 1].some(k => D.decksAt(px + nx * hwd * 1.9 * k, pz + nz * hwd * 1.9 * k))) found = false;   // a bridge or flyover over this spot: no pole, beam or lights up through the deck
     if (!found) continue;                                  // (only links too short to hold a gantry: the neighbouring junction's lights govern them)
     st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: SIG_POLE_H, sz: 1.1 });
     st.colliders.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 });
