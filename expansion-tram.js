@@ -54,28 +54,28 @@ export function buildTram(st, net) {
       rail3d(a, b, o, 0.18, FB + 0.2, FB + 0.32);   // head
     }
     // overhead line: poles between the two tracks every 60 units, an arm over each track, and a contact wire per track.
-    // At a crossing there is NO pole in the road: one pole stands on each side of it, just outside the carriageway.
+    // v58: poles are 50 % taller (19.5, arm at 18, wire at 17.1) and there is no pole anywhere near a crossing road.
     {
       const poleU = [];
       for (let u = Math.ceil(u0 / 60) * 60 + 30; u < u1; u += 60) if (!crs.some(q => Math.abs(u - q.u) < q.hu + 28)) poleU.push(u);
-      for (const q of crs) for (const sg of [-1, 1]) { const u = q.u + sg * (q.hu + 6.5); if (u >= u0 && u < u1 && !crs.some(o => o !== q && Math.abs(u - o.u) < o.hu + 4)) poleU.push(u); }
+      // v58: no pole beside a crossing either: wherever a road meets the line the span is left open so nothing stands where vehicles pass
       for (const u of poleU) {
         const y = elev(u), px = along ? c : u, pz = along ? u : c;
         if (D.riverQuery(px, pz) && D.riverQuery(px, pz).sd < 24 && y < 0.5) continue;
-        inst.pole.push({ x: px, y: y + 0.3, z: pz, sx: 0.9, sy: 13, sz: 0.9 });
+        inst.pole.push({ x: px, y: y + 0.3, z: pz, sx: 0.9, sy: 19.5, sz: 0.9 });
         const ry = Math.atan2(-nz, nx);
-        inst.arm.push({ x: px, y: y + 12, z: pz, ry, sx: T.TRACK * 2 + 4, sy: 0.5, sz: 0.5 });
+        inst.arm.push({ x: px, y: y + 18, z: pz, ry, sx: T.TRACK * 2 + 4, sy: 0.5, sz: 0.5 });
         colliders.push({ minX: px - 0.7, maxX: px + 0.7, minZ: pz - 0.7, maxZ: pz + 0.7 });
         // v54: attach each contact wire to the pole arm: a short hanger rod from the arm down to the wire, plus a clamp block on the wire
         if (!elevated) for (const o of [-T.TRACK, T.TRACK]) {
-          const hx = px + nx * o, hz = pz + nz * o, top = y + 12.1;
-          inst.wire.push({ x: hx, y: (11.4 + top) / 2, z: hz, ry, sx: 0.22, sy: top - 11.4 + 0.3, sz: 0.22 });   // rod, overlaps the arm and the wire
-          inst.wire.push({ x: hx, y: 11.4, z: hz, ry, sx: 0.6, sy: 0.55, sz: 0.6 });                              // clamp on the wire
+          const hx = px + nx * o, hz = pz + nz * o, top = y + 18.1;
+          inst.wire.push({ x: hx, y: (17.1 + top) / 2, z: hz, ry, sx: 0.22, sy: top - 17.1 + 0.3, sz: 0.22 });   // rod, overlaps the arm and the wire
+          inst.wire.push({ x: hx, y: 17.1, z: hz, ry, sx: 0.6, sy: 0.55, sz: 0.6 });                              // clamp on the wire
         }
       }
       for (const o of [-T.TRACK, T.TRACK]) {
         const mu = (u0 + u1) / 2, len = u1 - u0, px = along ? c + nx * o : mu, pz = along ? mu : c + nz * o;
-        if (!elevated) inst.wire.push({ x: px, y: 11.4, z: pz, ry: along ? -Math.PI / 2 : 0, sx: len, sy: 0.25, sz: 0.25 });
+        if (!elevated) inst.wire.push({ x: px, y: 17.1, z: pz, ry: along ? -Math.PI / 2 : 0, sx: len, sy: 0.25, sz: 0.25 });
       }
     }
     // stations: two platforms (one beside each track), canopy + bench outside the old city, a name board, a yellow safety line
@@ -168,7 +168,8 @@ export function createTrains(scene) {
   mb.box(-W - 0.05, W + 0.05, 5.2, 8.6, -L / 2 + 1.5, L / 2 - 1.5, [0.1, 0.14, 0.2], { top: false });                 // window band
   mb.box(-W - 0.06, W + 0.06, 1.4, 2.6, -L / 2, L / 2, [0.28, 0.3, 0.33], { top: false });                           // skirt
   mb.box(-2.4, 2.4, H, H + 1.2, -6, 6, [0.5, 0.52, 0.55]);                                                           // roof equipment
-  mb.box(-1.6, 1.6, H + 1.2, H + 1.4, -2.5, 2.5, [0.2, 0.2, 0.22]);                                                  // pantograph head
+  mb.box(-0.2, 0.2, H + 1.2, 16.9, -0.2, 0.2, [0.2, 0.2, 0.22]);                                                       // pantograph arm up to the (50 % higher) contact wire
+  mb.box(-1.6, 1.6, 16.9, 17.1, -2.5, 2.5, [0.2, 0.2, 0.22]);                                                         // pantograph head
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) mb.quad([sx * 2.6, 3.5, sz * (L / 2 + 0.05)], [sx * 3.6, 3.5, sz * (L / 2 + 0.05)], [sx * 3.6, 4.4, sz * (L / 2 + 0.05)], [sx * 2.6, 4.4, sz * (L / 2 + 0.05)], [0, 0, sz], sz > 0 ? [1, 0.96, 0.7] : [1, 0.96, 0.7]);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(mb.p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(mb.n, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(mb.c, 3)); geo.setIndex(mb.i);
