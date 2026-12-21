@@ -105,8 +105,8 @@ export function buildTram(st, net) {
         {   // canopy on posts: v57 the tram strip in the middle of the old-city avenues has room for it (shelter between the lane pairs, never in the lanes)
           const cxp = along ? c + nx * sd * (T.TRACK + 7) : (a + b) / 2, czp = along ? (a + b) / 2 : c + nz * sd * (T.TRACK + 7);
           const ddx = along ? 0 : 1, ddz = along ? 1 : 0, hl = (b - a) / 2 - 8;
-          if (hl > 6) { orientedBox(S, cxp, czp, ddx, ddz, hl, 2.8, 10, 10.6, L.col ? [((L.col >> 16) & 255) / 255, ((L.col >> 8) & 255) / 255, (L.col & 255) / 255] : [0.3, 0.5, 0.8]);
-            for (const e of [-hl + 1, 0, hl - 1]) { const px = cxp + ddx * e + (along ? -sd * nx * 2 : 0), pz = czp + ddz * e; S.box(px - 0.3, px + 0.3, 0.7, 10, pz - 0.3, pz + 0.3, [0.4, 0.42, 0.45]); colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4 }); }
+          if (hl > 6) { orientedBox(S, cxp, czp, ddx, ddz, hl, 2.8, 13, 13.8, L.col ? [((L.col >> 16) & 255) / 255, ((L.col >> 8) & 255) / 255, (L.col & 255) / 255] : [0.3, 0.5, 0.8]);
+            for (const e of [-hl + 1, 0, hl - 1]) { const px = cxp + ddx * e + (along ? -sd * nx * 2 : 0), pz = czp + ddz * e; S.box(px - 0.3, px + 0.3, 0.7, 13, pz - 0.3, pz + 0.3, [0.4, 0.42, 0.45]); colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4 }); }
             orientedBox(S, cxp - (along ? sd * nx * 1.8 : 0) * 0 + (along ? sd * 2 : 0), czp + (along ? 0 : sd * 2), ddx, ddz, Math.min(hl, 6), 0.9, 0.7, 2.2, [0.45, 0.3, 0.18]); }
         }
       }
@@ -118,8 +118,8 @@ export function buildTram(st, net) {
       }
       // name board on a pole at the platform end
       const nm = stationName(L, k), bx = along ? c + nx * (T.TRACK + 8) : su - 44, bz = along ? su - 44 : c + nz * (T.TRACK + 8);
-      inst.pole.push({ x: bx, y: 0.7, z: bz, sx: 0.8, sy: 13, sz: 0.8 }); colliders.push({ minX: bx - 0.6, maxX: bx + 0.6, minZ: bz - 0.6, maxZ: bz + 0.6 });
-      st.boards.push({ text: nm + ' \u2022 Tram', kind: 'hwy', x: bx, y: 14.5, z: bz, ry: along ? Math.PI / 2 : 0, w: 22, h: 4 });
+      inst.pole.push({ x: bx, y: 0.7, z: bz, sx: 0.8, sy: 16.9, sz: 0.8 }); colliders.push({ minX: bx - 0.6, maxX: bx + 0.6, minZ: bz - 0.6, maxZ: bz + 0.6 });
+      st.boards.push({ text: nm + ' \u2022 Tram', kind: 'hwy', x: bx, y: 18.6, z: bz, ry: along ? Math.PI / 2 : 0, w: 22, h: 4 });
     }
     // level crossings: live road lights (new city, where no junction light is close by) + a short BLUE tram signal for each track
     for (const q of crs) {
