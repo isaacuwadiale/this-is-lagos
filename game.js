@@ -5536,7 +5536,7 @@ const busSystem = createBusSystem({
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
-  deckY: (x, z) => (EXPD.decksAt(x, z) || []).reduce((h, d) => Math.max(h, d.sp.tram ? 0 : d.y), 0),
+  deckY: (x, z, yaw) => (EXPD.decksAt(x, z) || []).reduce((h, d) => Math.max(h, d.sp.tram || Math.abs(Math.sin(yaw) * d.sp.dx + Math.cos(yaw) * d.sp.dz) < 0.85 ? 0 : d.y), 0),   // only the bridge on its own road
   onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
@@ -5558,7 +5558,8 @@ const newCityBusCtx = {
     return null;
   },
   streetAt: (x, z) => streetAtPoint(x, z),
-  onAdded: () => brtBuildLegend()
+  onAdded: () => brtBuildLegend(),
+  onDone: () => { brtBuildLegend(); showBrtNotice(30); }
 };
 // ============================================================================
 // RIDING A BUS: board at a stop while the doors are open, walk about inside, get off at the next stop.

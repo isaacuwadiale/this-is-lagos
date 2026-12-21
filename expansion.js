@@ -320,6 +320,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     if (!idx.length) return;
     const nor = new Array(verts.length).fill(0); for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); g.setIndex(idx);
+    g.translate(0, -0.35, 0);   // keeps distant roads above the grass on phones
     const m = new THREE.Mesh(g, groundMat); m.matrixAutoUpdate = false; entry.group.add(m); entry.disposables.push(g);
   }
 

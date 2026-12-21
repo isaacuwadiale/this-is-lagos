@@ -22,14 +22,14 @@ function colourFor(i) {   // every line its own colour, right round the colour w
 }
 const wait = () => new Promise(r => setTimeout(r, 15));
 
-function geometry(ctx, road) {   // out on the right-hand lane, turn round, back on the other side
+function geometry(ctx, road, widths) {   // out on the right-hand lane, turn round, back on the other side
   const side = pts => pts.map((p, i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const off = ctx.halfAt(p[0], p[1]) - 6;
+    const off = (p[2] ?? ctx.halfAt(p[0], p[1])) - 6;   // the real width of this road
     return [p[0] - (b[1] - a[1]) / l * off, p[1] + (b[0] - a[0]) / l * off];
   });
   const dense = [];
-  for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); }
+  for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, widths?.[i - 1]]); }
   dense.push(road[road.length - 1]);
   const loop = side(dense).concat(side(dense.slice().reverse())); loop.push(loop[0]);
   const cum = [0]; for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i][0] - loop[i - 1][0], loop[i][1] - loop[i - 1][1]));
@@ -71,13 +71,13 @@ export async function buildNewCityLines(bus, ctx) {
   const registry = new Map(), cache = new Map();
   for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
-  const jobs = LINES.map(l => ({ ends: l })).concat(COVER);
+  const jobs = COVER.concat(LINES.map(l => ({ ends: l })));   // quick coverage lines first
   for (const [n, job] of jobs.entries()) {
     const [colorName, color] = colourFor(n);
     try {
       const road = job.p || ctx.path(...job.ends.slice(0, 4)); if (!road) { console.warn('[NEW BUS] no road', colorName); continue; }
       await wait();
-      const g = geometry(ctx, road), list = job.s ? job.s.map(([x, z, t]) => { const [dx, dz] = DIR(t); return { x, z, dx, dz, axis: 'n', gi: x, c: z }; }) : await shelters(ctx, g.dense, cache);
+      const g = geometry(ctx, road, job.w), list = job.s ? job.s.map(([x, z, t]) => { const [dx, dz] = DIR(t); return { x, z, dx, dz, axis: 'n', gi: x, c: z }; }) : await shelters(ctx, g.dense, cache);
       const { stops, s0 } = stopsOnLoop(g, list);
       if (!stops.length) continue;
       const { X, Z, N, ds } = g.rs, ind = new Uint8Array(N), turns = [];
@@ -92,17 +92,18 @@ export async function buildNewCityLines(bus, ctx) {
       const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, null, [], P, 150);
       const phases = [...Array(HEADWAY).keys()].map(p => [countClashes(stops, base.arr, p, registry), p]).sort((a, b) => a[0] - b[0]);
       let route = null;
-      for (const [, p] of phases.slice(0, 2)) { route = resolveFit(base, registry, p); await wait(); if (route) break; }
+      for (const [, p] of phases.slice(0, phases[0][0] > 12 ? 0 : 1)) { route = resolveFit(base, registry, p); await wait(); if (route) break; }
       if (!route) {   // no clash-free timing found: run it at the best phase and report it
         const p = phases[0][1], r = simulate(null, P, base.vc, base.T, 0, true, base.h);
         console.warn('[NEW BUS] ' + spec.name + ' has ' + phases[0][0] + ' shared-shelter overlaps');
         route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: [], passes: [], ind, S: r.S, V: r.V, F: r.F, D: r.D, arr: r.arr };
       }
-      const names = [stops[0], stops.filter(s => !s.dir).pop()].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
+      const names = [stops[0], stops.filter(s => !s.dir).pop() || stops[0]].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
       addShelters(registry, shelterList(route));
       bus.addRoute(route, { colorName, color, color2: color }); id++;
       if (id % 20 === 0 || n === jobs.length - 1) ctx.onAdded();
     } catch (e) { console.error('[NEW BUS]', colorName, e); }
   }
+  ctx.onDone?.();
 }

@@ -561,7 +561,7 @@ export function createBusSystem(ctx) {
         b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1; b.fresh = true;
       }
       const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
-      b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z) : 0, o.z); b.root.rotation.y = o.yaw;
+      b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw) : 0, o.z); b.root.rotation.y = o.yaw;
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
@@ -725,7 +725,7 @@ export function createBusSystem(ctx) {
   function getBusPose(routeId, m, out = {}) {
     const route = routes.get(routeId); if (!route) return null;
     const o = poseOf(route, m, now(), TMP_POSE), st = o.st;
-    out.y = route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z) : 0; out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
+    out.y = route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw) : 0; out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
     out.atStop = st.flag === 1 && st.v < 0.5 && st.dwell < DWELL; out.doorOpen = doorFraction(st);
     out.secondsOfDoors = out.atStop ? Math.max(0, DWELL - st.dwell) : 0;
     return out;
