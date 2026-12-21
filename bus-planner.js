@@ -92,13 +92,17 @@ function buildLoop(env, comb) {
 }
 
 // ---------------------------------------------------------------- geometry of the loop
+// v57: tram avenues are wider (tram strip in the middle): the half-width of the road whose centre line is at coordinate g comes from env.hAt
+const roadHalf = (env, g) => env.hAt ? env.hAt(g) : env.HALF;
+function laneOf(env, C, d) { const [dx] = DIRS[d]; return roadHalf(env, dx ? C[1] : C[0]) - 6; }     // lane centre of the road the bus drives along (the road's own half-width - 6)
+function juncHalf(env, C, d) { const [dx] = DIRS[d]; return roadHalf(env, dx ? C[0] : C[1]); }        // extent of the junction square along the direction of travel = half-width of the CROSSING road
 function lanePoint(env, C, dIn, dOut, which) {   // where the bus lane enters / leaves a junction square
-  const { HALF, LANE } = env, [dx, dz] = which === 'in' ? DIRS[dIn] : DIRS[dOut], rx = -dz, rz = dx;
+  const d = which === 'in' ? dIn : dOut, [dx, dz] = DIRS[d], rx = -dz, rz = dx, HALF = juncHalf(env, C, d), LANE = laneOf(env, C, d);
   return which === 'in' ? [C[0] - dx * HALF + rx * LANE, C[1] - dz * HALF + rz * LANE] : [C[0] + dx * HALF + rx * LANE, C[1] + dz * HALF + rz * LANE];
 }
 
 function buildGeometry(env, cyc) {
-  const { S, HALF, LANE } = env, n = cyc.length, pts = [], cum = [0];
+  const { S } = env, n = cyc.length, pts = [], cum = [0];
   const add = (x, z) => { const l = pts[pts.length - 1]; if (l) cum.push(cum[cum.length - 1] + Math.hypot(x - l[0], z - l[1])); pts.push([x, z]); };
   const nodes = [];
   for (let k = 0; k < n; k++) {
@@ -116,10 +120,10 @@ function buildGeometry(env, cyc) {
     } else if (cr === 0) add(X[0], X[1]);
     else {
       const rIn = [-DIRS[dIn][1], DIRS[dIn][0]], rOut = [-DIRS[dOut][1], DIRS[dOut][0]];
-      const P = [C[0] + (rIn[0] + rOut[0]) * LANE, C[1] + (rIn[1] + rOut[1]) * LANE];   // where the two lane lines cross
+      const LIn = laneOf(env, C, dIn), LOut = laneOf(env, C, dOut), P = [C[0] + rIn[0] * LIn + rOut[0] * LOut, C[1] + rIn[1] * LIn + rOut[1] * LOut];   // where the two lane lines cross
       for (let m = 1; m <= 18; m++) { const t = m / 18, u = 1 - t; add(u * u * E[0] + 2 * u * t * P[0] + t * t * X[0], u * u * E[1] + 2 * u * t * P[1] + t * t * X[1]); }
     }
-    nodes.push({ i: b[0], j: b[1], dIn, dOut, turn: isU ? 'U' : cr < 0 ? 'L' : cr > 0 ? 'R' : 'S', sE, sX: cum[cum.length - 1], C, E, X });
+    nodes.push({ i: b[0], j: b[1], hOut: juncHalf(env, C, dOut), dIn, dOut, turn: isU ? 'U' : cr < 0 ? 'L' : cr > 0 ? 'R' : 'S', sE, sX: cum[cum.length - 1], C, E, X });
   }
   // close the loop: from the last exit back to the first entry
   add(nodes[0].E[0], nodes[0].E[1]);
@@ -174,7 +178,7 @@ const restTime = h => Math.max(Math.sqrt(2 * h.clear / ACC), h.turn === 'S' ? 0 
 const passTime = (h, v) => h.clear / (h.turn === 'S' ? Math.max(v, 6) : Math.min(Math.max(v, 6), TURN_V)) + 0.3;
 
 function prepare(env, cyc) {
-  const geo = buildGeometry(env, cyc), rs = resample(geo), { S, HALF } = env, nodes = geo.nodes, n = nodes.length, L = geo.L;
+  const geo = buildGeometry(env, cyc), rs = resample(geo), { S } = env, nodes = geo.nodes, n = nodes.length, L = geo.L;
   const stops = [], holds = [];
   for (let k = 0; k < n; k++) {
     const nd = nodes[k], nx = nodes[(k + 1) % n];
@@ -182,7 +186,7 @@ function prepare(env, cyc) {
     const sigma = nd.dOut < 2 ? 1 : -1, cn = (axis === 'x' ? nd.j : nd.i) * S;
     const sNextE = k + 1 < n ? nx.sE : L + nodes[0].sE;
     if (q !== null && q !== undefined) {
-      let sc = nd.sX + sigma * (q - cn) - HALF;
+      let sc = nd.sX + sigma * (q - cn) - nd.hOut;
       sc = Math.min(sc, sNextE - HOLD_BACK);
       if (sc >= nd.sX + BUS_LEN_HALF + 2) stops.push({ s: sc, axis, gi, c, q, dir: nd.dOut });
     }

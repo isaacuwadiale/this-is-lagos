@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import * as D from './expansion-data.js';
 import { MB } from './expansion-gfx.js';
 import { SIGN_CELLS } from './expansion-gfx.js';
-import { orientedBox } from './expansion-roads.js';
+import { orientedBox, WHITE as ZEBRA_WHITE } from './expansion-roads.js';
 
 const T = D.TRAM, BALLAST = [0.43, 0.41, 0.38], SLEEP = [0.3, 0.26, 0.22], RAIL = [0.02, 0.02, 0.02], PLAT = [0.78, 0.78, 0.76], YEL = [0.95, 0.78, 0.2], RED = [0.85, 0.15, 0.12];
 const YB = 0.06, YS = 0.08, YR = 0.14, FB = 0.06, FR = 0.14, RMP = 3;   // ballast / sleeper / rail heights; FB / FR = level with the road at a crossing; RMP = length of the ramp down to it
@@ -90,13 +90,19 @@ export function buildTram(st, net) {
         A.quad(pt(a, o0, 0.7), pt(b, o0, 0.7), pt(b, o1, 0.7), pt(a, o1, 0.7), [0, 1, 0], PLAT);
         A.quad(pt(a, o0, YB), pt(b, o0, YB), pt(b, o0, 0.7), pt(a, o0, 0.7), [-sd * nx, 0, -sd * nz], [0.6, 0.6, 0.6]);
         P.quad(pt(a, o0 + sd * 0.4, 0.78), pt(b, o0 + sd * 0.4, 0.78), pt(b, o0 + sd * 1.3, 0.78), pt(a, o0 + sd * 1.3, 0.78), [0, 1, 0], YEL);
-        if (!inOldChunk && (k > 0 || true)) {   // canopy on posts (only where there is room: not on an old-city avenue)
+        {   // canopy on posts: v57 the tram strip in the middle of the old-city avenues has room for it (shelter between the lane pairs, never in the lanes)
           const cxp = along ? c + nx * sd * (T.TRACK + 7) : (a + b) / 2, czp = along ? (a + b) / 2 : c + nz * sd * (T.TRACK + 7);
           const ddx = along ? 0 : 1, ddz = along ? 1 : 0, hl = (b - a) / 2 - 8;
           if (hl > 6) { orientedBox(S, cxp, czp, ddx, ddz, hl, 2.8, 10, 10.6, L.col ? [((L.col >> 16) & 255) / 255, ((L.col >> 8) & 255) / 255, (L.col & 255) / 255] : [0.3, 0.5, 0.8]);
             for (const e of [-hl + 1, 0, hl - 1]) { const px = cxp + ddx * e + (along ? -sd * nx * 2 : 0), pz = czp + ddz * e; S.box(px - 0.3, px + 0.3, 0.7, 10, pz - 0.3, pz + 0.3, [0.4, 0.42, 0.45]); colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4 }); }
             orientedBox(S, cxp - (along ? sd * nx * 1.8 : 0) * 0 + (along ? sd * 2 : 0), czp + (along ? 0 : sd * 2), ddx, ddz, Math.min(hl, 6), 0.9, 0.7, 2.2, [0.45, 0.3, 0.18]); }
         }
+      }
+      // v57: zebra crossing at the station across each of the two lane pairs (old-city avenue / feeder): from the tram strip to the kerb on both sides of the road
+      if (Math.abs(su) < 5326 && su >= u0 && su < u1) {
+        const yz = Math.abs(su) < 5180 ? 0.006 : 0.17;
+        for (const sd of [-1, 1]) for (let o = T.STRIP + 1; o < T.STRIP + 24 - 0.4; o += 1.8)
+          P.quad(pt(su - 6, sd * o - 0.45, yz), pt(su + 6, sd * o - 0.45, yz), pt(su + 6, sd * o + 0.45, yz), pt(su - 6, sd * o + 0.45, yz), [0, 1, 0], ZEBRA_WHITE);
       }
       // name board on a pole at the platform end
       const nm = stationName(L, k), bx = along ? c + nx * (T.TRACK + 8) : su - 44, bz = along ? su - 44 : c + nz * (T.TRACK + 8);

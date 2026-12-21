@@ -438,7 +438,7 @@ export function createBusSystem(ctx) {
   let riderKey = null;                       // 'routeId:m' of the bus the local player is inside (always drawn)
   let riderOutside = false;                  // the passenger is using an outside camera (third person / isometric): the roof is taken off so he can be seen
   const drivers = new Map();                 // 'routeId:m' -> provider () => pose | null   (future: a player drives this bus instead of the timetable)
-  const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl };
+  const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, hAt: ctx.hAt, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl };
   const tmpA = {}, tmpB = {}, tmpC = {}, tmpP = {};
   const group = new THREE.Group(); group.name = 'brt-buses'; scene.add(group);
   const PS = sharedParts();

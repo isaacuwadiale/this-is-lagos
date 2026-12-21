@@ -13,7 +13,8 @@ const mod = (a, n) => ((a % n) + n) % n;
 export const lineExists = (t, idx) => !((t === 'X' && Math.abs(idx) === 1) || (t === 'H' && Math.abs(idx) === 4));   // x/z = +-1680 belongs to the tram corridors
 // ------------------------------------------------------------------ tram lines: 2 north-south + 2 east-west corridors, each a PAIR of tracks (one per direction).
 // They sit on old-city avenues (x or z = +-1680, the avenues nearest to exact thirds of the old city; avenue lines are multiples of 210) so they run straight through the original city and on across the whole expansion.
-export const TRAM = { HALF: 10, TRACK: 5.5, BALLAST: 11.5, CLEAR: 30, SPEED: 60, DWELL: 9, LINES: [] };
+export const TRAM = { HALF: 10, TRACK: 5.5, BALLAST: 11.5, CLEAR: 30, SPEED: 60, DWELL: 9, STRIP: 16, LINES: [] };   // STRIP: half-width of the tram strip in the middle of an old-city tram avenue (the two lane pairs lie outside it)
+export const tramStripAt = g => Math.abs(Math.abs(g) - 1680) < 1 ? TRAM.STRIP : 0;   // an old-city avenue whose centre line is at g
 {
   const E = 5330;   // north-south lines end at the beach terminus
   TRAM.LINES = [
@@ -729,11 +730,11 @@ export function rectHitsRing(x0, x1, z0, z1, m = 0) {
   const bz = (z1 > RING - hw && z0 < RING + hw) || (z1 > -RING - hw && z0 < -RING + hw);
   return (bx && z1 > -R && z0 < R) || (bz && x1 > -R && x0 < R);
 }
-export function rectHitsFeeder(x0, x1, z0, z1, m = 0) {   // old-city avenues (multiples of 210) running from the old gate to the ring
+export function rectHitsFeeder(x0, x1, z0, z1, m = 0) {   // old-city avenues (multiples of 210) running from the old gate to the ring (the tram avenues at +-1680 are wider by the tram strip)
   const w = RING_HALF + m;
   for (const [a, b] of [[OLD_GATE, RING - RING_HALF], [-RING + RING_HALF, -OLD_GATE]]) {
-    if (x1 > a && x0 < b) for (let j = Math.ceil((z0 - w) / FEED_STEP); j <= Math.floor((z1 + w) / FEED_STEP); j++) if (Math.abs(j * FEED_STEP) <= 5040) return true;
-    if (z1 > a && z0 < b) for (let j = Math.ceil((x0 - w) / FEED_STEP); j <= Math.floor((x1 + w) / FEED_STEP); j++) if (Math.abs(j * FEED_STEP) <= 5040) return true;
+    if (x1 > a && x0 < b) { for (let j = Math.ceil((z0 - w) / FEED_STEP); j <= Math.floor((z1 + w) / FEED_STEP); j++) if (Math.abs(j * FEED_STEP) <= 5040) return true; for (const tc of [-1680, 1680]) if (z1 > tc - w - TRAM.STRIP && z0 < tc + w + TRAM.STRIP) return true; }
+    if (z1 > a && z0 < b) { for (let j = Math.ceil((x0 - w) / FEED_STEP); j <= Math.floor((x1 + w) / FEED_STEP); j++) if (Math.abs(j * FEED_STEP) <= 5040) return true; for (const tc of [-1680, 1680]) if (x1 > tc - w - TRAM.STRIP && x0 < tc + w + TRAM.STRIP) return true; }
   }
   return false;
 }
@@ -1136,7 +1137,7 @@ export function tramCrossings(L) {
   // old city: every open cross avenue (a signalled junction of the old grid, the tram runs straight through it)
   for (let g = -5180; g <= 5180; g += 210) {
     const gi = Math.round(g / 210);
-    if (along ? OLDROAD.live('z', gi, c, 7) : OLDROAD.live('x', gi, c, 7)) { if (along) add(c, g, OLDROAD.half, 1, 0, 'old', true); else add(g, c, OLDROAD.half, 0, 1, 'old', true); }
+    if (along ? OLDROAD.live('z', gi, c, 7) : OLDROAD.live('x', gi, c, 7)) { if (along) add(c, g, OLDROAD.half + tramStripAt(g), 1, 0, 'old', true); else add(g, c, OLDROAD.half + tramStripAt(g), 0, 1, 'old', true); }
   }
   out.sort((a, b) => a.u - b.u);
   L.cross = out; return out;

@@ -455,18 +455,21 @@ const MAJOR_LANE_WIDTH = 12;
 const ROAD_EDGE_CLEARANCE = MAJOR_LANE_WIDTH, BLOCK_SETBACK = MAJOR_LANE_WIDTH;
 const ROAD_SPACING = 210, AVE_HALF = 24, BLOCK_N = 25;      // blocks run from -25 to +24 in x and z
 const blockIndex = (bi, bj) => (bi + BLOCK_N) * (BLOCK_N * 2) + (bj + BLOCK_N);
+const TRAM_STRIP = 16;   // v57: half-width of the tram strip in the middle of a tram avenue (x or z = +-1680): rails + shelters sit there, the two lane pairs lie either side
+const stripG = g => Math.abs(Math.abs(g) - 1680) < 1 ? TRAM_STRIP : 0;
+const aveHalfG = g => AVE_HALF + stripG(g);   // half-width of the avenue whose centre line is at coordinate g
 const roadHalfWidthAt = () => AVE_HALF;
 function blockSpan(v) {
   const a = Math.floor(v / ROAD_SPACING) * ROAD_SPACING, b = a + ROAD_SPACING;
-  return [a + AVE_HALF + BLOCK_SETBACK, b - AVE_HALF - BLOCK_SETBACK];
+  return [a + aveHalfG(a) + BLOCK_SETBACK, b - aveHalfG(b) - BLOCK_SETBACK];
 }
 function clearBuildingPlot(x, z, w, d, extra = 0) {
   const halfW = w / 2 + extra, halfD = d / 2 + extra;
   // The footprint edge must stay one full lane width (12) beyond the avenue edge (centreline +/- 24).
   for (let k = Math.floor((x - halfW) / ROAD_SPACING) - 1, e = Math.ceil((x + halfW) / ROAD_SPACING) + 1; k <= e; k++)
-    if (Math.abs(x - k * ROAD_SPACING) < halfW + AVE_HALF + ROAD_EDGE_CLEARANCE) return false;
+    if (Math.abs(x - k * ROAD_SPACING) < halfW + aveHalfG(k * ROAD_SPACING) + ROAD_EDGE_CLEARANCE) return false;
   for (let k = Math.floor((z - halfD) / ROAD_SPACING) - 1, e = Math.ceil((z + halfD) / ROAD_SPACING) + 1; k <= e; k++)
-    if (Math.abs(z - k * ROAD_SPACING) < halfD + AVE_HALF + ROAD_EDGE_CLEARANCE) return false;
+    if (Math.abs(z - k * ROAD_SPACING) < halfD + aveHalfG(k * ROAD_SPACING) + ROAD_EDGE_CLEARANCE) return false;
   if ((x - halfW) < 130 && (x + halfW) > -130 && Math.abs(z + 22) < halfD + 8.75) return false;
   return true;
 }
@@ -844,10 +847,11 @@ function netNoise(x, z) {   // smooth value noise, two octaves, 0..1
 // Is there real road at along-road coordinate q of road line (axis, i)?  (junction squares always are)
 function liveAt(axis, i, q) {
   const S = ROAD_SPACING, j = Math.floor(q / S), r = q - j * S;
-  if (r <= AVE_HALF || r >= S - AVE_HALF) return true;
+  const h0 = aveHalfG(j * S), h1 = aveHalfG((j + 1) * S);   // the roads that cross at both ends of this stretch (tram avenues are wider)
+  if (r <= h0 || r >= S - h1) return true;
   const rec = roadSegs.get(segKey(axis, i, j));
   if (!rec) return true;
-  const lo = r - AVE_HALF, hi = S - AVE_HALF - r;
+  const lo = r - h0, hi = S - h1 - r;
   if (rec.k === 2) return lo <= rec.a;
   if (rec.k === 3) return hi <= rec.b;
   if (rec.k === 4) return lo <= rec.a || hi <= rec.b;
@@ -872,8 +876,8 @@ function roadRuns(axis, i, lo, hi) {
     if (last && a <= last[1] + 0.001) { last[1] = Math.max(last[1], b); last[3] = dHi; } else out.push([a, b, dLo, dHi]);
   };
   for (let j = Math.floor(lo / S) - 1, e = Math.ceil(hi / S) + 1; j <= e; j++) {
-    add(j * S - AVE_HALF, j * S + AVE_HALF, false, false);
-    const rec = roadSegs.get(segKey(axis, i, j)), s0 = j * S + AVE_HALF, e0 = (j + 1) * S - AVE_HALF;
+    add(j * S - aveHalfG(j * S), j * S + aveHalfG(j * S), false, false);
+    const rec = roadSegs.get(segKey(axis, i, j)), s0 = j * S + aveHalfG(j * S), e0 = (j + 1) * S - aveHalfG((j + 1) * S);
     if (!rec) add(s0, e0, false, false);
     else if (rec.k === 2) add(s0, s0 + rec.a, false, true);
     else if (rec.k === 3) add(e0 - rec.b, e0, true, false);
@@ -890,7 +894,7 @@ function liveSpans(axis, i, lo, hi, clip = true) {
     if (e0 - s0 > 0.5) out.push([s0, e0, dl, dh]);
   };
   for (let j = Math.floor(lo / S) - 1, e = Math.ceil(hi / S) + 1; j <= e; j++) {
-    const rec = roadSegs.get(segKey(axis, i, j)), s0 = j * S + AVE_HALF, e0 = (j + 1) * S - AVE_HALF;
+    const rec = roadSegs.get(segKey(axis, i, j)), s0 = j * S + aveHalfG(j * S), e0 = (j + 1) * S - aveHalfG((j + 1) * S);
     if (!rec) add(s0, e0, false, false);
     else if (rec.k === 2) add(s0, s0 + rec.a, false, true);
     else if (rec.k === 3) add(e0 - rec.b, e0, true, false);
@@ -939,8 +943,9 @@ function netGenerate(protectedSegs) {
     else protectedSegs.add(segKey('z', az / S, Math.floor(d[1] / S)));
   }
   const res = netGenerate(protectedSegs);
+  res.acc = res.acc.filter(({ c }) => Math.abs(c.i) !== 8);   // v57: the tram avenues (line 8 / -8 on both axes) are never closed: the tram runs on a real road
   for (const { c, k } of res.acc) {
-    const { axis, i, j } = c, g = i * S, s0 = j * S + AVE_HALF, e0 = (j + 1) * S - AVE_HALF;
+    const { axis, i, j } = c, g = i * S, s0 = j * S + aveHalfG(j * S), e0 = (j + 1) * S - aveHalfG((j + 1) * S);
     const rec = { k, a: 0, b: 0 };
     if (k === 2) rec.a = SEG_SPAN * (0.26 + 0.5 * c.r4);                  // 42..123 units of road, then it just ends
     else if (k === 3) rec.b = SEG_SPAN * (0.26 + 0.5 * c.r4);
@@ -954,7 +959,7 @@ function netGenerate(protectedSegs) {
     if (k === 3) spans.push([s0 + FIELD_CAP, e0 - rec.b - FIELD_CAP]);
     if (k === 4) spans.push([s0 + rec.a + FIELD_CAP, e0 - rec.b - FIELD_CAP]);
     for (const [lo, hi] of spans) if (hi - lo > 6) {
-      const half = AVE_HALF + FIELD_CAP;
+      const half = aveHalfG(g) + FIELD_CAP;
       fieldRects.push(axis === 'x' ? { x0: g - half, x1: g + half, z0: lo, z1: hi, seed: i * 977 + j * 131 + 5 } : { x0: lo, x1: hi, z0: g - half, z1: g + half, seed: i * 977 + j * 131 + 9 });
     }
     // neighbouring blocks beside a closed stretch are sometimes given back to nature as well (bigger, irregular fields)
@@ -1568,7 +1573,7 @@ function collidesWithBuilding(x, z) {
 function treeOnRoad(x, z, margin = 3.4) {
   const gx = Math.max(-5040, Math.min(5040, Math.round(x / ROAD_SPACING) * ROAD_SPACING));
   const gz = Math.max(-5040, Math.min(5040, Math.round(z / ROAD_SPACING) * ROAD_SPACING));
-  return Math.abs(x - gx) < AVE_HALF + margin || Math.abs(z - gz) < AVE_HALF + margin;
+  return Math.abs(x - gx) < aveHalfG(gx) + margin || Math.abs(z - gz) < aveHalfG(gz) + margin;
 }
 function chunkTrees(cx, cz) {
   // Trees stand on the HOUSE side of the red walkway (TREE_LINE from the road edge), never on the walkway itself,
@@ -1578,7 +1583,7 @@ function chunkTrees(cx, cz) {
     const aLo = axis === 'z' ? lo[0] : lo[1], qLo = axis === 'z' ? lo[1] : lo[0];
     for (let g = Math.ceil((aLo - 44) / ROAD_SPACING) * ROAD_SPACING; g <= aLo + CHUNK_SIZE + 44; g += ROAD_SPACING) {
       if (g < -5180 || g > 5180) continue;
-      const half = AVE_HALF, SP = 10;
+      const half = aveHalfG(g), SP = 10;
       const rAxis = axis === 'z' ? 'x' : 'z', gI = Math.round(g / ROAD_SPACING);
       const fa = furnitureAlong(g, qLo - 12, qLo + CHUNK_SIZE + 12, rAxis);
       for (const side of [-1, 1]) {
@@ -1619,17 +1624,17 @@ function chunkTrees(cx, cz) {
 // ============================================================================
 // CHUNK BUILD / DISPOSE / STREAM QUEUE
 // ============================================================================
-const roadHalfAt = () => AVE_HALF;   // only avenues exist now
+const roadHalfAt = g => aveHalfG(g);   // only avenues exist now (tram avenues are wider)
 // Stretches of a road BETWEEN the roads that cross it, so kerbs, pavements and markings never run through an intersection
 function spansAlong(lo, hi) {
   const out = [];
   for (let g = Math.floor(lo / ROAD_SPACING) * ROAD_SPACING - ROAD_SPACING; g <= hi; g += ROAD_SPACING) {
-    const s0 = Math.max(g + AVE_HALF, lo), e0 = Math.min(g + ROAD_SPACING - AVE_HALF, hi);
+    const s0 = Math.max(g + aveHalfG(g), lo), e0 = Math.min(g + ROAD_SPACING - aveHalfG(g + ROAD_SPACING), hi);
     if (e0 - s0 > 0.5) out.push([s0, e0]);
   }
   return out;
 }
-const poleInRoad = q => { const g = Math.round(q / ROAD_SPACING) * ROAD_SPACING; return Math.abs(q - g) < AVE_HALF + 1.5; };
+const poleInRoad = q => { const g = Math.round(q / ROAD_SPACING) * ROAD_SPACING; return Math.abs(q - g) < aveHalfG(g) + 1.5; };
 
 // ---- Street furniture layout ---------------------------------------------------------------------------------
 // Every road has a RED WALKWAY filling the whole gap between its kerb and the building line (WALK_W = the 12-unit setback).
@@ -1652,14 +1657,14 @@ const GARAGE_CLEAR_HALF = GARAGE_DOOR_W / 2 + 2;
 function doorCorridorOfBuilding(s) {
   const S = ROAD_SPACING, D = s.door, half = ENTRANCE_HALF[D.style] + DOOR_PAD, hw = (s.w + 4) / 2, hd = (s.d + 4) / 2;
   const bI = Math.floor(s.x / S), bJ = Math.floor(s.z / S);
-  if (D.face === 0) { const c = s.x + D.off, g = (bJ + 1) * S; return { rAxis: 'z', g, side: -1, a0: c - half, a1: c + half, minX: c - half, maxX: c + half, minZ: s.z + hd, maxZ: g - AVE_HALF }; }
-  if (D.face === 1) { const c = s.x - D.off, g = bJ * S;       return { rAxis: 'z', g, side: 1,  a0: c - half, a1: c + half, minX: c - half, maxX: c + half, minZ: g + AVE_HALF, maxZ: s.z - hd }; }
-  if (D.face === 2) { const c = s.z - D.off, g = (bI + 1) * S; return { rAxis: 'x', g, side: -1, a0: c - half, a1: c + half, minX: s.x + hw, maxX: g - AVE_HALF, minZ: c - half, maxZ: c + half }; }
-  const c = s.z + D.off, g = bI * S;                             return { rAxis: 'x', g, side: 1,  a0: c - half, a1: c + half, minX: g + AVE_HALF, maxX: s.x - hw, minZ: c - half, maxZ: c + half };
+  if (D.face === 0) { const c = s.x + D.off, g = (bJ + 1) * S; return { rAxis: 'z', g, side: -1, a0: c - half, a1: c + half, minX: c - half, maxX: c + half, minZ: s.z + hd, maxZ: g - aveHalfG(g) }; }
+  if (D.face === 1) { const c = s.x - D.off, g = bJ * S;       return { rAxis: 'z', g, side: 1,  a0: c - half, a1: c + half, minX: c - half, maxX: c + half, minZ: g + aveHalfG(g), maxZ: s.z - hd }; }
+  if (D.face === 2) { const c = s.z - D.off, g = (bI + 1) * S; return { rAxis: 'x', g, side: -1, a0: c - half, a1: c + half, minX: s.x + hw, maxX: g - aveHalfG(g), minZ: c - half, maxZ: c + half }; }
+  const c = s.z + D.off, g = bI * S;                             return { rAxis: 'x', g, side: 1,  a0: c - half, a1: c + half, minX: g + aveHalfG(g), maxX: s.x - hw, minZ: c - half, maxZ: c + half };
 }
 function doorCorridorOfGarage(f) {   // car entrance is on the -Z (road) side
   const half = GARAGE_CLEAR_HALF, g = Math.floor(f.z / ROAD_SPACING) * ROAD_SPACING;
-  return { rAxis: 'z', g, side: 1, a0: f.x - half, a1: f.x + half, minX: f.x - half, maxX: f.x + half, minZ: g + AVE_HALF, maxZ: f.z - GARAGE_D / 2 };
+  return { rAxis: 'z', g, side: 1, a0: f.x - half, a1: f.x + half, minX: f.x - half, maxX: f.x + half, minZ: g + aveHalfG(g), maxZ: f.z - GARAGE_D / 2 };
 }
 const doorRectCache = new Map();
 let detailedDoorIndex = null;
@@ -1716,11 +1721,11 @@ function furnBlock(axis, gi, c) {
   const doors = doorSpansForRoad(axis, gi, c).map(d => [d.a0, d.a1]);
   if (rec) {                                                                          // dead-end stubs: a couple of lamps along the road that exists
     const add = (from, len, sgn) => { for (const d of [18, len - 14]) if (d >= 18 && d <= len - 10) { const q = from + sgn * d; if (!doors.some(([p0, p1]) => q + 1.5 > p0 && q - 1.5 < p1)) r.poles.push(q); } };
-    if (rec.k === 2 || rec.k === 4) add(a + AVE_HALF, rec.a, 1);
-    if (rec.k === 3 || rec.k === 4) add(a + ROAD_SPACING - AVE_HALF, rec.b, -1);
+    if (rec.k === 2 || rec.k === 4) add(a + aveHalfG(a), rec.a, 1);
+    if (rec.k === 3 || rec.k === 4) add(a + ROAD_SPACING - aveHalfG(a + ROAD_SPACING), rec.b, -1);
     return r;
   }
-  const l0 = a + AVE_HALF + CORNER_PAD, l1 = a + ROAD_SPACING - AVE_HALF - CORNER_PAD, mid = (l0 + l1) / 2;
+  const l0 = a + aveHalfG(a) + CORNER_PAD, l1 = a + ROAD_SPACING - aveHalfG(a + ROAD_SPACING) - CORNER_PAD, mid = (l0 + l1) / 2;
   const stop = (((c % BUS_STOP_EVERY) + BUS_STOP_EVERY) % BUS_STOP_EVERY === 0);   // a shelter pair in every 3rd block = 630 units apart
   const SE = SHELTER_LEN / 2 + 2.5;                                                   // shelter + its round bus-stop sign
   if (stop) r.stop = freeSpot(mid, l0 + SE, l1 - SE, doors, SE);                     // null only if doorways leave no room at all
@@ -1754,14 +1759,14 @@ for (const d of districtDefs) {
   const rAxis = alongZ ? 'x' : 'z', gi = (alongZ ? ax : az) / S, c = Math.floor((alongZ ? d[2] : d[1]) / S), a = c * S;
   const blocked = doorSpansForRoad(rAxis, gi, c).map(r => [r.a0, r.a1]);
   for (const q of furnitureAlong(gi * S, a, a + S, rAxis).stops) blocked.push([q - SHELTER_LEN / 2 - 2.5, q + SHELTER_LEN / 2 + 2.5]);
-  const free = freeSpot(alongZ ? gz : gx, a + AVE_HALF + CORNER_PAD + 2, a + S - AVE_HALF - CORNER_PAD - 2, blocked, 1.7);
+  const free = freeSpot(alongZ ? gz : gx, a + aveHalfG(a) + CORNER_PAD + 2, a + S - aveHalfG(a + S) - CORNER_PAD - 2, blocked, 1.7);
   if (free !== null) { if (alongZ) gz = free; else gx = free; }
   registerSign(d[0], gx, gz, DISTRICT_POLE_OFFSET * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x');
 }
 for (const e of deadEnds) {           // "DEAD END" board beside the entrance side of the road, facing the traffic that arrives
-  const S = ROAD_SPACING, off = AVE_HALF + 3.2, back0 = e.q - e.dir * 9, c = Math.floor(e.q / S);
+  const S = ROAD_SPACING, off = aveHalfG(e.g) + 3.2, back0 = e.q - e.dir * 9, c = Math.floor(e.q / S);
   const doors = doorSpansForRoad(e.axis, e.i, c).filter(r => r.side === 1).map(r => [r.a0, r.a1]);   // the board stands on the (+) side
-  const lo = e.dir === 1 ? Math.max(back0 - 14, c * S + AVE_HALF + 3) : e.q + 3, hi = e.dir === 1 ? e.q - 3 : Math.min(back0 + 14, (c + 1) * S - AVE_HALF - 3);
+  const lo = e.dir === 1 ? Math.max(back0 - 14, c * S + aveHalfG(c * S) + 3) : e.q + 3, hi = e.dir === 1 ? e.q - 3 : Math.min(back0 + 14, (c + 1) * S - aveHalfG((c + 1) * S) - 3);
   const slid = freeSpot(back0, lo, hi, doors, 1.5), back = slid === null ? back0 : slid;
   registerSign('DEAD END', e.axis === 'x' ? e.g + off : back, e.axis === 'x' ? back : e.g + off, 7.5, 0xb3261e, STREET_SIGN_POLE_HEIGHT - 1.1, 'street', e.axis === 'x' ? 'z' : 'x');
 }
@@ -1876,14 +1881,14 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   const PAVE_W = WALK_W - 0.24, PAVE_C = 0.24 + PAVE_W / 2;   // red walkway: from the kerb out to the building line
   // Zebra crossings fill the first WALK_W (12) units of every road beside each junction, so centre / lane lines start after them.
   const markSpan = (s0, e0, loDead, hiDead) => {   // a dead end stops the paint 4 units short of the cap instead of leaving room for a zebra
-    const g = Math.floor((s0 - AVE_HALF + 0.01) / ROAD_SPACING) * ROAD_SPACING;
-    return [loDead ? s0 + 4 : Math.max(s0, g + AVE_HALF + WALK_W), hiDead ? e0 - 4 : Math.min(e0, g + ROAD_SPACING - AVE_HALF - WALK_W)];
+    const g = Math.floor((s0 - AVE_HALF + 0.01) / ROAD_SPACING) * ROAD_SPACING;   // junction at the low end of this stretch
+    return [loDead ? s0 + 4 : Math.max(s0, g + aveHalfG(g) + WALK_W), hiDead ? e0 - 4 : Math.min(e0, g + ROAD_SPACING - aveHalfG(g + ROAD_SPACING) - WALK_W)];
   };
   const barRed = [], barWhite = [];
 
   for (let gx = Math.floor(xMin / ROAD_SPACING) * ROAD_SPACING; gx < xMax; gx += ROAD_SPACING) {   // avenues running along z
     if (gx < -5180 || gx > 5180 || gx < xMin) continue;
-    const isAve = true, half = AVE_HALF, gi = Math.round(gx / ROAD_SPACING);
+    const isAve = true, half = aveHalfG(gx), ts = stripG(gx), gi = Math.round(gx / ROAD_SPACING);   // ts: half-width of the tram strip in the middle (0 on a normal avenue)
     for (const [a, b] of roadRuns('x', gi, zLo, zHi)) asphaltRecs.push({ x: gx, y: -0.12, z: (a + b) / 2, sx: half * 2, sy: 0.18, sz: b - a });   // asphalt only where the road really exists
     for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zLo, zHi)) {
       const mz = (s0 + e0) / 2, len = e0 - s0;
@@ -1894,11 +1899,12 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       if (isAve) {
         const [m0, m1] = markSpan(s0, e0, loDead, hiDead), mm = (m0 + m1) / 2, ml = m1 - m0;
         if (ml > 0.5) {
-          yellow.push({ x: gx - YEL_O, y: YEL_Y, z: mm, sx: YEL_W, sy: 0.03, sz: ml }, { x: gx + YEL_O, y: YEL_Y, z: mm, sx: YEL_W, sy: 0.03, sz: ml });
-          white.push({ x: gx - EDGE_O, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml }, { x: gx + EDGE_O, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml });
+          if (ts) white.push({ x: gx - ts - 0.6, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml }, { x: gx + ts + 0.6, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml });   // tram avenue: solid white along the tram strip, no centre line
+          else yellow.push({ x: gx - YEL_O, y: YEL_Y, z: mm, sx: YEL_W, sy: 0.03, sz: ml }, { x: gx + YEL_O, y: YEL_Y, z: mm, sx: YEL_W, sy: 0.03, sz: ml });
+          white.push({ x: gx - EDGE_O - ts, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml }, { x: gx + EDGE_O + ts, y: -0.015, z: mm, sx: EDGE_W, sy: 0.03, sz: ml });
         }
         for (let q = Math.ceil((m0 + 2) / DASH_PERIOD) * DASH_PERIOD; q <= m1 - DASH_L / 2; q += DASH_PERIOD)
-          white.push({ x: gx - 12, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L }, { x: gx + 12, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
+          white.push({ x: gx - 12 - ts, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L }, { x: gx + 12 + ts, y: -0.015, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
       }
     }
     const fa = furnitureAlong(gx, zLo, zHi, 'x');
@@ -1906,7 +1912,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
     for (const [s0, e0, loDead, hiDead] of liveSpans('x', gi, zLo, zHi)) {
       const [m0, m1] = markSpan(s0, e0, loDead, hiDead);
       for (let q = Math.ceil((m0 + 26) / ARROW_STEP) * ARROW_STEP; q <= m1 - 40; q += ARROW_STEP) {
-        const lane = Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6, q2 = q + ARROW_STEP / 2;
+        const lane = (Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6) + ts, q2 = q + ARROW_STEP / 2;
         if (!fa.stops.some(t => Math.abs(q - t) < 20)) roadArrows.push({ x: gx - lane, y: 0.004, z: q + 6.8, ry: -Math.atan2(1, 0), sx: 1, sy: 1, sz: 1 });   // +z traffic keeps to the -x side
         if (q2 <= m1 - 40 && !fa.stops.some(t => Math.abs(q2 - t) < 20)) roadArrows.push({ x: gx + lane, y: 0.004, z: q2 - 6.8, ry: -Math.atan2(-1, 0), sx: 1, sy: 1, sz: 1 });   // -z traffic keeps to the +x side
       }
@@ -1950,7 +1956,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   }
   for (let gz = Math.floor(zMin / ROAD_SPACING) * ROAD_SPACING; gz < zMax; gz += ROAD_SPACING) {   // avenues running along x
     if (gz < -5180 || gz > 5180 || gz < zMin) continue;
-    const isAve = true, half = AVE_HALF, gi = Math.round(gz / ROAD_SPACING);
+    const isAve = true, half = aveHalfG(gz), ts = stripG(gz), gi = Math.round(gz / ROAD_SPACING);
     for (const [a, b] of roadRuns('z', gi, xLo, xHi)) asphaltRecs.push({ x: (a + b) / 2, y: -0.12, z: gz, sx: b - a, sy: 0.18, sz: half * 2 });
     for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xLo, xHi)) {
       const mx = (s0 + e0) / 2, len = e0 - s0;
@@ -1961,18 +1967,19 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       if (isAve) {
         const [m0, m1] = markSpan(s0, e0, loDead, hiDead), mm = (m0 + m1) / 2, ml = m1 - m0;
         if (ml > 0.5) {
-          yellow.push({ x: mm, y: YEL_Y, z: gz - YEL_O, sx: ml, sy: 0.03, sz: YEL_W }, { x: mm, y: YEL_Y, z: gz + YEL_O, sx: ml, sy: 0.03, sz: YEL_W });
-          white.push({ x: mm, y: -0.015, z: gz - EDGE_O, sx: ml, sy: 0.03, sz: EDGE_W }, { x: mm, y: -0.015, z: gz + EDGE_O, sx: ml, sy: 0.03, sz: EDGE_W });
+          if (ts) white.push({ x: mm, y: -0.015, z: gz - ts - 0.6, sx: ml, sy: 0.03, sz: EDGE_W }, { x: mm, y: -0.015, z: gz + ts + 0.6, sx: ml, sy: 0.03, sz: EDGE_W });
+          else yellow.push({ x: mm, y: YEL_Y, z: gz - YEL_O, sx: ml, sy: 0.03, sz: YEL_W }, { x: mm, y: YEL_Y, z: gz + YEL_O, sx: ml, sy: 0.03, sz: YEL_W });
+          white.push({ x: mm, y: -0.015, z: gz - EDGE_O - ts, sx: ml, sy: 0.03, sz: EDGE_W }, { x: mm, y: -0.015, z: gz + EDGE_O + ts, sx: ml, sy: 0.03, sz: EDGE_W });
         }
         for (let q = Math.ceil((m0 + 2) / DASH_PERIOD) * DASH_PERIOD; q <= m1 - DASH_L / 2; q += DASH_PERIOD)
-          white.push({ x: q, y: -0.015, z: gz - 12, sx: DASH_L, sy: 0.03, sz: DASH_W }, { x: q, y: -0.015, z: gz + 12, sx: DASH_L, sy: 0.03, sz: DASH_W });
+          white.push({ x: q, y: -0.015, z: gz - 12 - ts, sx: DASH_L, sy: 0.03, sz: DASH_W }, { x: q, y: -0.015, z: gz + 12 + ts, sx: DASH_L, sy: 0.03, sz: DASH_W });
       }
     }
     const fa = furnitureAlong(gz, xLo, xHi, 'z');
     for (const [s0, e0, loDead, hiDead] of liveSpans('z', gi, xLo, xHi)) {
       const [m0, m1] = markSpan(s0, e0, loDead, hiDead);
       for (let q = Math.ceil((m0 + 26) / ARROW_STEP) * ARROW_STEP; q <= m1 - 40; q += ARROW_STEP) {
-        const lane = Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6, q2 = q + ARROW_STEP / 2;
+        const lane = (Math.round(q / ARROW_STEP) % 2 ? AVE_HALF - 6 : 6) + ts, q2 = q + ARROW_STEP / 2;
         if (!fa.stops.some(t => Math.abs(q - t) < 20)) roadArrows.push({ x: q + 6.8, y: 0.004, z: gz + lane, ry: -Math.atan2(0, 1), sx: 1, sy: 1, sz: 1 });   // +x traffic keeps to the +z side
         if (q2 <= m1 - 40 && !fa.stops.some(t => Math.abs(q2 - t) < 20)) roadArrows.push({ x: q2 - 6.8, y: 0.004, z: gz - lane, ry: -Math.atan2(0, -1), sx: 1, sy: 1, sz: 1 });   // -x traffic keeps to the -z side
       }
@@ -2023,19 +2030,22 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const nOpen = (aN ? 1 : 0) + (aS ? 1 : 0) + (aW ? 1 : 0) + (aE ? 1 : 0);
       const tH = nOpen === 3 && (!aN || !aS), tV = nOpen === 3 && (!aW || !aE);   // T-junction whose straight (through) road runs along x / along z
       const sN = aN && !tV, sS = aS && !tV, sW = aW && !tH, sE = aE && !tH;       // zebra + stop line only on the side road (the stem of the T)
-      const hx = roadHalfAt(ix), hz = roadHalfAt(iz);
+      const hx = roadHalfAt(ix), hz = roadHalfAt(iz), sxS = stripG(ix), szS = stripG(iz);   // half-widths of the two roads and of their tram strips
       const yZ = -0.015, yX = -0.015, yB = -0.015;   // paint height follows each road's own lane-line convention
       const SL = 1.2, GAP = 0.6, OFF = ZW;   // stop line: 1.2 thick, pushed back OFF (=zebra length) so the zebra comes right after it
-      if (sN) white.push({ x: ix - (hx + GAP) / 2, y: yZ, z: iz - hz - OFF - GAP - SL / 2 - 0.2, sx: hx - GAP, sy: 0.03, sz: SL });
-      if (sS) white.push({ x: ix + (hx + GAP) / 2, y: yZ, z: iz + hz + OFF + GAP + SL / 2 + 0.2, sx: hx - GAP, sy: 0.03, sz: SL });
-      if (sW) white.push({ x: ix - hx - OFF - GAP - SL / 2 - 0.2, y: yX, z: iz + (hz + GAP) / 2, sx: SL, sy: 0.03, sz: hz - GAP });
-      if (sE) white.push({ x: ix + hx + OFF + GAP + SL / 2 + 0.2, y: yX, z: iz - (hz + GAP) / 2, sx: SL, sy: 0.03, sz: hz - GAP });
-      {   // zebra crossings only on arms that exist
-        const N = Math.floor((2 * hx - ZEBRA_T) / (2 * ZEBRA_T)) + 1, pitch = (2 * hx - ZEBRA_T) / (N - 1), yz = -0.015;
-        for (let k = 0; k < N; k++) {
-          const o = -hx + ZEBRA_T / 2 + k * pitch;
+      if (sN) white.push({ x: ix - (hx + sxS + GAP) / 2, y: yZ, z: iz - hz - OFF - GAP - SL / 2 - 0.2, sx: hx - sxS - GAP, sy: 0.03, sz: SL });
+      if (sS) white.push({ x: ix + (hx + sxS + GAP) / 2, y: yZ, z: iz + hz + OFF + GAP + SL / 2 + 0.2, sx: hx - sxS - GAP, sy: 0.03, sz: SL });
+      if (sW) white.push({ x: ix - hx - OFF - GAP - SL / 2 - 0.2, y: yX, z: iz + (hz + szS + GAP) / 2, sx: SL, sy: 0.03, sz: hz - szS - GAP });
+      if (sE) white.push({ x: ix + hx + OFF + GAP + SL / 2 + 0.2, y: yX, z: iz - (hz + szS + GAP) / 2, sx: SL, sy: 0.03, sz: hz - szS - GAP });
+      {   // zebra crossings only on arms that exist (never across the tram strip of a tram avenue)
+        const yz = -0.015, nA = Math.floor((2 * hx - ZEBRA_T) / (2 * ZEBRA_T)) + 1, pA = (2 * hx - ZEBRA_T) / (nA - 1), nB = Math.floor((2 * hz - ZEBRA_T) / (2 * ZEBRA_T)) + 1, pB = (2 * hz - ZEBRA_T) / (nB - 1);
+        for (let k = 0; k < nA; k++) {
+          const o = -hx + ZEBRA_T / 2 + k * pA; if (Math.abs(o) < sxS + ZEBRA_T) continue;
           if (sN) white.push({ x: ix + o, y: yz, z: iz - hz - ZW / 2, sx: ZEBRA_T, sy: 0.03, sz: ZW });
           if (sS) white.push({ x: ix + o, y: yz, z: iz + hz + ZW / 2, sx: ZEBRA_T, sy: 0.03, sz: ZW });
+        }
+        for (let k = 0; k < nB; k++) {
+          const o = -hz + ZEBRA_T / 2 + k * pB; if (Math.abs(o) < szS + ZEBRA_T) continue;
           if (sW) white.push({ x: ix - hx - ZW / 2, y: yz, z: iz + o, sx: ZW, sy: 0.03, sz: ZEBRA_T });
           if (sE) white.push({ x: ix + hx + ZW / 2, y: yz, z: iz + o, sx: ZW, sy: 0.03, sz: ZEBRA_T });
         }
@@ -2050,13 +2060,13 @@ function buildRoads(cx, cz, group, asphaltRecs) {
           white.push({ x: (x + kx) / 2, y: -0.015, z: (z + kz) / 2, sx: Math.abs(dx) * 5 + Math.abs(dz) * 1.1, sy: 0.03, sz: Math.abs(dz) * 5 + Math.abs(dx) * 1.1 });
           put(kx, kz, tx, tz, 0.5);   // short head bending into the turn lane
         };
-        const arms = [[0, -1, aN, hz], [0, 1, aS, hz], [-1, 0, aW, hx], [1, 0, aE, hx]];   // [outward x, outward z, arm exists, half width of the road that crosses it]
+        const arms = [[0, -1, aN, hz, sxS], [0, 1, aS, hz, sxS], [-1, 0, aW, hx, szS], [1, 0, aE, hx, szS]];   // [outward x, outward z, arm exists, half width of the road that crosses it]
         const exists = (vx, vz) => arms.find(a => a[0] === vx && a[1] === vz)[2];
-        for (const [ox, oz, ok, hc] of arms) {
+        for (const [ox, oz, ok, hc, ts2] of arms) {
           if (!ok) continue;
           const dx = -ox, dz = -oz, rxv = -dz, rzv = dx, D0 = hc + OFF + GAP + SL + 0.4;   // d = travel direction into the junction, r = to the driver's right
           const hasS = exists(dx, dz), hasR = exists(rxv, rzv), hasL = exists(-rxv, -rzv);
-          for (const [lane, turnDir, hasT] of [[AVE_HALF - 6, 1, hasR], [6, -1, hasL]]) {
+          for (const [lane, turnDir, hasT] of [[AVE_HALF - 6 + ts2, 1, hasR], [6 + ts2, -1, hasL]]) {
             const cx = ix + rxv * lane, cz = iz + rzv * lane;
             if (hasS) { const t = D0 + 20, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, 0); }
             if (hasT) { const t = D0 + 42, px = cx - dx * t, pz = cz - dz * t; arrow(px, pz, dx, dz, turnDir); }
@@ -2069,14 +2079,15 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       if (!aW) { pvm.push({ x: ix - (hx + PAVE_C), y: 0.02, z: iz, sx: PAVE_W, sy: 0.12, sz: 2 * hz }); kerb.push({ x: ix - (hx + 0.12), y: 0.05, z: iz, sx: 0.24, sy: 0.18, sz: 2 * hz }); }
       if (!aE) { pvm.push({ x: ix + (hx + PAVE_C), y: 0.02, z: iz, sx: PAVE_W, sy: 0.12, sz: 2 * hz }); kerb.push({ x: ix + (hx + 0.12), y: 0.05, z: iz, sx: 0.24, sy: 0.18, sz: 2 * hz }); }
       if (tH || tV) {   // the straight road keeps its yellow centre line and white lane dashes unbroken through the junction
-        const lo = (tH ? ix : iz) - AVE_HALF - WALK_W, hi = (tH ? ix : iz) + AVE_HALF + WALK_W, c = tH ? iz : ix;
-        for (const o of [-YEL_O, YEL_O]) yellow.push(tH ? { x: ix, y: YEL_Y, z: c + o, sx: hi - lo, sy: 0.03, sz: YEL_W } : { x: c + o, y: YEL_Y, z: iz, sx: YEL_W, sy: 0.03, sz: hi - lo });
+        const hc = tH ? hx : hz, tsT = tH ? szS : sxS, lo = (tH ? ix : iz) - hc - WALK_W, hi = (tH ? ix : iz) + hc + WALK_W, c = tH ? iz : ix;
+        for (const o of tsT ? [] : [-YEL_O, YEL_O]) yellow.push(tH ? { x: ix, y: YEL_Y, z: c + o, sx: hi - lo, sy: 0.03, sz: YEL_W } : { x: c + o, y: YEL_Y, z: iz, sx: YEL_W, sy: 0.03, sz: hi - lo });
+        if (tsT) for (const o of [-tsT - 0.6, tsT + 0.6]) white.push(tH ? { x: ix, y: yB, z: c + o, sx: hi - lo, sy: 0.03, sz: EDGE_W } : { x: c + o, y: yB, z: iz, sx: EDGE_W, sy: 0.03, sz: hi - lo });
         for (let q = Math.ceil((lo + 2) / DASH_PERIOD) * DASH_PERIOD; q <= hi - DASH_L / 2; q += DASH_PERIOD)
-          for (const o of [-12, 12]) white.push(tH ? { x: q, y: yB, z: c + o, sx: DASH_L, sy: 0.03, sz: DASH_W } : { x: c + o, y: yB, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
-        for (const [o, closed] of [[-EDGE_O, tH ? !aN : !aW], [EDGE_O, tH ? !aS : !aE]]) if (closed)   // the white edge line only runs along the kerb side where the side road does NOT open
+          for (const o of [-12 - tsT, 12 + tsT]) white.push(tH ? { x: q, y: yB, z: c + o, sx: DASH_L, sy: 0.03, sz: DASH_W } : { x: c + o, y: yB, z: q, sx: DASH_W, sy: 0.03, sz: DASH_L });
+        for (const [o, closed] of [[-EDGE_O - tsT, tH ? !aN : !aW], [EDGE_O + tsT, tH ? !aS : !aE]]) if (closed)   // the white edge line only runs along the kerb side where the side road does NOT open
           white.push(tH ? { x: ix, y: yB, z: c + o, sx: hi - lo, sy: 0.03, sz: EDGE_W } : { x: c + o, y: yB, z: iz, sx: EDGE_W, sy: 0.03, sz: hi - lo });
       }
-      if (aN && aS && aW && aE) {   // yellow box junction only on real crossroads
+      if (aN && aS && aW && aE && !sxS && !szS) {   // yellow box junction only on real crossroads (not across a tram strip)
         const ex = hx - 0.8, ez = hz - 0.8, t = 0.3;
         yellow.push({ x: ix, y: YEL_Y, z: iz - ez, sx: 2 * ex + t, sy: 0.03, sz: t }, { x: ix, y: YEL_Y, z: iz + ez, sx: 2 * ex + t, sy: 0.03, sz: t },
                     { x: ix - ex, y: YEL_Y, z: iz, sx: t, sy: 0.03, sz: 2 * ez }, { x: ix + ex, y: YEL_Y, z: iz, sx: t, sy: 0.03, sz: 2 * ez });
@@ -2321,7 +2332,7 @@ function buildChunkContent(cx, cz) {
     const x0 = cx * CHUNK_SIZE, x1 = x0 + CHUNK_SIZE, z0 = cz * CHUNK_SIZE, z1 = z0 + CHUNK_SIZE;
     // Street-name boards stand on the edge between the red walkway and the house plot (never on the road), one near the
     // end of every block along every open road, so they are spread across the whole city and never sit at a junction or in front of a garage entrance.
-    const SIGN_OFF = AVE_HALF + BLOCK_SETBACK - 1.2;                 // road centre -> walkway / plot edge
+    const signOff = g => aveHalfG(g) + BLOCK_SETBACK - 1.2;                 // road centre -> walkway / plot edge
     const signMats = new Map();                                       // one texture per street name per chunk
     const addStreetNameSign = (label, x, z, axis) => {
       let material = signMats.get(label);
@@ -2340,7 +2351,7 @@ function buildChunkContent(cx, cz) {
     const signSlide = (axis, gi, m) => {                              // slide a name board along its road, clear of every doorway on its (+) side
       const c = Math.floor(m / ROAD_SPACING), a = c * ROAD_SPACING;
       const doors = doorSpansForRoad(axis, gi, c).filter(r => r.side === 1).map(r => [r.a0, r.a1]);
-      const q = freeSpot(m, a + AVE_HALF + CORNER_PAD + 2, a + ROAD_SPACING - AVE_HALF - CORNER_PAD - 2, doors, 3.5);
+      const q = freeSpot(m, a + aveHalfG(a) + CORNER_PAD + 2, a + ROAD_SPACING - aveHalfG(a + ROAD_SPACING) - CORNER_PAD - 2, doors, 3.5);
       return q === null ? m : q;
     };
     const SIGN_AT = ROAD_SPACING * 0.75;                                // 3/4 along each block: clear of the middle where garage entrances / shelters sit
@@ -2348,12 +2359,12 @@ function buildChunkContent(cx, cz) {
     for (let gx = Math.ceil(x0 / ROAD_SPACING) * ROAD_SPACING; gx < x1 && gx >= -5180 && gx <= 5180; gx += ROAD_SPACING)
       for (let m = firstMid(z0); m < z1 && Math.abs(m) < 5180; m += ROAD_SPACING) {
         if (!roadLive('x', Math.round(gx / ROAD_SPACING), m, 6)) continue;      // no name board beside a closed road
-        addStreetNameSign(streetName('x', Math.round(gx / ROAD_SPACING)), gx + SIGN_OFF, signSlide('x', Math.round(gx / ROAD_SPACING), m), 'x');
+        addStreetNameSign(streetName('x', Math.round(gx / ROAD_SPACING)), gx + signOff(gx), signSlide('x', Math.round(gx / ROAD_SPACING), m), 'x');
       }
     for (let gz = Math.ceil(z0 / ROAD_SPACING) * ROAD_SPACING; gz < z1 && gz >= -5180 && gz <= 5180; gz += ROAD_SPACING)
       for (let m = firstMid(x0); m < x1 && Math.abs(m) < 5180; m += ROAD_SPACING) {
         if (!roadLive('z', Math.round(gz / ROAD_SPACING), m, 6)) continue;
-        addStreetNameSign(streetName('z', Math.round(gz / ROAD_SPACING)), signSlide('z', Math.round(gz / ROAD_SPACING), m), gz + SIGN_OFF, 'z');
+        addStreetNameSign(streetName('z', Math.round(gz / ROAD_SPACING)), signSlide('z', Math.round(gz / ROAD_SPACING), m), gz + signOff(gz), 'z');
       }
   });
 }
@@ -4005,11 +4016,11 @@ const navNodeId = (ni, nj) => (ni + 24) * 49 + (nj + 24);
 function navLoc(s) {   // where a snapped point sits: on a junction square, or inside one road stretch (with the junctions it can reach)
   const S = ROAD_SPACING, ax = s.axis, q = ax === 'x' ? s.z : s.x, j = Math.round(q / S);
   const nodeOf = jj => ax === 'x' ? [s.i, jj] : [jj, s.i];
-  if (Math.abs(q - j * S) <= AVE_HALF) return { ends: [{ n: nodeOf(j), d: Math.abs(q - j * S), dirs: [0, 1, 2, 3] }], part: 'n' + nodeOf(j).join(',') };
+  if (Math.abs(q - j * S) <= aveHalfG(j * S)) return { ends: [{ n: nodeOf(j), d: Math.abs(q - j * S), dirs: [0, 1, 2, 3] }], part: 'n' + nodeOf(j).join(',') };
   const j0 = Math.floor(q / S), rec = roadSegs.get(segKey(ax, s.i, j0)), r = q - j0 * S;
   let low = true, high = true, part = 'o';
   if (rec) {
-    const inLo = (r - AVE_HALF) <= rec.a, inHi = (S - AVE_HALF - r) <= rec.b;
+    const inLo = (r - aveHalfG(j0 * S)) <= rec.a, inHi = (S - aveHalfG((j0 + 1) * S) - r) <= rec.b;
     if (rec.k === 2) { high = false; part = 'l'; } else if (rec.k === 3) { low = false; part = 'h'; }
     else if (rec.k === 4) { if (inLo || !inHi) { high = false; part = 'l'; } else { low = false; part = 'h'; } }
     else { low = high = false; }
@@ -4560,25 +4571,25 @@ function drawCityMap() {
   };
   if (S >= 0.3) {
     ctx.fillStyle = '#e8dccf';
-    for (let k = kx0; k <= kx1; k++) roadBand('x', k, 2 * (AVE_HALF + WALK_W), WALK_W);
-    for (let k = kz0; k <= kz1; k++) roadBand('z', k, 2 * (AVE_HALF + WALK_W), WALK_W);
+    for (let k = kx0; k <= kx1; k++) roadBand('x', k, 2 * (aveHalfG(k * ROAD_SPACING) + WALK_W), WALK_W);
+    for (let k = kz0; k <= kz1; k++) roadBand('z', k, 2 * (aveHalfG(k * ROAD_SPACING) + WALK_W), WALK_W);
   }
   const casing = S < 0.3 ? 1.2 / S : 2.2 / S;
   for (const major of [false, true]) {
     ctx.fillStyle = major ? '#e5c46f' : '#cfd3d8';
-    for (let k = kx0; k <= kx1; k++) if (isMajor(k) === major) roadBand('x', k, 2 * AVE_HALF + casing);
-    for (let k = kz0; k <= kz1; k++) if (isMajor(k) === major) roadBand('z', k, 2 * AVE_HALF + casing);
+    for (let k = kx0; k <= kx1; k++) if (isMajor(k) === major) roadBand('x', k, 2 * aveHalfG(k * ROAD_SPACING) + casing);
+    for (let k = kz0; k <= kz1; k++) if (isMajor(k) === major) roadBand('z', k, 2 * aveHalfG(k * ROAD_SPACING) + casing);
   }
   for (const major of [false, true]) {
     ctx.fillStyle = major ? '#fde293' : '#ffffff';
-    for (let k = kx0; k <= kx1; k++) if (isMajor(k) === major) roadBand('x', k, 2 * AVE_HALF);
-    for (let k = kz0; k <= kz1; k++) if (isMajor(k) === major) roadBand('z', k, 2 * AVE_HALF);
+    for (let k = kx0; k <= kx1; k++) if (isMajor(k) === major) roadBand('x', k, 2 * aveHalfG(k * ROAD_SPACING));
+    for (let k = kz0; k <= kz1; k++) if (isMajor(k) === major) roadBand('z', k, 2 * aveHalfG(k * ROAD_SPACING));
   }
   const detail = Math.max(0, Math.min(1, (S - 0.55) / 0.4));
   if (detail > 0.01) {                                  // real asphalt + paint fade in as you zoom
     ctx.globalAlpha = detail; ctx.fillStyle = '#50565a';
-    for (let k = kx0; k <= kx1; k++) roadBand('x', k, 2 * AVE_HALF);
-    for (let k = kz0; k <= kz1; k++) roadBand('z', k, 2 * AVE_HALF);
+    for (let k = kx0; k <= kx1; k++) roadBand('x', k, 2 * aveHalfG(k * ROAD_SPACING));
+    for (let k = kz0; k <= kz1; k++) roadBand('z', k, 2 * aveHalfG(k * ROAD_SPACING));
     ctx.lineCap = 'butt';
     const yellowW = Math.max(1, 1.06 * S), whiteW = Math.max(1, 0.15 * S);
     const marks = (axis, k, lo, hi, fn) => { for (const [s0, e0, dl, dh] of liveSpans(axis, k, lo, hi, false)) fn(dl ? s0 + 4 : s0 + WALK_W, dh ? e0 - 4 : e0 - WALK_W); };   // paint stops short of junctions / dead ends
@@ -4650,8 +4661,8 @@ function drawCityMap() {
   // 4. bus stops (shelters) along the avenues
   const stopPts = [];
   if (S >= 0.45) {
-    for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const q of furnitureAlong(g, wz0 - 40, wz1 + 40, 'x').stops) for (const sd of [-1, 1]) stopPts.push([g + sd * (AVE_HALF + SHELTER_OFFSET), q, SHELTER_DEPTH, SHELTER_LEN]); }
-    for (let k = kz0; k <= kz1; k++) { const g = k * ROAD_SPACING; for (const q of furnitureAlong(g, wx0 - 40, wx1 + 40, 'z').stops) for (const sd of [-1, 1]) stopPts.push([q, g + sd * (AVE_HALF + SHELTER_OFFSET), SHELTER_LEN, SHELTER_DEPTH]); }
+    for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const q of furnitureAlong(g, wz0 - 40, wz1 + 40, 'x').stops) for (const sd of [-1, 1]) stopPts.push([g + sd * (aveHalfG(g) + SHELTER_OFFSET), q, SHELTER_DEPTH, SHELTER_LEN]); }
+    for (let k = kz0; k <= kz1; k++) { const g = k * ROAD_SPACING; for (const q of furnitureAlong(g, wx0 - 40, wx1 + 40, 'z').stops) for (const sd of [-1, 1]) stopPts.push([q, g + sd * (aveHalfG(g) + SHELTER_OFFSET), SHELTER_LEN, SHELTER_DEPTH]); }
   }
 
   // 5. buildings: real footprints, set-back tiers, entrance canopy
@@ -5461,8 +5472,8 @@ function drawCabMap(c, W, H, p) {
   const kx0 = Math.max(-24, Math.ceil(x0 / ROAD_SPACING)), kx1 = Math.min(24, Math.floor(x1 / ROAD_SPACING)), kz0 = Math.max(-24, Math.ceil(z0 / ROAD_SPACING)), kz1 = Math.min(24, Math.floor(z1 / ROAD_SPACING));
   for (const pass of [0, 1]) {                                                                  // 0: road edges, 1: road surface
     c.fillStyle = pass ? '#2c3640' : '#52606c'; const e = pass ? 0 : 2.5 / S;
-    for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('x', k, z0, z1)) c.fillRect(g - AVE_HALF - e, a - e, 2 * AVE_HALF + 2 * e, b - a + 2 * e); }
-    for (let k = kz0; k <= kz1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('z', k, x0, x1)) c.fillRect(a - e, g - AVE_HALF - e, b - a + 2 * e, 2 * AVE_HALF + 2 * e); }
+    for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('x', k, z0, z1)) c.fillRect(g - aveHalfG(g) - e, a - e, 2 * aveHalfG(g) + 2 * e, b - a + 2 * e); }
+    for (let k = kz0; k <= kz1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('z', k, x0, x1)) c.fillRect(a - e, g - aveHalfG(g) - e, b - a + 2 * e, 2 * aveHalfG(g) + 2 * e); }
   }
   c.strokeStyle = 'rgba(190,200,210,.35)'; c.lineWidth = 1.4 / S;                                // road centre lines
   for (let k = kx0; k <= kx1; k++) { const g = k * ROAD_SPACING; for (const [a, b] of roadRuns('x', k, z0, z1)) { c.beginPath(); c.moveTo(g, a); c.lineTo(g, b); c.stroke(); } }
@@ -5514,7 +5525,7 @@ const busSystem = createBusSystem({
   drawCabMap: (c, W, H, p) => drawCabMap(c, W, H, p),   // the driver's centre screen: city map, heading up
   makeDriverModel: () => makeBusDriverModel(), freeDriverModel: m => freeBusDriverModel(m),   // the bus driver is the player's own character model in a uniform
   isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
-  S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6,                                    // buses use the kerb lane (the one with the BUS legend)
+  S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6, hAt: aveHalfG,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },

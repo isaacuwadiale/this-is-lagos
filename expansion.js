@@ -121,13 +121,14 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       const x = run === 'x' ? u : sd * RING_R, z = run === 'x' ? sd * RING_R : u;
       if (Math.abs(u) > RING_R - 80) return;                       // no junctions at the ring's corners
       const clear = kind === 'feeder' ? RING_H + 4 : (RING_H + hw * Math.sqrt(Math.max(0, 1 - perp * perp))) / Math.max(perp, 0.3) + 4;
-      RJ.push({ x, z, run, u, sd, kind, dir, hw, info, perp, clear, ringClear: hw / Math.max(perp, 0.3) + 12 });
+      RJ.push({ x, z, run, u, sd, kind, dir, hw, info, perp, clear, ringClear: hw / Math.max(perp, 0.3) + 12, strip: kind === 'feeder' ? Math.max(0, hw - oldRoadHalf) : 0 });
     };
     const feederInfo = { lanes: 4, med: 0, hw: oldRoadHalf, walk: 0, hwy: false, speed: 50 };
     for (const sd of [-1, 1]) for (let idx = -24; idx <= 24; idx++) {
       const u = idx * oldRoadSpacing;
-      if (oldRoadLive('x', idx, sd * 5170, 8)) add('x', sd, u, 'feeder', [0, -sd], oldRoadHalf, feederInfo, 1, 'F');   // north / south run: avenue along z
-      if (oldRoadLive('z', idx, sd * 5170, 8)) add('z', sd, u, 'feeder', [-sd, 0], oldRoadHalf, feederInfo, 1, 'F');   // east / west run: avenue along x
+      const stp = D.tramStripAt(u), fHw = oldRoadHalf + stp, fInfo = stp ? { ...feederInfo, hw: fHw, med: 2 * stp } : feederInfo;   // v57: on a tram avenue the feeder carries the tram strip as a median
+      if (oldRoadLive('x', idx, sd * 5170, 8)) add('x', sd, u, 'feeder', [0, -sd], fHw, fInfo, 1, 'F');   // north / south run: avenue along z
+      if (oldRoadLive('z', idx, sd * 5170, 8)) add('z', sd, u, 'feeder', [-sd, 0], fHw, fInfo, 1, 'F');   // east / west run: avenue along x
     }
     for (const [bx0, bz0, bx1, bz1] of [[-RING_R - 40, -RING_R - 40, RING_R + 40, -RING_R + 40], [-RING_R - 40, RING_R - 40, RING_R + 40, RING_R + 40], [-RING_R - 40, -RING_R - 40, -RING_R + 40, RING_R + 40], [RING_R - 40, -RING_R - 40, RING_R + 40, RING_R + 40]])
       for (const e of D.edgesInBox(bx0, bz0, bx1, bz1)) {
@@ -214,28 +215,30 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       const lo = Math.min(f0, f1), hi = Math.max(f0, f1), cl = lo + 0, ch = hi + 0;
       const inChunk = run === 'x' ? inX(c) : inZ(c); if (!inChunk) continue;
       // asphalt
-      if (run === 'x') stripZ(lo, hi, c, oldRoadHalf, Y, ASPH); else stripX(lo, hi, c, oldRoadHalf, Y, ASPH);
+      const sp = j.strip;   // half-width of the tram strip in the middle of this feeder (0 = ordinary feeder)
+      if (run === 'x') stripZ(lo, hi, c, j.hw, Y, ASPH); else stripX(lo, hi, c, j.hw, Y, ASPH);
       // paint runs from the gate (5180) to 44 before the ring's edge (zebra + stop line + arrows live in that last stretch)
       const edgeP = RING - (j.clear + 16);   // distance of the last lane mark from the origin (the ring's centre line is at RING)
       const q0 = sd > 0 ? 5180 : -edgeP, q1 = sd > 0 ? edgeP : -5180;
       const fm = (o, w, col, a2 = q0, b2 = q1) => { if (fa === 'z') quad(P, [c+o-w/2, a2], [c+o+w/2, a2], [c+o+w/2, b2], [c+o-w/2, b2], MARK, col); else quad(P, [a2, c+o-w/2], [b2, c+o-w/2], [b2, c+o+w/2], [a2, c+o+w/2], MARK, col); };
-      fm(-YEL_O, 0.65, YEL); fm(YEL_O, 0.65, YEL); fm(-EDGE_O, 0.6, WHITE); fm(EDGE_O, 0.6, WHITE);
-      for (let q = Math.ceil((q0 + 2) / DASH_P) * DASH_P; q <= q1 - DASH_L; q += DASH_P) for (const o of [-12, 12]) fm(o, 0.5, WHITE, q, q + DASH_L);
+      if (sp) { fm(-sp - 0.6, 0.6, WHITE); fm(sp + 0.6, 0.6, WHITE); } else { fm(-YEL_O, 0.65, YEL); fm(YEL_O, 0.65, YEL); }   // tram avenue: solid white along the tram strip instead of the yellow centre line
+      fm(-EDGE_O - sp, 0.6, WHITE); fm(EDGE_O + sp, 0.6, WHITE);
+      for (let q = Math.ceil((q0 + 2) / DASH_P) * DASH_P; q <= q1 - DASH_L; q += DASH_P) for (const o of [-12 - sp, 12 + sp]) fm(o, 0.5, WHITE, q, q + DASH_L);
       // arrows: traffic from the city (outbound, towards the ring) and from the ring (inbound), +n side rule; direction vectors
       const out = [-j.dir[0], -j.dir[1]];   // towards the ring
       for (let q = q0 + 40; q < q1 - 34; q += 56) {
         const px = fa === 'z' ? c : q, pz = fa === 'z' ? q : c, nx = -out[1], nz = out[0];
-        arrow(px + nx * 9.1, pz + nz * 9.1, out[0], out[1]); arrow(px - nx * 9.1 + out[0] * 28, pz - nz * 9.1 + out[1] * 28, -out[0], -out[1]);
+        arrow(px + nx * (9.1 + sp), pz + nz * (9.1 + sp), out[0], out[1]); arrow(px - nx * (9.1 + sp) + out[0] * 28, pz - nz * (9.1 + sp) + out[1] * 28, -out[0], -out[1]);
       }
     }
     // ---- stop lines + zebras: feeder arm, and the ring's own two approaches of every junction owned by this chunk
-    const zebra = (j, arm, clear, hw) => {   // arm = { dx, dz } outward from the junction; clear = distance from the junction centre to the first zebra stripe
+    const zebra = (j, arm, clear, hw, strip = 0) => {   // arm = { dx, dz } outward from the junction; clear = distance from the junction centre to the first zebra stripe
       const dx = arm.dx, dz = arm.dz, nx = -dz, nz = dx, at = (s, o) => pt(j.x + dx * s + nx * o, j.z + dz * s + nz * o);
-      for (let o = -hw + 1.5; o < hw - 1; o += 4) P.quad(at(clear + 2, o - 0.9), at(clear + 8, o - 0.9), at(clear + 8, o + 0.9), at(clear + 2, o + 0.9), [0, 1, 0], WHITE);
-      P.quad(at(clear + 10.2, -0.3), at(clear + 11.6, -0.3), at(clear + 11.6, -(hw - 0.3)), at(clear + 10.2, -(hw - 0.3)), [0, 1, 0], WHITE);   // stop line across the inbound lanes (right-hand traffic: -n side)
+      for (let o = -hw + 1.5; o < hw - 1; o += 4) if (Math.abs(o) > strip + 1) P.quad(at(clear + 2, o - 0.9), at(clear + 8, o - 0.9), at(clear + 8, o + 0.9), at(clear + 2, o + 0.9), [0, 1, 0], WHITE);
+      P.quad(at(clear + 10.2, -strip - 0.3), at(clear + 11.6, -strip - 0.3), at(clear + 11.6, -(hw - 0.3)), at(clear + 10.2, -(hw - 0.3)), [0, 1, 0], WHITE);   // stop line across the inbound lanes (right-hand traffic: -n side)
     };
     for (const j of junctionsIn(x0, x1, z0, z1)) {
-      if (j.kind === 'feeder') zebra(j, { dx: j.dir[0], dz: j.dir[1] }, j.clear, j.hw);
+      if (j.kind === 'feeder') zebra(j, { dx: j.dir[0], dz: j.dir[1] }, j.clear, j.hw, j.strip);
       const ra = j.run === 'x' ? [[1, 0, j.paintHi], [-1, 0, j.paintLo]] : [[0, 1, j.paintHi], [0, -1, j.paintLo]];
       for (const [dx, dz, ok] of ra) if (ok) zebra(j, { dx, dz }, j.ringClear, HALF);
       // ---- traffic lights: a gantry on every approach, same controller / phases as the new-city junctions
