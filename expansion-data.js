@@ -1155,17 +1155,22 @@ export function crossingNear(x, z, r) {
 // Station centres (u along the line). Every station is a free stretch between crossings (the tram stops only there), on level ground, away from rivers.
 export function tramStations(L) {
   if (L.stn) return L.stn;
-  const cr = tramCrossings(L), PLAT = 62, n = L.nst, lo = L.a0 + 80, hi = L.a1 - 80, out = [];
-  const okAt = s => {
+  const cr = tramCrossings(L), n = L.nst, lo = L.a0 + 80, hi = L.a1 - 80, out = [];
+  // v63: a station keeps well clear of every road that crosses the line: the 110-long platform must end at least ~20 units before the crossing road's edge.
+  // Tried with the widest clearance first (75 = 55 platform half-length + 20), then 68, then 62 only where a stretch is too short; it never settles on a junction while any clear spot exists within 3000 units.
+  const okAt = (s, PLAT) => {
     if (s < lo || s > hi) return false;
     for (const q of cr) if (Math.abs(q.u - s) < q.hu + 2 + PLAT) return false;
-    for (const e of [-PLAT, 0, PLAT]) { const [x, z] = tramPoint(L, s + e); if (elevOnLine(L.id, x, z) > 0.05) return false; const rq = riverQuery(x, z); if (rq && rq.sd < 60) return false; }
+    for (const e of [-62, 0, 62]) { const [x, z] = tramPoint(L, s + e); if (elevOnLine(L.id, x, z) > 0.05) return false; const rq = riverQuery(x, z); if (rq && rq.sd < 60) return false; }
     return true;
   };
   let prev = -1e9;
   for (let k = 0; k <= n; k++) {
     const nom = lo + (hi - lo) * k / n; let best = null;
-    for (let d = 0; d <= 1000 && best === null; d += 6) for (const sg of d ? [1, -1] : [1]) { const s = nom + sg * d; if (s - prev >= 500 && okAt(s)) { best = s; break; } }
+    for (const PLAT of [75, 68, 62]) {
+      for (let d = 0; d <= 3000 && best === null; d += 3) for (const sg of d ? [1, -1] : [1]) { const s = nom + sg * d; if (s - prev >= 500 && okAt(s, PLAT)) { best = s; break; } }
+      if (best !== null) break;
+    }
     if (best === null) best = Math.max(nom, prev + 500);
     out.push(best); prev = best;
   }
