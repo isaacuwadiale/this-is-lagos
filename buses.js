@@ -746,7 +746,7 @@ export function createBusSystem(ctx) {
   function transitLines() {
     if (tlCache && tlSize === routes.size) return tlCache;
     tlSize = routes.size; const q = {};
-    tlCache = [...routes.values()].filter(r => !r.newCity).map(r => ({
+    tlCache = [...routes.values()].map(r => ({
       id: r.id, name: r.name, color: r.color, fleet: r.fleet, phase: r.phase || 0, T: r.T, ends: r.ends,
       stops: r.stops.map((s, k) => { pointAt(r, s.rel, q); return { x: q.x, z: q.z, arr: r.arr[k], ref: s }; })
     }));

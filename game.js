@@ -4333,7 +4333,7 @@ function transitWalk(ax, az, bx, bz) {                       // exact road walk 
   return r;
 }
 function navTransitPlan(fx, fz, dest, onboard) {
-  if (!busSystem.ready || outsideOld(fx, fz) || outsideOld(dest.x, dest.z)) return null;   // the BRT buses run in the old city only
+  if (!busSystem.ready ) return null;   // old and new city lines together
   const lines = busSystem.transitLines();
   if (!transitNet || transitNet.lines !== lines) transitNet = TR.makeNetwork(lines);
   const t0 = LT.nowSec();
@@ -5571,7 +5571,7 @@ const RIDE_Y = busSystem.FLOOR_Y + 0.2;                  // feet on the bus floo
 const RIDE_BOX = { x0: BUS_INTERIOR.xMin * BUS_SC + WALKER_R, x1: BUS_INTERIOR.xMax * BUS_SC - WALKER_R, z0: BUS_INTERIOR.zMin * BUS_SC + WALKER_R, z1: BUS_INTERIOR.zMax * BUS_SC - WALKER_R };
 const rideTmp = {}, rideW = {};
 const wrapPi = a => ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-function brtStopName(st) { return streetName(st.axis, st.gi, st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0); }
+function brtStopName(st) { return st.axis === 'n' ? streetAtPoint(st.gi, st.c) : streetName(st.axis, st.gi, st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0); }
 function boardBus(b) {
   if (ride || activeVehicle || !b) return;
   const bp = busSystem.getBusPose(b.routeId, b.m, {});
@@ -5728,7 +5728,7 @@ busSystem.info = () => showBrtNotice(30);
 // ---- BRT lines on the map: every route in its own colour; pick a route in "Bus lines" to see it alone with its stops
 const brtMap = { on: true, sel: 0 };
 const brtHex = c => '#' + c.toString(16).padStart(6, '0');
-function brtPoly(r) { if (r.poly) return r.poly; const step = Math.max(1, Math.round(10 / r.ds)), a = []; for (let k = 0; k < r.N; k += step) a.push(r.X[k], r.Z[k]); a.push(r.X[0], r.Z[0]); return (r.poly = a); }
+function brtPoly(r) { if (r.poly) return r.poly; const step = Math.max(1, Math.round((r.newCity ? 60 : 10) / r.ds)), a = []; for (let k = 0; k < r.N; k += step) a.push(r.X[k], r.Z[k]); a.push(r.X[0], r.Z[0]); return (r.poly = a); }
 function drawBrtLines(ctx, X, Y, S) {          // called from drawCityMap
   const bs = window.tilBuses; if (!brtMap.on || !bs || !bs.routes.size) return;
   const sel = brtMap.sel; if (nav.mini && !sel) return;

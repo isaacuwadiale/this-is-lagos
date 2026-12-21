@@ -1,4 +1,5 @@
 // New-city bus lines. Same buses and timetable engine as the old city; only the road geometry differs.
+import { COVER } from './new-city-lines-data.js';
 import * as D from './expansion-data.js';
 import { shelterStops } from './expansion-roads.js';
 import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters } from './bus-planner.js';
@@ -12,6 +13,13 @@ const LINES = [
   [10080, -15000, 10080, 13440, 'Sky Blue', 0x35a7ff], [-15000, -6720, 15000, -6720, 'Lime', 0xb5e61d],
   [-15000, -13440, 15000, -13440, 'Royal Blue', 0x4361ee], [-6720, -15000, -6720, 13440, 'Forest Green', 0x2d6a4f]
 ];
+const DIR = t => D.lineDir(t);
+function colourFor(i) {   // every line its own colour, right round the colour wheel
+  const h = (i * 0.618034) % 1, l = [0.3, 0.45, 0.62][i % 3], a = 0.75 * Math.min(l, 1 - l);
+  const c = n => Math.round(255 * (l - a * Math.max(-1, Math.min((n + h * 12) % 12 - 3, 9 - (n + h * 12) % 12, 1))));
+  const hue = ['Red', 'Orange', 'Yellow', 'Lime', 'Green', 'Mint', 'Cyan', 'Sky Blue', 'Blue', 'Violet', 'Purple', 'Pink'][Math.floor(h * 12)];
+  return [['Dark ', '', 'Light '][i % 3] + hue + ' ' + (i + 1), (c(0) << 16) | (c(8) << 8) | c(4)];
+}
 const wait = () => new Promise(r => setTimeout(r, 15));
 
 function geometry(ctx, road) {   // out on the right-hand lane, turn round, back on the other side
@@ -45,10 +53,12 @@ async function shelters(ctx, dense, cache) {
 }
 
 function stopsOnLoop({ rs: { X, Z, N, ds }, L }, list) {
-  const stops = [];
+  const stops = [], grid = new Map();
+  for (let k = 0; k < N; k++) { const key = Math.floor(X[k] / 100) + ',' + Math.floor(Z[k] / 100); let a = grid.get(key); if (!a) grid.set(key, a = []); a.push(k); }
   for (const q of list) for (const dir of [0, 1]) {
-    let best = -1, bd = 70;
-    for (let k = dir ? N >> 1 : 0, e = dir ? N : N >> 1; k < e; k++) { const d = Math.hypot(X[k] - q.x, Z[k] - q.z); if (d < bd) { const j = (k + 1) % N; if (Math.abs((X[j] - X[k]) * q.dx + (Z[j] - Z[k]) * q.dz) > 0.9 * ds) { bd = d; best = k; } } }
+    let best = -1, bd = 70; const cx = Math.floor(q.x / 100), cz = Math.floor(q.z / 100), near = [];
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) near.push(...(grid.get((cx + i) + ',' + (cz + j)) || []));
+    for (const k of near) { if ((k >= N >> 1) !== !!dir) continue; const d = Math.hypot(X[k] - q.x, Z[k] - q.z); if (d < bd) { const j = (k + 1) % N; if (Math.abs((X[j] - X[k]) * q.dx + (Z[j] - Z[k]) * q.dz) > 0.9 * ds) { bd = d; best = k; } } }
     if (best >= 0) stops.push({ rel: best * ds, axis: q.axis, gi: q.gi, c: q.c, dir });
   }
   stops.sort((a, b) => a.rel - b.rel);
@@ -61,11 +71,14 @@ export async function buildNewCityLines(bus, ctx) {
   const registry = new Map(), cache = new Map();
   for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
-  for (const [x1, z1, x2, z2, colorName, color] of LINES) {
+  const jobs = LINES.map(l => ({ ends: l })).concat(COVER);
+  for (const [n, job] of jobs.entries()) {
+    const [colorName, color] = colourFor(n);
     try {
-      const road = ctx.path(x1, z1, x2, z2); if (!road) { console.warn('[NEW BUS] no road', colorName); continue; }
+      const road = job.p || ctx.path(...job.ends.slice(0, 4)); if (!road) { console.warn('[NEW BUS] no road', colorName); continue; }
       await wait();
-      const g = geometry(ctx, road), { stops, s0 } = stopsOnLoop(g, await shelters(ctx, g.dense, cache));
+      const g = geometry(ctx, road), list = job.s ? job.s.map(([x, z, t]) => { const [dx, dz] = DIR(t); return { x, z, dx, dz, axis: 'n', gi: x, c: z }; }) : await shelters(ctx, g.dense, cache);
+      const { stops, s0 } = stopsOnLoop(g, list);
       if (!stops.length) continue;
       const { X, Z, N, ds } = g.rs, ind = new Uint8Array(N), turns = [];
       for (let k = 0; k < N; k++) {   // corners: slow down and signal
@@ -79,7 +92,7 @@ export async function buildNewCityLines(bus, ctx) {
       const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, null, [], P, 150);
       const phases = [...Array(HEADWAY).keys()].map(p => [countClashes(stops, base.arr, p, registry), p]).sort((a, b) => a[0] - b[0]);
       let route = null;
-      for (const [, p] of phases.slice(0, 6)) { route = resolveFit(base, registry, p); await wait(); if (route) break; }
+      for (const [, p] of phases.slice(0, 2)) { route = resolveFit(base, registry, p); await wait(); if (route) break; }
       if (!route) {   // no clash-free timing found: run it at the best phase and report it
         const p = phases[0][1], r = simulate(null, P, base.vc, base.T, 0, true, base.h);
         console.warn('[NEW BUS] ' + spec.name + ' has ' + phases[0][0] + ' shared-shelter overlaps');
@@ -89,7 +102,7 @@ export async function buildNewCityLines(bus, ctx) {
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
       addShelters(registry, shelterList(route));
       bus.addRoute(route, { colorName, color, color2: color }); id++;
-      ctx.onAdded();
+      if (id % 20 === 0 || n === jobs.length - 1) ctx.onAdded();
     } catch (e) { console.error('[NEW BUS]', colorName, e); }
   }
 }
