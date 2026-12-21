@@ -426,7 +426,7 @@ function makeBusObject(scale) {
 export function createBusSystem(ctx) {
   const { scene, now, player, isDark, IS_MOBILE, VEHICLE_SCALE } = ctx;
   const routes = new Map(), pending = [], pool = [], active = new Map();
-  const maxActive = IS_MOBILE ? 6 : 14, showDist = IS_MOBILE ? 420 : 800;
+  const maxActive = IS_MOBILE ? 12 : 40, showDist = IS_MOBILE ? 800 : 1600;
   const BUS_SCALE = VEHICLE_SCALE * 1.2;                                  // buses are 20 % bigger than before so a character fits inside comfortably
   const HW_U = BUS_DIMENSIONS.width / 2 * BUS_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * BUS_SCALE;   // half width / half length of the BODY in world units
   const PAD_W = 0.5, PAD_L = 0.6;                                          // the imaginary solid boundary around a bus: nothing may cross this line

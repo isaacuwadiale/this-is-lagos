@@ -22,16 +22,30 @@ function colourFor(i) {   // every line its own colour, right round the colour w
 }
 const wait = () => new Promise(r => setTimeout(r, 15));
 
+function laneOf(pts, hw) {   // right-hand lane of a road, with a smooth imaginary lane through every junction turn
+  const seg = [];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i], len = Math.hypot(bx - ax, bz - az); if (len < 1) continue;
+    const dx = (bx - ax) / len, dz = (bz - az) / len, off = hw[i - 1] - 6;
+    seg.push({ dx, dz, len, a: [ax - dz * off, az + dx * off], b: [bx - dz * off, bz + dx * off] });
+  }
+  const out = [seg[0].a];
+  for (let i = 1; i < seg.length; i++) {
+    const p = seg[i - 1], q = seg[i], cross = p.dx * q.dz - p.dz * q.dx;
+    if (Math.abs(cross) < 0.15) { out.push(p.b, q.a); continue; }   // straight on
+    const u = ((q.a[0] - p.b[0]) * q.dz - (q.a[1] - p.b[1]) * q.dx) / cross, c = [p.b[0] + p.dx * u, p.b[1] + p.dz * u];   // where the two lanes meet
+    const r = Math.max(1, Math.min(60, p.len * 0.4, q.len * 0.4)), s = [c[0] - p.dx * r, c[1] - p.dz * r], e = [c[0] + q.dx * r, c[1] + q.dz * r];
+    for (let k = 0; k <= 8; k++) { const f = k / 8, g = 1 - f; out.push([g * g * s[0] + 2 * g * f * c[0] + f * f * e[0], g * g * s[1] + 2 * g * f * c[1] + f * f * e[1]]); }
+  }
+  out.push(seg[seg.length - 1].b);
+  return out;
+}
 function geometry(ctx, road, widths) {   // out on the right-hand lane, turn round, back on the other side
-  const side = pts => pts.map((p, i) => {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const off = (p[2] ?? ctx.halfAt(p[0], p[1])) - 6;   // the real width of this road
-    return [p[0] - (b[1] - a[1]) / l * off, p[1] + (b[0] - a[0]) / l * off];
-  });
   const dense = [];
   for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, widths?.[i - 1]]); }
   dense.push(road[road.length - 1]);
-  const loop = side(dense).concat(side(dense.slice().reverse())); loop.push(loop[0]);
+  const hw = widths || road.slice(1).map((p, i) => ctx.halfAt((p[0] + road[i][0]) / 2, (p[1] + road[i][1]) / 2));
+  const loop = laneOf(road, hw).concat(laneOf(road.slice().reverse(), hw.slice().reverse())); loop.push(loop[0]);
   const cum = [0]; for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i][0] - loop[i - 1][0], loop[i][1] - loop[i - 1][1]));
   const L = cum[cum.length - 1], N = Math.round(L / 4), ds = L / N, X = new Float32Array(N), Z = new Float32Array(N);
   for (let k = 0, p = 0; k < N; k++) { const s = k * ds; while (p < cum.length - 2 && cum[p + 1] < s) p++; const f = (s - cum[p]) / (cum[p + 1] - cum[p] || 1); X[k] = loop[p][0] + (loop[p + 1][0] - loop[p][0]) * f; Z[k] = loop[p][1] + (loop[p + 1][1] - loop[p][1]) * f; }
