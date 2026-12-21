@@ -57,7 +57,7 @@ export function buildTram(st, net) {
     // v58: poles are 50 % taller (19.5, arm at 18, wire at 17.1) and there is no pole anywhere near a crossing road.
     {
       const poleU = [];
-      for (let u = Math.ceil(u0 / 60) * 60 + 30; u < u1; u += 60) if (!crs.some(q => Math.abs(u - q.u) < q.hu + 28)) poleU.push(u);
+      for (let u = Math.ceil(u0 / 60) * 60 + 30; u < u1; u += 60) if (!crs.some(q => Math.abs(u - q.u) < q.hu + 60) && !(Math.abs(u) < 5340 && Math.abs(u - Math.round(u / 210) * 210) < 64)) poleU.push(u);   // v59: clear of every crossing / old-grid junction by at least 36 units beyond its edge
       // v58: no pole beside a crossing either: wherever a road meets the line the span is left open so nothing stands where vehicles pass
       for (const u of poleU) {
         const y = elev(u), px = along ? c : u, pz = along ? u : c;
