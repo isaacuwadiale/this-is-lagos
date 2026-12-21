@@ -56,9 +56,21 @@ export function buildTram(st, net) {
     // overhead line: poles between the two tracks every 60 units, an arm over each track, and a contact wire per track.
     // v58: poles are 50 % taller (19.5, arm at 18, wire at 17.1) and there is no pole anywhere near a crossing road.
     {
-      const poleU = [];
-      for (let u = Math.ceil(u0 / 60) * 60 + 30; u < u1; u += 60) if (!crs.some(q => Math.abs(u - q.u) < q.hu + 60) && !(Math.abs(u) < 5340 && Math.abs(u - Math.round(u / 210) * 210) < 64)) poleU.push(u);   // v59: clear of every crossing / old-grid junction by at least 36 units beyond its edge
-      // v58: no pole beside a crossing either: wherever a road meets the line the span is left open so nothing stands where vehicles pass
+      // v60: poles stand only in the free stretches BETWEEN crossing roads (never on a crossing road or old-city junction square, 8 units clear of its edge),
+      // spread evenly so that no span is longer than 60 units. The stretches are worked out once for the whole line, so every chunk agrees.
+      if (!L.poleU) {
+        const blk = [];
+        for (const q of crs) blk.push([q.u - q.hu - 8, q.u + q.hu + 8]);
+        for (let m = -5250; m <= 5250; m += 210) { const h = 24 + (Math.abs(Math.abs(m) - 1680) < 1 ? T.STRIP : 0) + 8; blk.push([m - h, m + h]); }
+        blk.sort((p, q) => p[0] - q[0]);
+        const merged = [];
+        for (const r of blk) { const l = merged[merged.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else merged.push([r[0], r[1]]); }
+        L.poleU = []; let f0 = L.a0 + 10;
+        const fill = (f0, f1) => { const len = f1 - f0; if (len < 10) return; const n = Math.ceil(len / 60); for (let i = 0; i < n; i++) L.poleU.push(f0 + (i + 0.5) * len / n); };
+        for (const [m0, m1] of merged) { if (m1 < f0) continue; fill(f0, Math.min(m0, L.a1 - 10)); f0 = Math.max(f0, m1); }
+        fill(f0, L.a1 - 10);
+      }
+      const poleU = L.poleU.filter(u => u >= u0 && u < u1);
       for (const u of poleU) {
         const y = elev(u), px = along ? c : u, pz = along ? u : c;
         if (D.riverQuery(px, pz) && D.riverQuery(px, pz).sd < 24 && y < 0.5) continue;
