@@ -22,6 +22,40 @@ export function orientedBox(mb, cx, cz, dx, dz, hl, hw, y0, y1, col, topCol) {
   }
 }
 
+export function shelterStops(s) {   // where the shelter pairs of a road segment stand (used by the road builder and the buses)
+  const info = s.info, hw = info.hw, len = s.len, nx = -s.dz, nz = s.dx;
+  const spans = D.spansOnLine(s.line), elev = sv => spans.length ? D.elevOnLine(s.line, s.ax + s.dx * sv, s.az + s.dz * sv) : 0;
+  const end = (r, tr) => r.j ? (tr.clear || 60) : r.ring ? r.ringClear : r.gate ? 6 : r.cap ? 10 : 0;
+  const cA = end(s.A, s.trimA), cB = end(s.B, s.trimB), tiny = len < 80, gateA = !!s.A.gate, gateB = !!s.B.gate;
+    const stops = [];
+    // EVERY road (2-lane, 4-lane, highways, roads with flyovers / bridges / gateway tapers) gets a shelter pair at the old-city spacing of 630 units.
+    // The old whole-segment bans (any bridge, any taper, any tram nearby) removed almost every highway shelter; now each 630-unit target is checked
+    // on its own: level ground, full road width, clear of trams / decks / other roads. A target that fails slides along the road to the nearest legal spot.
+    if (!tiny) {
+      const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;
+      const gateLo = gateA ? 140 : 0, gateHi = gateB ? len - 140 : len;   // keep the shelter off the narrowing gateway taper
+      const legal = a => {
+        if (a < Math.max(lo, gateLo + 22) || a > Math.min(hi, gateHi - 22)) return false;
+        for (let e = -20; e <= 20.1; e += 5) if (elev(a + e) > 0.01) return false;      // level ground only (not on a bridge / flyover ramp)
+        for (const sd of [1, -1]) for (const e of [-18, -12, 0, 12, 18]) for (const o of [hw + 1, hw + 6, hw + 12]) {
+          const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o;
+          if (D.onRoad(x, zz, 2, s.line)) return false;                                   // never on another road
+          if (D.tramDist(x, zz) < D.TRAM.HALF + 14) return false;                         // never on the tram corridor
+          if (D.decksAt(x, zz)) return false;                                              // never under a flyover / bridge deck
+        }
+        return true;
+      };
+      if (hi > lo) for (let T = 315 + Math.ceil((g0 - 70 - 315) / 630) * 630; T < g0 + len + 70; T += 630) {
+        const a0 = Math.max(lo, Math.min(hi, T - g0));
+        let a = null;
+        for (const d of [0, 10, -10, 22, -22, 36, -36, 54, -54, 80, -80, 110, -110, 150, -150, 200, -200, 260, -260, 320, -320]) { const q = a0 + d; if (legal(q)) { a = q; break; } }
+        if (a === null) continue;
+        if (stops.some(z => Math.abs(z.shel - a) < 60)) continue;
+        const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z);
+      }
+    }
+    return stops;
+}
 export function buildRoads(st, net) {
   const { A, P, S, inst, colliders } = st;
   const sigHash = (a, b) => D.hash(a, b, 99);
@@ -160,33 +194,8 @@ function junctionPaint(P, j) {
     // ------------------------------------------------------------ bus stop decision (made first so furniture keeps out of its bays)
     const usable = len - Math.max(cA, 0) - Math.max(cB, 0) - 30;
     const tramFree = () => { for (let a = 0; a < len; a += 30) { if (D.tramDist(s.ax + s.dx * a, s.az + s.dz * a) < D.TRAM.CLEAR + 30) return false; } return true; };
-    const stops = [];
-    // EVERY road (2-lane, 4-lane, highways, roads with flyovers / bridges / gateway tapers) gets a shelter pair at the old-city spacing of 630 units.
-    // The old whole-segment bans (any bridge, any taper, any tram nearby) removed almost every highway shelter; now each 630-unit target is checked
-    // on its own: level ground, full road width, clear of trams / decks / other roads. A target that fails slides along the road to the nearest legal spot.
-    if (!tiny) {
-      const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;
-      const gateLo = gateA ? 140 : 0, gateHi = gateB ? len - 140 : len;   // keep the shelter off the narrowing gateway taper
-      const legal = a => {
-        if (a < Math.max(lo, gateLo + 22) || a > Math.min(hi, gateHi - 22)) return false;
-        for (let e = -20; e <= 20.1; e += 5) if (elev(a + e) > 0.01) return false;      // level ground only (not on a bridge / flyover ramp)
-        for (const sd of [1, -1]) for (const e of [-18, -12, 0, 12, 18]) for (const o of [hw + 1, hw + 6, hw + 12]) {
-          const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o;
-          if (D.onRoad(x, zz, 2, s.line)) return false;                                   // never on another road
-          if (D.tramDist(x, zz) < D.TRAM.HALF + 14) return false;                         // never on the tram corridor
-          if (D.decksAt(x, zz)) return false;                                              // never under a flyover / bridge deck
-        }
-        return true;
-      };
-      if (hi > lo) for (let T = 315 + Math.ceil((g0 - 70 - 315) / 630) * 630; T < g0 + len + 70; T += 630) {
-        const a0 = Math.max(lo, Math.min(hi, T - g0));
-        let a = null;
-        for (const d of [0, 10, -10, 22, -22, 36, -36, 54, -54, 80, -80, 110, -110, 150, -150, 200, -200, 260, -260, 320, -320]) { const q = a0 + d; if (legal(q)) { a = q; break; } }
-        if (a === null) continue;
-        if (stops.some(z => Math.abs(z.shel - a) < 60)) continue;
-        const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z); st.busZone = st.busZone || []; st.busZone.push({ seg: s, s0: z.s0, s1: z.s1 });
-      }
-    }
+    const stops = shelterStops(s);
+    for (const z of stops) (st.busZone = st.busZone || []).push({ seg: s, s0: z.s0, s1: z.s1 });
     const inStop = a => stops.some(z => a > z.s0 - 6 && a < z.s1 + 6);
 
     // ------------------------------------------------------------ furniture along the road (right-hand traffic)

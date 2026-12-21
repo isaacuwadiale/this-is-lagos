@@ -13,6 +13,8 @@ import { PIXEL_K, updatePixelK, keepVisible, mipmapped, nearFor } from './render
 import { createExpansion } from './expansion.js';   // 7x bigger city: new blocks, rivers, bridges, flyovers, trams (see expansion*.js)
 import { DEALER_SITES, lotsInChunk as expLots, cellsOf as expCells, isBuilt as expBuilt } from './expansion-data.js';
 import * as XD from './expansion-data.js';   // new-city addresses + street index (same house-number rules as the old city)
+import { buildNewCityLines } from './new-city-buses.js';
+import * as EXPD from './expansion-data.js';
 import { createWorldGraph } from './world-graph.js';   // one road graph for the whole map: old grid + feeders + perimeter ring + new city
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
@@ -5534,9 +5536,30 @@ const busSystem = createBusSystem({
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
-  onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); }
+  deckY: (x, z) => (EXPD.decksAt(x, z) || []).reduce((h, d) => Math.max(h, d.sp.tram ? 0 : d.y), 0),
+  onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
+const newCityBusCtx = {
+  path: (x1, z1, x2, z2) => getWorldGraph().route([x1, z1], { x: x2, z: z2 }, () => [], () => false)?.pts.slice(1, -1),
+  halfAt: (x, z) => {
+    if (Math.max(Math.abs(x), Math.abs(z)) <= 5250) { const onX = Math.abs(x - Math.round(x / ROAD_SPACING) * ROAD_SPACING) < 1; return aveHalfG(Math.round((onX ? x : z) / ROAD_SPACING) * ROAD_SPACING); }
+    const k = Math.round(z / EXPD.DZ), m = Math.round(x / EXPD.HW_STEP);
+    if (Math.abs(x - m * EXPD.HW_STEP) < 1) return EXPD.lineInfo('X', m).hw;
+    return Math.abs(z - k * EXPD.DZ) < 1 ? EXPD.lineInfo('H', k).hw : 24;
+  },
+  oldStop: (x, z) => {
+    const S = ROAD_SPACING;
+    for (const [axis, g, q] of [['x', x, z], ['z', z, x]]) {
+      const gi = Math.round(g / S), c = Math.floor(q / S); if (Math.abs(g - gi * S) > 1 || !segOpen(axis, gi, c)) continue;
+      const at = furnBlock(axis, gi, c).stop; if (at == null || Math.abs(at - q) > 10) continue;
+      return { x: axis === 'x' ? g : at, z: axis === 'x' ? at : g, dx: axis === 'x' ? 0 : 1, dz: axis === 'x' ? 1 : 0, axis, gi, c };
+    }
+    return null;
+  },
+  streetAt: (x, z) => streetAtPoint(x, z),
+  onAdded: () => brtBuildLegend()
+};
 // ============================================================================
 // RIDING A BUS: board at a stop while the doors are open, walk about inside, get off at the next stop.
 //  * Everything about the bus (where it is, when its doors open) comes from the shared Lagos clock, so a passenger is inside the same bus on every screen.
@@ -5557,7 +5580,7 @@ function boardBus(b) {
   const doorZ = (Math.abs(l / BUS_SC - BUS_DOOR_Z[0]) <= Math.abs(l / BUS_SC - BUS_DOOR_Z[1]) ? BUS_DOOR_Z[0] : BUS_DOOR_Z[1]) * BUS_SC;
   ride = { routeId: b.routeId, m: b.m, lx: RIDE_BOX.x0 + 0.3, lz: doorZ, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
   busSystem.setRider(b.routeId, b.m);
-  player.position.y = RIDE_Y;
+  player.position.y = RIDE_Y + bp.y;
   if (typeof navOnBoard === 'function') navOnBoard(b);
   ride.prevCam = cameraMode; setCameraMode(1);          // eye camera inside the bus
   lookAngle = bp.yaw + Math.PI; lookPitch = 0.03; ride.rel = 0;   // default view: facing the way the bus drives, level, so the city ahead is seen clearly (drag to look around)
@@ -5577,7 +5600,7 @@ function rideStep(dt, forward, side, moving, running) {
     if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
   }
   busSystem.localToWorld(bp, ride.lx, ride.lz, rideW);
-  player.position.set(rideW.x, RIDE_Y, rideW.z);
+  player.position.set(rideW.x, RIDE_Y + bp.y, rideW.z);
   player.rotation.y = bp.yaw + ride.rel;
   lookAngle += wrapPi(bp.yaw - ride.prevYaw); ride.prevYaw = bp.yaw;   // the view turns with the bus, like sitting in it
 }
@@ -5594,7 +5617,7 @@ function alightBus() {
     busSystem.localToWorld(bp, -(busSystem.HW_U + out), BUS_DOOR_Z[di] * BUS_SC, w);
     if (walkerPenetration(w.x, w.z) <= 0) { player.position.set(w.x, 0, w.z); player.rotation.y = bp.yaw - Math.PI / 2; placed = true; break; }
   }
-  if (!placed) { busSystem.localToWorld(bp, -(busSystem.HW_U + 3), BUS_DOOR_Z[near[0]] * BUS_SC, w); player.position.set(w.x, 0, w.z); }
+  if (!placed) { busSystem.localToWorld(bp, -(busSystem.HW_U + 3), BUS_DOOR_Z[near[0]] * BUS_SC, w); player.position.set(w.x, bp.y, w.z); }
   player.position.y = 0;
   if (was.prevCam != null) setCameraMode(was.prevCam);   // back to the camera he used before boarding
   if (typeof navOnAlight === 'function') navOnAlight(was);
@@ -5624,7 +5647,7 @@ function pushFromBuses() {
 function ridePlaceRemote(b, out) {   // another player's passenger packet -> where to draw him (inside the bus, on this screen's bus)
   const bp = busSystem.getBusPose(b[0], b[1], rideTmp); if (!bp) return false;
   busSystem.localToWorld(bp, b[2] / 10, b[3] / 10, rideW);
-  out.x = rideW.x; out.z = rideW.z; out.y = RIDE_Y; out.r = bp.yaw + b[4] / 100;
+  out.x = rideW.x; out.z = rideW.z; out.y = RIDE_Y + bp.y; out.r = bp.yaw + b[4] / 100;
   return true;
 }
 // ---- the boarding / get-off bar

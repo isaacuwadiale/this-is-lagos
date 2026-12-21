@@ -489,7 +489,7 @@ export function createBusSystem(ctx) {
     route.paint = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.4, metalness: 0.2 });
     route.paint2 = spec.color2 === spec.color ? route.paint : new THREE.MeshStandardMaterial({ color: spec.color2, roughness: 0.4, metalness: 0.2 });
     route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
-    route.ends = ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End'];            // street of the first stop / street of the last stop before the loop closes
+    route.ends = route.ends || (ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End']);            // street of the first stop / street of the last stop before the loop closes
     route.boards = route.ends.map(street => boardTexture(route.id, street));
     routes.set(route.id, route);
   }
@@ -561,7 +561,7 @@ export function createBusSystem(ctx) {
         b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1; b.fresh = true;
       }
       const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
-      b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
+      b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z) : 0, o.z); b.root.rotation.y = o.yaw;
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
@@ -725,7 +725,7 @@ export function createBusSystem(ctx) {
   function getBusPose(routeId, m, out = {}) {
     const route = routes.get(routeId); if (!route) return null;
     const o = poseOf(route, m, now(), TMP_POSE), st = o.st;
-    out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
+    out.y = route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z) : 0; out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
     out.atStop = st.flag === 1 && st.v < 0.5 && st.dwell < DWELL; out.doorOpen = doorFraction(st);
     out.secondsOfDoors = out.atStop ? Math.max(0, DWELL - st.dwell) : 0;
     return out;
@@ -746,7 +746,7 @@ export function createBusSystem(ctx) {
   function transitLines() {
     if (tlCache && tlSize === routes.size) return tlCache;
     tlSize = routes.size; const q = {};
-    tlCache = [...routes.values()].map(r => ({
+    tlCache = [...routes.values()].filter(r => !r.newCity).map(r => ({
       id: r.id, name: r.name, color: r.color, fleet: r.fleet, phase: r.phase || 0, T: r.T, ends: r.ends,
       stops: r.stops.map((s, k) => { pointAt(r, s.rel, q); return { x: q.x, z: q.z, arr: r.arr[k], ref: s }; })
     }));
@@ -780,7 +780,7 @@ export function createBusSystem(ctx) {
   function stopPosition(routeId, k) { const r = routes.get(routeId); if (!r) return null; const s = r.stops[((k % r.stops.length) + r.stops.length) % r.stops.length]; pointAt(r, s.rel, tmpP); return { x: tmpP.x, z: tmpP.z, stop: s }; }
 
   return {
-    start: startPlanning, update, getBus, stopPosition, routes,
+    start: startPlanning, addRoute: finishRoute, update, getBus, stopPosition, routes,
     forEachBox, getBusPose, boardable, nextStop, transitLines, routePath, setRider, setRiderOutside, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * BUS_SCALE, SCALE: BUS_SCALE, dynOut, dynIn, dynState,
     get ready() { return routes.size > 0; },
     get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
