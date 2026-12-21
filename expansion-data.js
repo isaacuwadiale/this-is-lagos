@@ -1135,8 +1135,8 @@ export function tramCrossings(L) {
     if (along) add(c, u, RING_HALF, 1, 0, 'ring', feeder); else add(u, c, RING_HALF, 0, 1, 'ring', feeder);
   }
   // old city: every open cross avenue (a signalled junction of the old grid, the tram runs straight through it)
-  for (let g = -5180; g <= 5180; g += 210) {
-    const gi = Math.round(g / 210);
+  for (let gi = -24; gi <= 24; gi++) {   // v64: the old avenues stand at exact multiples of 210 (the loop used to start at -5180, which put every crossing 70 units off its real junction)
+    const g = gi * 210;
     if (along ? OLDROAD.live('z', gi, c, 7) : OLDROAD.live('x', gi, c, 7)) { if (along) add(c, g, OLDROAD.half + tramStripAt(g), 1, 0, 'old', true); else add(g, c, OLDROAD.half + tramStripAt(g), 0, 1, 'old', true); }
   }
   out.sort((a, b) => a.u - b.u);
