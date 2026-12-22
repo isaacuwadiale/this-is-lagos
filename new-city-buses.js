@@ -47,7 +47,7 @@ function offRoad(road, cache) {   // share of a path (new-city part) that is not
     for (let k = 0; k < n; k++) {
       const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n; if (Math.max(Math.abs(x), Math.abs(z)) <= D.OLD_HALF + 200) continue;
       const heading = [b[0] - a[0], b[1] - a[1]], hl = Math.hypot(...heading) || 1;
-      if ((D.decksAt(x, z) || []).some(d => d.y > 0.02 && d.y < 6.5 && Math.abs((heading[0] * d.sp.dx + heading[1] * d.sp.dz) / hl) < 0.7)) off += 1000;   // under a deck too low for a bus
+      if ((D.decksAt(x, z) || []).some(d => d.y > 0.02 && d.y < 6.5 && !(Math.abs((heading[0] * d.sp.dx + heading[1] * d.sp.dz) / hl) > 0.99 && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 2))) off += 1000;   // under a deck too low for a bus
       all++; let ok = false;
       for (let ci = -1; ci <= 1 && !ok; ci++) for (let cj = -1; cj <= 1 && !ok; cj++) {
         const key = 'r' + (Math.floor(x / D.CS) + ci) + ',' + (Math.floor(z / D.CS) + cj); let segs = cache.get(key); if (!segs) cache.set(key, segs = D.network(Math.floor(x / D.CS) + ci, Math.floor(z / D.CS) + cj).segs);

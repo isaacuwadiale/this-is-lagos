@@ -5515,14 +5515,21 @@ function drawCabMap(c, W, H, p) {
     c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s', W - 70, 14);
   }
 }
-function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars
-  if (!ride) {
+// height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
+function busDeckY(x, z, yaw) {
+  let h = 0; const sn = Math.sin(yaw), cs = Math.cos(yaw);
+  for (const d of EXPD.decksAt(x, z) || []) if (!d.sp.tram && Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.99 && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 2 && d.y > h) h = d.y;
+  return h;
+}
+function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars - at the bus's own height (a car parked under a bridge is no obstacle on the bridge)
+  const by = busDeckY(o.x, o.z, o.yaw), same = y => Math.abs((y || 0) - by) < 2.5;
+  if (!ride && same(player.position.y)) {
     if (activeVehicle) { if (obbVsObb(o, { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y }, 0)) return true; }
     else if (circleVsObb(player.position.x, player.position.z, WALKER_R, o, 0) > 0) return true;
   }
-  if (mp) for (const w of mp.walkers()) if (circleVsObb(w.x, w.z, w.r, o, 0) > 0) return true;
+  if (mp) for (const w of mp.walkers()) if (same(w.y) && circleVsObb(w.x, w.z, w.r, o, 0) > 0) return true;
   let hit = false;
-  forEachSolidCar(o.x, o.z, o.hl + 12, activeVehicle, v => { if (!hit && obbVsObb(o, carObb(v), 0)) hit = true; });
+  forEachSolidCar(o.x, o.z, o.hl + 12, activeVehicle, v => { if (!hit && same(v.root.position.y) && obbVsObb(o, carObb(v), 0)) hit = true; });
   return hit;
 }
 const busSystem = createBusSystem({
@@ -5536,7 +5543,7 @@ const busSystem = createBusSystem({
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
-  deckY: (x, z, yaw) => (EXPD.decksAt(x, z) || []).reduce((h, d) => Math.max(h, d.sp.tram || Math.abs(Math.sin(yaw) * d.sp.dx + Math.cos(yaw) * d.sp.dz) < 0.85 ? 0 : d.y), 0),   // only the bridge on its own road
+  deckY: (x, z, yaw) => busDeckY(x, z, yaw),   // only the bridge on its own road
   onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
