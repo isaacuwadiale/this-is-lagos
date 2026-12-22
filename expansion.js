@@ -8,6 +8,7 @@ import { buildRoads, signals as ringSignals, ASPH, WHITE, YEL } from './expansio
 import { emitLot } from './expansion-lots.js';
 import { buildTram, createTrains, drawTramMap, stationName, crossingActive, XC } from './expansion-tram.js';
 import { obbVsAabb, circleVsAabb } from './collision.js';
+import { nowSec } from './lagos-time.js';
 
 const CLIMB_RISE = 1.7;   // deck rise (above the vehicle) that still counts as a ramp to drive up; anything taller is the solid side of an embankment
 const CS = D.CS, CONC = [0.6, 0.61, 0.62], PAR = [0.74, 0.75, 0.76], key = (a, b) => a + ',' + b;
@@ -116,12 +117,12 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     if (RJ) return RJ;
     RJ = [];
     const seen = new Set();
-    const add = (run, sd, u, kind, dir, hw, info, perp, key) => {
+    const add = (run, sd, u, kind, dir, hw, info, perp, key, line) => {
       const k = run + sd + ':' + Math.round(u) + ':' + key; if (seen.has(k)) return; seen.add(k);
       const x = run === 'x' ? u : sd * RING_R, z = run === 'x' ? sd * RING_R : u;
       if (Math.abs(u) > RING_R - 80) return;                       // no junctions at the ring's corners
       const clear = kind === 'feeder' ? RING_H + 4 : (RING_H + hw * Math.sqrt(Math.max(0, 1 - perp * perp))) / Math.max(perp, 0.3) + 4;
-      RJ.push({ x, z, run, u, sd, kind, dir, hw, info, perp, clear, ringClear: hw / Math.max(perp, 0.3) + 12, strip: kind === 'feeder' ? Math.max(0, hw - oldRoadHalf) : 0 });
+      RJ.push({ x, z, line, run, u, sd, kind, dir, hw, info, perp, clear, ringClear: hw / Math.max(perp, 0.3) + 12, strip: kind === 'feeder' ? Math.max(0, hw - oldRoadHalf) : 0 });
     };
     const feederInfo = { lanes: 4, med: 0, hw: oldRoadHalf, walk: 0, hwy: false, speed: 50 };
     for (const sd of [-1, 1]) for (let idx = -24; idx <= 24; idx++) {
@@ -139,7 +140,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
           const onNS = Math.abs(Math.abs(pz) - RING_R) < 2 && Math.abs(px) <= RING_R + 2, onEW = Math.abs(Math.abs(px) - RING_R) < 2 && Math.abs(pz) <= RING_R + 2;
           if (!onNS && !onEW) continue;
           const dir = [e.dx * sg, e.dz * sg], run = onNS ? 'x' : 'z', sd = onNS ? Math.sign(pz) : Math.sign(px), perp = onNS ? Math.abs(e.dz) : Math.abs(e.dx);
-          add(run, sd, onNS ? px : pz, 'road', dir, e.info.hw, { lanes: e.info.lanes, med: e.info.med || 0, hw: e.info.hw, walk: e.info.walk, hwy: e.info.hwy, speed: e.info.speed }, perp, e.key);
+          add(run, sd, onNS ? px : pz, 'road', dir, e.info.hw, { lanes: e.info.lanes, med: e.info.med || 0, hw: e.info.hw, walk: e.info.walk, hwy: e.info.hwy, speed: e.info.speed }, perp, e.key, e.line);
         }
       }
     RJ.sort((p, q) => p.run === q.run ? (p.sd - q.sd || p.u - q.u) : (p.run < q.run ? -1 : 1));
@@ -166,6 +167,13 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     return RJ;
   }
   const junctionsIn = (x0, x1, z0, z1, pad = 0) => ringJunctions().filter(j => j.x >= x0 - pad && j.x < x1 + pad && j.z >= z0 - pad && j.z < z1 + pad);
+
+  function ringArms(j) {
+    const mk = (dx, dz, hw, info, clear, line) => ({ seg: { len: 600, line, trimA: { clear }, trimB: { clear } }, end: 'A', dx, dz, hw, hwy: info.hwy, lanes: info.lanes, line, info, ang: Math.atan2(dz, dx) });
+    const ringInfo = { lanes: 4, med: 0, hw: RING_H, walk: 0, hwy: false, speed: 50 };
+    return (j.run === 'x' ? [[1, 0, j.dupHi], [-1, 0, j.dupLo]] : [[0, 1, j.dupHi], [0, -1, j.dupLo]]).filter(a => !a[2]).map(([dx, dz]) => mk(dx, dz, RING_H, ringInfo, j.ringClear, 'RING'))
+      .concat([mk(j.dir[0], j.dir[1], j.hw, j.info, j.clear, j.kind === 'road' ? j.line : 'FEEDER')]);
+  }
 
   function boundaryRoads(st) {
     const { cx, cz, A, P } = st, x0 = cx * CS, x1 = x0 + CS, z0 = cz * CS, z1 = z0 + CS;
@@ -242,11 +250,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       const ra = j.run === 'x' ? [[1, 0, j.paintHi], [-1, 0, j.paintLo]] : [[0, 1, j.paintHi], [0, -1, j.paintLo]];
       for (const [dx, dz, ok] of ra) if (ok) zebra(j, { dx, dz }, j.ringClear, HALF);
       // ---- traffic lights: a gantry on every approach, same controller / phases as the new-city junctions
-      const mk = (dx, dz, hw, info, clear, line) => ({ seg: { len: 600, line, trimA: { clear }, trimB: { clear } }, end: 'A', dx, dz, hw, hwy: info.hwy, lanes: info.lanes, line, info, ang: Math.atan2(dz, dx) });
-      const ringInfo = { lanes: 4, med: 0, hw: HALF, walk: 0, hwy: false, speed: 50 };
-      const arms = (j.run === 'x' ? [[1, 0, j.dupHi], [-1, 0, j.dupLo]] : [[0, 1, j.dupHi], [0, -1, j.dupLo]]).filter(a => !a[2]).map(([dx, dz]) => mk(dx, dz, HALF, ringInfo, j.ringClear, 'RING'))
-        .concat([mk(j.dir[0], j.dir[1], j.hw, j.info, j.clear, j.kind === 'road' ? 'RINGSIDE' : 'FEEDER')]);
-      ringSignals(st, { x: j.x, z: j.z, arms }, Math.max(HALF, j.hw));
+      ringSignals(st, { x: j.x, z: j.z, arms: ringArms(j) }, Math.max(HALF, j.hw));
     }
     // Join the four corners so the collector is a continuous loop.
     if ((cx === -18 || cx === 17) && (cz === -18 || cz === 17)) {
@@ -506,21 +510,18 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
 
   const trains = createTrains(scene);
   // ------------------------------------------------------------ per frame
-  // 38 s cycle, two 19 s slots (one per road group): 4 s protected LEFT phase (3 s green + 1 s amber, everything else red), then main green with the RIGHT bulb (green, 2 s amber), 1 s all-red.
-  // A group's left bulb is green only while every other approach is red, and its right bulb is red during that phase, so turning traffic never meets opposing traffic.
-  const slot = r => [r < 4 ? 0 : r < 15 ? 2 : r < 18 ? 1 : 0, r < 3 ? 2 : r < 4 ? 1 : 0, r < 4 ? 0 : r < 16 ? 2 : r < 18 ? 1 : 0];   // [main, left, right]
-  const phase = (t) => t < 19 ? [slot(t), [0, 0, 0]] : [[0, 0, 0], slot(t - 19)];
   let waterT = 0;
   let tramNow = performance.now() / 1000;
   EXP.update = (dt, px, pz) => {
     waterT += dt; waterTex.offset.set(waterT * 0.011, waterT * 0.007);
     const now = performance.now() / 1000; tramNow = now; trains.update(now, px, pz);
+    const sigNow = nowSec();   // the lights run on the shared clock, the same one the buses obey
     for (const st of states.values()) {
       if ((!st.sig.length && !st.xs.length) || !st.lampMesh) continue;
       if (Math.abs((st.cx + 0.5) * CS - px) > 700 || Math.abs((st.cz + 0.5) * CS - pz) > 700) continue;
       let dirty = false;
       for (const jr of st.sig) {
-        let ph = phase((now + jr.off) % 38);
+        let ph = D.sigPhase(sigNow + jr.off);
         // a junction next to a tram crossing: every approach shows RED while a tram is near / on the crossing (the tram has priority)
         if (jr.cr === undefined) jr.cr = D.crossingNear(jr.x, jr.z, 110);
         if (jr.cr && crossingActive(jr.cr, now)) ph = [[0, 0, 0], [0, 0, 0]];
@@ -544,6 +545,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     }
   };
   // for the old city's lights (game.js): the tram crossing at a junction, and whether a tram is on / near it right now
+  EXP.ringSignalJunctions = () => ringJunctions().map(j => ({ x: j.x, z: j.z, arms: ringArms(j) }));
   EXP.tramCrossingAt = (x, z) => D.crossingNear(x, z, 3);
   EXP.tramActive = cr => !!cr && crossingActive(cr, tramNow);
   EXP.setNight = (n) => {   // n 0 (day) .. 1 (night)

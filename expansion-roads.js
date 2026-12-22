@@ -324,6 +324,7 @@ function junctionPaint(P, j) {
 const SIG_POLE_H = 29.4 * 0.8, SIG_BEAM_Y = 28.5 * 0.8, SIG_HEAD_Y = SIG_BEAM_Y - 7.6;   // traffic-light bars 20% lower; head (7.2 tall) hangs 0.4 under the beam as before
 function gantry(st, s, a, base) {
   const info = s.info, nx = -s.dz, nz = s.dx, x = s.ax + s.dx * a, z = s.az + s.dz * a, hwd = info.hw + 4, half = info.lanes / 2, medH = info.med / 2;
+  for (let o = -hwd; o <= hwd; o += 4) if (D.onRoad(x + nx * o, z + nz * o, 6, s.line)) return;   // never over a junction or where another road meets
   for (const sd of [-1, 1]) st.inst.pole.push({ x: x + nx * sd * hwd, y: 0, z: z + nz * sd * hwd, sx: 1.2, sy: SIG_POLE_H, sz: 1.2 });
   st.inst.beam.push({ x, y: SIG_BEAM_Y, z, ry: Math.atan2(-nz, nx), sx: hwd * 2, sy: 1.1, sz: 1.1 });
   st.colliders.push({ minX: x + nx * hwd - 0.8, maxX: x + nx * hwd + 0.8, minZ: z + nz * hwd - 0.8, maxZ: z + nz * hwd + 0.8 }, { minX: x - nx * hwd - 0.8, maxX: x - nx * hwd + 0.8, minZ: z - nz * hwd - 0.8, maxZ: z - nz * hwd + 0.8 });
@@ -350,20 +351,26 @@ function head(st, x, z, fx, fz, group, hi, turns) {   // one signal head hanging
 // traffic signals: heads over every lane of every inbound approach, on a gantry beam.
 // RIGHT-hand traffic: an arm points away from the junction (direction a), inbound traffic drives -a on the right of its own direction,
 // which is the -n side of the arm (n = (-dz, dx)). So the pole, the beam and the heads are all on the -n side, over the inbound lanes.
+// Where the gantry of approach `a` stands, or null. A gantry (pole AND beam) may never stand in the middle of a junction or where big roads meet:
+// every point of it must be clear of every other road, otherwise it slides back up its own road, and if there is no clear place it is not built.
+export function approachLight(j, a) {
+  const info = a.info, nx = -a.dz, nz = a.dx, clear = a.seg[a.end === 'A' ? 'trimA' : 'trimB'].clear || 60, hwd = info.hw + 3, medH = info.med / 2;
+  for (let step = 0, s = clear + 10.7; step < 6 && s <= a.seg.len - 6; step++, s += 10) {
+    const bx = j.x + a.dx * s, bz = j.z + a.dz * s, px = bx - nx * hwd, pz = bz - nz * hwd;
+    let ok = !D.onRoad(px, pz, 2, a.seg.line);
+    for (let o = medH; ok && o <= hwd; o += 4) ok = !D.onRoad(bx - nx * o, bz - nz * o, 4, a.seg.line);
+    if (!ok) continue;
+    if ([0, 0.25, 0.5, 0.75, 1].some(k => D.decksAt(px + nx * hwd * 1.9 * k, pz + nz * hwd * 1.9 * k))) return null;   // no pole, beam or lights up through a deck
+    return { s, bx, bz, px, pz, hwd, medH, clear };
+  }
+  return null;
+}
 export function signals(st, j, maxHW) {
-  const ref = j.arms[0].ang, phaseOff = D.hash(Math.round(j.x), Math.round(j.z), 17) * 38, jr = { x: j.x, z: j.z, off: phaseOff, groups: [[], []], turn: [{ L: [], R: [] }, { L: [], R: [] }], last: [-1, -1] };
+  const jr = { x: j.x, z: j.z, off: D.sigOffset(j.x, j.z), groups: [[], []], turn: [{ L: [], R: [] }, { L: [], R: [] }], last: [-1, -1] };
   for (const a of j.arms) {
-    const info = a.info, nx = -a.dz, nz = a.dx, tr = a.seg[a.end === 'A' ? 'trimA' : 'trimB'], clear = tr.clear || 60, half = Math.max(1, info.lanes / 2), medH = info.med / 2;
-    let d = Math.abs(((a.ang - ref) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d;
-    const grp = d < 0.5 ? 0 : 1, hwd = info.hw + 3;
-    // gantry station: just beyond the stop line; if the pole would stand on another road, slide the gantry upstream until it is clear
-    let s = clear + 10.7, px = 0, pz = 0, bx = 0, bz = 0, found = false;
-    for (let step = 0; step < 6 && s <= a.seg.len - 6; step++, s += 10) {
-      bx = j.x + a.dx * s; bz = j.z + a.dz * s; px = bx - nx * hwd; pz = bz - nz * hwd;
-      if (!D.onRoad(px, pz, 2, a.seg.line)) { found = true; break; }
-    }
-    if (found && [0, 0.25, 0.5, 0.75, 1].some(k => D.decksAt(px + nx * hwd * 1.9 * k, pz + nz * hwd * 1.9 * k))) found = false;   // a bridge or flyover over this spot: no pole, beam or lights up through the deck
-    if (!found) continue;                                  // (only links too short to hold a gantry: the neighbouring junction's lights govern them)
+    const info = a.info, nx = -a.dz, nz = a.dx, half = Math.max(1, info.lanes / 2), grp = D.sigGroup(j.arms, a), g = approachLight(j, a);
+    if (!g) continue;
+    const { bx, bz, px, pz, hwd, medH } = g;
     st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: SIG_POLE_H, sz: 1.1 });
     st.colliders.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 });
     const c0 = (hwd + medH) / 2, L = hwd - medH;

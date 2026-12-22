@@ -754,9 +754,9 @@ export function onLane(x, z, margin = 0) {
 }
 export function onRoad(x, z, margin = 0, skipLine = null) {
   const m = Math.max(Math.abs(x), Math.abs(z));
-  if (Math.abs(m - RING) < RING_HALF + margin && m < RING + RING_HALF + margin + 1) return true;
+  if (skipLine !== 'RING' && Math.abs(m - RING) < RING_HALF + margin && m < RING + RING_HALF + margin + 1) return true;
   if (onLane(x, z, margin)) return true;
-  if (m > OLD_GATE - 30 && m < RING - RING_HALF + 30 && rectHitsFeeder(x, x, z, z, margin)) return true;   // the feeder roads between the old gate and the ring
+  if (skipLine !== 'FEEDER' && m > OLD_GATE - 30 && m < RING - RING_HALF + 30 && rectHitsFeeder(x, x, z, z, margin)) return true;   // the feeder roads between the old gate and the ring
   for (const e of edgesInBox(x - 150, z - 150, x + 150, z + 150)) {
     if (!e.pieces.length || !isPresent(e) || e.line === skipLine) continue;
     for (const p of e.pieces) {
@@ -1177,3 +1177,11 @@ export function tramStations(L) {
   L.stn = out; return out;
 }
 export const tramStationPoint = (L, k) => tramPoint(L, tramStations(L)[k]);
+
+// ---- new-city traffic lights: ONE timing for the lamps and the buses, on the shared Lagos clock. 40 s cycle (divides the 240 s bus headway),
+// two 20 s slots (one per road group): 4 s protected LEFT phase, then main green with the RIGHT bulb, then all red. Values: 0 red, 1 amber, 2 green.
+export const SIG_CYCLE = 40;
+const sigSlot = r => [r < 4 ? 0 : r < 15 ? 2 : r < 18 ? 1 : 0, r < 3 ? 2 : r < 4 ? 1 : 0, r < 4 ? 0 : r < 16 ? 2 : r < 18 ? 1 : 0];   // [main, left, right]
+export const sigPhase = t => { t = ((t % SIG_CYCLE) + SIG_CYCLE) % SIG_CYCLE; return t < 20 ? [sigSlot(t), [0, 0, 0]] : [[0, 0, 0], sigSlot(t - 20)]; };
+export const sigOffset = (x, z) => Math.floor(hash(Math.round(x), Math.round(z), 17) * SIG_CYCLE * 4) / 4;
+export const sigGroup = (arms, a) => { let d = Math.abs(((a.ang - arms[0].ang) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d; return d < 0.5 ? 0 : 1; };

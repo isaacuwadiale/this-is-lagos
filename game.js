@@ -5548,6 +5548,8 @@ const busSystem = createBusSystem({
 });
 busSysRef = busSystem;
 const newCityBusCtx = {
+  env: { tl: t => tlStates(t), armOpen },                                               // old-city junctions on a new-city line
+  ringSignals: () => EXP.ringSignalJunctions(),
   path: (x1, z1, x2, z2) => getWorldGraph().route([x1, z1], { x: x2, z: z2 }, () => [], () => false)?.pts.slice(1, -1),
   halfAt: (x, z) => {
     if (Math.max(Math.abs(x), Math.abs(z)) <= 5250) { const onX = Math.abs(x - Math.round(x / ROAD_SPACING) * ROAD_SPACING) < 1; return aveHalfG(Math.round((onX ? x : z) / ROAD_SPACING) * ROAD_SPACING); }
@@ -5592,7 +5594,7 @@ function boardBus(b) {
   if (typeof navOnBoard === 'function') navOnBoard(b);
   ride.prevCam = cameraMode; setCameraMode(1);          // eye camera inside the bus
   lookAngle = bp.yaw + Math.PI; lookPitch = 0.03; ride.rel = 0;   // default view: facing the way the bus drives, level, so the city ahead is seen clearly (drag to look around)
-  toast('You boarded BUS ' + b.routeId + '. Walk about freely · camera button changes view · E or GET OFF at a stop.');
+  toast('You boarded BUS ' + b.routeId + '. Walk about freely · camera button changes view · press E to exit at a stop.');
   updateBusUi();
 }
 function rideStep(dt, forward, side, moving, running) {
@@ -5683,12 +5685,11 @@ function updateBusUi() {
     route = busSystem.routes.get(ride.routeId);
     const bp = busSystem.getBusPose(ride.routeId, ride.m, {}), ns = busSystem.nextStop(ride.routeId, ride.m);
     title = `BUS ${ride.routeId} → ${busToward(ride.routeId, ride.m)}`;
-    if (bp && bp.atStop) { info = `At ${ns && ns.at ? brtStopName(ns.at) : 'the stop'} · doors open ${Math.max(0, Math.ceil(bp.secondsOfDoors))} s`; enabled = bp.doorOpen >= 0.2; }
-    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})` : 'Riding'; enabled = false; }
-    label = 'GET OFF (E)';
+    if (bp && bp.atStop) { info = `At ${ns && ns.at ? brtStopName(ns.at) : 'the stop'} · doors open ${Math.max(0, Math.ceil(bp.secondsOfDoors))} s`; enabled = bp.doorOpen >= 0.2; label = `E — EXIT (${Math.max(1, Math.ceil(bp.secondsOfDoors))})`; }
+    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})` : 'Riding'; enabled = false; label = 'EXIT AT STOP'; }
   } else if (!activeVehicle) {
     const b = busSystem.boardable(player.position.x, player.position.z);
-    if (b) { route = b.route; title = `BUS ${b.routeId} → ${busToward(b.routeId, b.m)}`; info = `Doors open: ${Math.max(0, Math.ceil(b.secondsOfDoors))} s left · bus ${b.m + 1} of ${b.route.fleet}`; label = 'BOARD (E)'; }
+    if (b) { route = b.route; title = `BUS ${b.routeId} → ${busToward(b.routeId, b.m)}`; info = `Doors open: ${Math.max(0, Math.ceil(b.secondsOfDoors))} s left · bus ${b.m + 1} of ${b.route.fleet}`; label = `E — ENTER (${Math.max(1, Math.ceil(b.secondsOfDoors))})`; }
   }
   busUiEl.classList.toggle('on', !!route);
   if (!route) return;
@@ -5736,7 +5737,19 @@ busSystem.info = () => showBrtNotice(30);
 // ---- BRT lines on the map: every route in its own colour; pick a route in "Bus lines" to see it alone with its stops
 const brtMap = { on: true, sel: 0 };
 const brtHex = c => '#' + c.toString(16).padStart(6, '0');
-function brtPoly(r) { if (r.poly) return r.poly; const step = Math.max(1, Math.round((r.newCity ? 60 : 10) / r.ds)), a = []; for (let k = 0; k < r.N; k += step) a.push(r.X[k], r.Z[k]); a.push(r.X[0], r.Z[0]); return (r.poly = a); }
+function simplifyLoop(X, Z, N, tol) {   // Douglas-Peucker: the fewest points that stay within `tol` of the real path
+  const keep = new Uint8Array(N); keep[0] = keep[N >> 1] = keep[N - 1] = 1;
+  const stack = [[0, N >> 1], [N >> 1, N - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(), dx = X[b] - X[a], dz = Z[b] - Z[a], l = Math.hypot(dx, dz) || 1; let far = -1, fd = tol;
+    for (let k = a + 1; k < b; k++) { const d = Math.abs((X[k] - X[a]) * dz - (Z[k] - Z[a]) * dx) / l; if (d > fd) { fd = d; far = k; } }
+    if (far >= 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+  }
+  const out = []; for (let k = 0; k < N; k++) if (keep[k]) out.push(X[k], Z[k]);
+  out.push(X[0], Z[0]); return out;
+}
+function brtPoly(r) { if (r.poly) return r.poly; if (r.newCity) return (r.poly = simplifyLoop(r.X, r.Z, r.N, 1.5));   // keeps every corner exactly (even sampling cut corners into zigzags on the map)
+  const step = Math.max(1, Math.round(10 / r.ds)), a = []; for (let k = 0; k < r.N; k += step) a.push(r.X[k], r.Z[k]); a.push(r.X[0], r.Z[0]); return (r.poly = a); }
 function drawBrtLines(ctx, X, Y, S) {          // called from drawCityMap
   const bs = window.tilBuses; if (!brtMap.on || !bs || !bs.routes.size) return;
   const sel = brtMap.sel; if (nav.mini && !sel) return;

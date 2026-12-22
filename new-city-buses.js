@@ -1,8 +1,8 @@
 // New-city bus lines. Same buses and timetable engine as the old city; only the road geometry differs.
 import { COVER } from './new-city-lines-data.js';
 import * as D from './expansion-data.js';
-import { shelterStops } from './expansion-roads.js';
-import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters } from './bus-planner.js';
+import { shelterStops, approachLight } from './expansion-roads.js';
+import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF } from './bus-planner.js';
 
 // end points [x1, z1, x2, z2] (both in the new city), colour name, colour
 const LINES = [
@@ -22,6 +22,122 @@ function colourFor(i) {   // every line its own colour, right round the colour w
 }
 const wait = () => new Promise(r => setTimeout(r, 15));
 
+// ---------------------------------------------------------------- straight, direct paths
+const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const offLine = (p, a, b) => { const l = dist(a, b) || 1; return Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / l; };
+const ASPHALT = new Map();
+const onAsphalt = (x, z) => {
+  const key = Math.round(x / 4) * 100003 + Math.round(z / 4); let v = ASPHALT.get(key);
+  if (v === undefined) ASPHALT.set(key, v = asphaltAt(x, z));
+  return v;
+};
+const asphaltAt = (x, z) => {
+  if (Math.max(Math.abs(x), Math.abs(z)) <= D.OLD_HALF) return Math.abs(x - Math.round(x / 210) * 210) < 20 || Math.abs(z - Math.round(z / 210) * 210) < 20;
+  return D.onRoad(x, z, -5);
+};
+function paved(a, b) {   // is the whole straight line a -> b on asphalt?
+  const n = Math.max(1, Math.ceil(dist(a, b) / 8));
+  for (let k = 0; k <= n; k++) if (!onAsphalt(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)) return false;
+  return true;
+}
+/** Remove the zigzags from a centre-line path: no doubling back, no detours through every node of a big junction - one road straight into the next. */
+export function cleanPath(path) {
+  const p = [];
+  for (const q of path) if (!p.length || dist(p[p.length - 1], q) > 1) p.push([q[0], q[1]]);
+  for (let changed = true, guard = 0; changed && guard < 60; guard++) {
+    changed = false;
+    // 1. out-and-back loops: the path comes back to where it was a moment ago
+    for (let i = 0; i < p.length - 2; i++) {
+      let run = dist(p[i], p[i + 1]), cut = 0;
+      for (let j = i + 2; j < p.length && run < 340; j++) { run += dist(p[j - 1], p[j]); if (dist(p[i], p[j]) < 16 && run > 2 * dist(p[i], p[j])) cut = j; }
+      if (cut && cut < p.length - 1) { p.splice(i + 1, cut - i); changed = true; }
+    }
+    // 2. points in the middle of a straight road, and spikes that reverse on it
+    for (let i = 1; i < p.length - 1; i++) {
+      const a = p[i - 1], b = p[i], c = p[i + 1];
+      if (offLine(b, a, c) < 1.5 && (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) >= 0) { p.splice(i, 1); changed = true; i--; continue; }
+      if ((offLine(c, a, b) < 6 || offLine(a, b, c) < 6) && (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0 && Math.min(dist(a, b), dist(b, c)) < 150 && paved(a, c)) { p.splice(i, 1); changed = true; i--; }
+    }
+    // 3. a short hop inside a junction cluster: join the road before straight to the road after
+    for (let i = 1; i < p.length - 2; i++) {
+      for (let hop = 1; hop <= 3 && i + hop < p.length - 1; hop++) {
+        const a = p[i - 1], b = p[i], c = p[i + hop], d = p[i + hop + 1];
+        let len = 0; for (let k = i; k < i + hop; k++) len += dist(p[k], p[k + 1]);
+        if (len > 150) break;
+        const ux = b[0] - a[0], uz = b[1] - a[1], vx = d[0] - c[0], vz = d[1] - c[1], cr = ux * vz - uz * vx, sin = cr / (Math.hypot(ux, uz) * Math.hypot(vx, vz) || 1);
+        if (Math.abs(sin) > 0.3) {   // the two roads cross: turn once, where they meet
+          const t = ((c[0] - a[0]) * vz - (c[1] - a[1]) * vx) / cr, X = [a[0] + ux * t, a[1] + uz * t];
+          if (t > 0.05 && (d[0] - X[0]) * vx + (d[1] - X[1]) * vz > 0 && dist(X, b) < 190 && dist(X, c) < 190 && paved(a, X) && paved(X, d)) { p.splice(i, hop + 1, X); changed = true; break; }
+        } else if (ux * vx + uz * vz > 0 && offLine(c, a, b) < 30 && paved(a, d)) { p.splice(i, hop + 1); changed = true; break; }
+      }
+    }
+    // 4. any other wiggle that a straight piece of asphalt replaces
+    for (let i = 0; i < p.length - 2; i++) {
+      for (let j = Math.min(p.length - 1, i + 6); j > i + 1; j--) {
+        const direct = dist(p[i], p[j]); if (direct > 260) continue;
+        let run = 0; for (let k = i; k < j; k++) run += dist(p[k], p[k + 1]);
+        if (run > direct * 1.12 && paved(p[i], p[j])) { p.splice(i + 1, j - i - 1); changed = true; break; }
+      }
+    }
+  }
+  return p;
+}
+function roadHalfAt(ctx, cache, a, b) {   // half width of the road under the middle of a -> b that runs the same way
+  const x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, l = dist(a, b) || 1, hx = (b[0] - a[0]) / l, hz = (b[1] - a[1]) / l;
+  if (Math.max(Math.abs(x), Math.abs(z)) <= D.OLD_HALF) return ctx.halfAt(x, z);
+  if (Math.abs(Math.max(Math.abs(x), Math.abs(z)) - D.RING) < 2) return D.RING_HALF;
+  let best = null, bd = 1e9;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const s of netAt(cache, Math.floor(x / D.CS) + i, Math.floor(z / D.CS) + j).segs) {
+    if (Math.abs(hx * s.dx + hz * s.dz) < 0.97) continue;
+    const u = Math.max(0, Math.min(s.len, (x - s.ax) * s.dx + (z - s.az) * s.dz)), d = Math.hypot(x - s.ax - s.dx * u, z - s.az - s.dz * u);
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best && bd < best.info.hw ? best.info.hw : 24;
+}
+function netAt(cache, i, j) { const k = 'n' + i + ',' + j; let n = cache.get(k); if (!n) cache.set(k, n = D.network(i, j)); return n; }
+
+// ---------------------------------------------------------------- the stop lines this line has to obey
+function lightsFor(ctx, rs, L, s0, cache, ring) {
+  const { X, Z, N, ds } = rs, found = [], grid = new Map(), seen = new Set();
+  const env = ctx.env || {};
+  const heading = k => { const a = (k - 2 + N) % N, b = (k + 2) % N, dx = X[b] - X[a], dz = Z[b] - Z[a], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
+  const junctions = [];
+  for (let k = 0; k < N; k += 8) {
+    if (Math.max(Math.abs(X[k]), Math.abs(Z[k])) <= D.OLD_HALF) continue;
+    const ci = Math.floor(X[k] / D.CS), cj = Math.floor(Z[k] / D.CS);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const key = (ci + i) + ',' + (cj + j); if (seen.has(key)) continue; seen.add(key); junctions.push(...netAt(cache, ci + i, cj + j).junctions.filter(q => q.arms.length >= 3)); }
+  }
+  for (let k = 0; k < N; k++) { const key = Math.floor(X[k] / 200) + ',' + Math.floor(Z[k] / 200); let a = grid.get(key); if (!a) grid.set(key, a = []); a.push(k); }
+  const samplesNear = (x, z) => { const out = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) out.push(...(grid.get((Math.floor(x / 200) + i) + ',' + (Math.floor(z / 200) + j)) || [])); return out; };
+  const turnOf = (a, b) => { const cr = a[0] * b[1] - a[1] * b[0], dot = a[0] * b[0] + a[1] * b[1]; return dot < -0.7 ? 'U' : cr > 0.45 ? 'R' : cr < -0.45 ? 'L' : 'S'; };
+  for (const j of junctions.concat(ring)) {
+    const near = samplesNear(j.x, j.z); if (!near.length) continue;
+    for (const a of j.arms) {
+      const g = approachLight(j, a); if (!g) continue;                       // no gantry on this approach = no light to obey
+      const back = g.clear + HOLD_BACK - 3, hw = a.info.hw;
+      for (const k of near) {
+        const rx = X[k] - j.x, rz = Z[k] - j.z, t = rx * a.dx + rz * a.dz, o = -rx * a.dz + rz * a.dx;
+        if (Math.abs(t - back) > ds / 2 + 0.01 || o > 0 || o < -hw) continue;
+        const h = heading(k); if (h[0] * a.dx + h[1] * a.dz > -0.9) continue;                   // must be driving INTO the junction on this arm
+        const after = heading((k + Math.ceil((back + g.clear + 45) / ds)) % N);
+        found.push({ s: k * ds, span: back + g.clear + BUS_LEN_HALF, clear: Math.min(130, back + g.clear + BUS_LEN_HALF), turn: turnOf(h, after), ph: D.sigPhase, per: D.SIG_CYCLE, off: D.sigOffset(j.x, j.z), grp: D.sigGroup(j.arms, a) });
+      }
+    }
+  }
+  if (env.armOpen) for (let k = 0; k < N; k++) {                              // old-city junctions (30 s lights)
+    const x = X[k], z = Z[k]; if (Math.max(Math.abs(x), Math.abs(z)) > D.OLD_HALF) continue;
+    const h = heading(k), ax = Math.abs(h[0]) > 0.99, az = Math.abs(h[1]) > 0.99; if (!ax && !az) continue;
+    const i = Math.round(x / 210), j = Math.round(z / 210), ahead = (i * 210 - x) * h[0] + (j * 210 - z) * h[1], half = ctx.halfAt(i * 210, j * 210), back = half + HOLD_BACK;
+    if (Math.abs(ahead - back) > ds / 2 + 0.01 || Math.abs(ax ? z - j * 210 : x - i * 210) > half) continue;
+    const after = heading((k + Math.ceil((back + half + 45) / ds)) % N), dirOf = v => Math.abs(v[0]) > Math.abs(v[1]) ? (v[0] > 0 ? 1 : 3) : (v[1] > 0 ? 0 : 2);
+    const li = lightInfo(env, { i, j, dIn: dirOf(h), dOut: dirOf(after), turn: turnOf(h, after) });
+    if (li) found.push({ s: k * ds, span: back + half + BUS_LEN_HALF, clear: Math.min(130, back + half + BUS_LEN_HALF), ...li });
+  }
+  const holds = found.map(h => ({ ...h, rel: (h.s - s0 + L * 2) % L })).sort((a, b) => a.rel - b.rel), out = [];
+  for (const h of holds) { const prev = out[out.length - 1]; if (!prev || h.rel - prev.rel > prev.span) out.push(h); }   // junction clusters: one stop line, never a second one inside the crossing
+  return out;
+}
+
 function laneOf(pts, hw) {   // right-hand lane of a road, with a smooth imaginary lane through every junction turn
   const seg = [];
   for (let i = 1; i < pts.length; i++) {
@@ -32,7 +148,11 @@ function laneOf(pts, hw) {   // right-hand lane of a road, with a smooth imagina
   const out = [seg[0].a];
   for (let i = 1; i < seg.length; i++) {
     const p = seg[i - 1], q = seg[i], cross = p.dx * q.dz - p.dz * q.dx;
-    if (Math.abs(cross) < 0.15) { out.push(p.b, q.a); continue; }   // straight on
+    if (p.dx * q.dx + p.dz * q.dz < -0.5 && Math.abs(cross) < 0.5) { out.push(p.b, q.a); continue; }   // turning round at the end of a spur
+    if (Math.abs(cross) < 0.15) {   // straight on: a change of road width is taken as a long gentle taper, not a sideways jerk
+      const t = Math.min(40, p.len * 0.45, q.len * 0.45);
+      out.push([p.b[0] - p.dx * t, p.b[1] - p.dz * t], [q.a[0] + q.dx * t, q.a[1] + q.dz * t]); continue;
+    }
     const u = ((q.a[0] - p.b[0]) * q.dz - (q.a[1] - p.b[1]) * q.dx) / cross, c = [p.b[0] + p.dx * u, p.b[1] + p.dz * u];   // where the two lanes meet
     const r = Math.max(1, Math.min(60, p.len * 0.4, q.len * 0.4)), s = [c[0] - p.dx * r, c[1] - p.dz * r], e = [c[0] + q.dx * r, c[1] + q.dz * r];
     for (let k = 0; k <= 8; k++) { const f = k / 8, g = 1 - f; out.push([g * g * s[0] + 2 * g * f * c[0] + f * f * e[0], g * g * s[1] + 2 * g * f * c[1] + f * f * e[1]]); }
@@ -58,11 +178,11 @@ function offRoad(road, cache) {   // share of a path (new-city part) that is not
   }
   return all ? off / all : 0;
 }
-function geometry(ctx, road, widths) {   // out on the right-hand lane, turn round, back on the other side
+function geometry(ctx, road, cache) {   // out on the right-hand lane, turn round, back on the other side
   const dense = [];
-  for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, widths?.[i - 1]]); }
+  for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(dist(a, b) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); }
   dense.push(road[road.length - 1]);
-  const hw = widths || road.slice(1).map((p, i) => ctx.halfAt((p[0] + road[i][0]) / 2, (p[1] + road[i][1]) / 2));
+  const hw = road.slice(1).map((p, i) => roadHalfAt(ctx, cache, road[i], p));
   const loop = laneOf(road, hw).concat(laneOf(road.slice().reverse(), hw.slice().reverse())); loop.push(loop[0]);
   const cum = [0]; for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i][0] - loop[i - 1][0], loop[i][1] - loop[i - 1][1]));
   const L = cum[cum.length - 1], N = Math.round(L / 4), ds = L / N, X = new Float32Array(N), Z = new Float32Array(N);
@@ -78,8 +198,8 @@ async function shelters(ctx, dense, cache) {
   }
   let n = 0;
   for (const k of keys) {
-    if (!cache.has(k)) { const found = []; for (const s of D.network(...k.split(',').map(Number)).segs) for (const q of shelterStops(s)) { const x = s.ax + s.dx * q.shel, z = s.az + s.dz * q.shel; found.push({ x, z, dx: s.dx, dz: s.dz, axis: 'n', gi: Math.round(x), c: Math.round(z) }); } cache.set(k, found); }
-    out.push(...cache.get(k)); if (++n % 8 === 0) await wait();
+    if (!cache.has(k)) { if (++n % 8 === 0) await wait(); const found = []; for (const s of D.network(...k.split(',').map(Number)).segs) for (const q of shelterStops(s)) { const x = s.ax + s.dx * q.shel, z = s.az + s.dz * q.shel; found.push({ x, z, dx: s.dx, dz: s.dz, axis: 'n', gi: Math.round(x), c: Math.round(z) }); } cache.set(k, found); }
+    out.push(...cache.get(k));
   }
   return out;
 }
@@ -101,16 +221,18 @@ function stopsOnLoop({ rs: { X, Z, N, ds }, L }, list) {
 
 export async function buildNewCityLines(bus, ctx) {
   const registry = new Map(), cache = new Map();
+  const ring = ctx.ringSignals ? ctx.ringSignals() : [], env = ctx.env || {};
   for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
   const jobs = COVER.concat(LINES.map(l => ({ ends: l })));   // quick coverage lines first
   for (const [n, job] of jobs.entries()) {
     const [colorName, color] = colourFor(n);
     try {
-      const road = job.p || ctx.path(...job.ends.slice(0, 4)); if (!road) { console.warn('[NEW BUS] no road', colorName); continue; }
+      const raw = job.p || ctx.path(...job.ends.slice(0, 4)); if (!raw) { console.warn('[NEW BUS] no road', colorName); continue; }
+      const road = cleanPath(raw); if (road.length < 2) continue;
       if (!job.p && offRoad(road, cache) > 0.03) { console.warn('[NEW BUS] ' + colorName + ' skipped: its path leaves the built roads'); continue; }
       await wait();
-      const g = geometry(ctx, road, job.w), list = job.s ? job.s.map(([x, z, t]) => { const [dx, dz] = DIR(t); return { x, z, dx, dz, axis: 'n', gi: x, c: z }; }) : await shelters(ctx, g.dense, cache);
+      const g = geometry(ctx, road, cache), list = await shelters(ctx, g.dense, cache);   // stops are always at the REAL shelters beside the road
       const { stops, s0 } = stopsOnLoop(g, list);
       if (!stops.length) continue;
       const { X, Z, N, ds } = g.rs, ind = new Uint8Array(N), turns = [];
@@ -119,18 +241,23 @@ export async function buildNewCityLines(bus, ctx) {
         const a = Math.atan2(Math.sin(h(6) - h(-6)), Math.cos(h(6) - h(-6))); if (Math.abs(a) < 0.5) continue;
         ind[k] = a > 0 ? 1 : 2; const rel = (k * ds - s0 + g.L) % g.L; turns.push({ rE: rel, rX: rel + ds, turn: a > 0 ? 'L' : 'R', v: Math.abs(a) > 2 ? 11 : 16 });
       }
-      const P = { rs: g.rs, s0, L: g.L, stops, holds: [], passes: [], ind, turns };
-      const lap = simulate(null, P, 40, 1e5, 0, false).L, fleet = Math.ceil((lap + 180) / HEADWAY);
+      const P = { rs: g.rs, s0, L: g.L, stops, holds: lightsFor(ctx, g.rs, g.L, s0, cache, ring), passes: [], ind, turns };
+      let lap = simulate(env, P, 40, 1e5, 0, false).L;
+      if (!isFinite(lap)) { console.warn('[NEW BUS] a light never opens', colorName); P.holds = []; lap = simulate(env, P, 40, 1e5, 0, false).L; }
+      let route = null, fleet = Math.ceil((lap + 180) / HEADWAY);
       if (!(fleet <= 50)) { console.warn('[NEW BUS] too long', colorName, fleet); continue; }
-      const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, null, [], P, 150);
-      const phases = [...Array(HEADWAY).keys()].map(p => [countClashes(stops, base.arr, p, registry), p]).sort((a, b) => a[0] - b[0]);
-      let route = null;
-      for (const [, p] of phases.slice(0, phases[0][0] > 12 ? 0 : 1)) { route = resolveFit(base, registry, p); await wait(); if (route) break; }
-      if (!route) {   // no clash-free timing found: run it at the best phase and report it
-        const p = phases[0][1], r = simulate(null, P, base.vc, base.T, 0, true, base.h);
-        console.warn('[NEW BUS] ' + spec.name + ' has ' + phases[0][0] + ' shared-shelter overlaps');
-        route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: [], passes: [], ind, S: r.S, V: r.V, F: r.F, D: r.D, arr: r.arr };
+      for (let extra = 0; !route && extra < 4; extra++, fleet++) {
+        const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, env, [], P, 150); if (!base) continue;
+        base.env = env; base.lit = true;
+        const phases = [...Array(8).keys()].map(k => k * 30).map(p => [countClashes(stops, simulate(env, P, base.vc, base.T, p, false, base.h).arr || base.arr, p, registry), p]).sort((a, b) => a[0] - b[0]);
+        if (phases[0][0] <= 12) route = resolveFit(base, registry, phases[0][1]);
+        if (!route) {   // no clash-free timing: run it at the best phase
+          const p = phases[0][1], r = simulate(env, P, base.vc, base.T, p, true, base.h);
+          if (r.S) route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, S: r.S, V: r.V, F: r.F, D: r.D, arr: r.arr };
+        }
+        await wait();
       }
+      if (!route) { console.warn('[NEW BUS] no timetable fits', colorName); continue; }
       const names = [stops[0], stops.filter(s => !s.dir).pop() || stops[0]].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
       addShelters(registry, shelterList(route));

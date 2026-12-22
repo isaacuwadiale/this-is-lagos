@@ -164,11 +164,23 @@ function ltab(env) {
   }
   return (LT = { env, go, other });
 }
+// New-city lights carry their own timing: h.ph(seconds) -> [[main, left, right] per group], h.per = cycle, h.off = offset, h.grp = my group.
+const OWN = new Map();
+function ownTab(h) {
+  let tab = OWN.get(h.ph);
+  if (!tab) { tab = Array.from({ length: h.per * 4 }, (_, k) => h.ph(k * 0.25 + 0.01)); OWN.set(h.ph, tab); }
+  return tab;
+}
+const ownBin = (h, t) => Math.floor((((t + h.off) % h.per) + h.per) % h.per * 4);
 function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?  straight: main green. right: right bulb green. left / U-turn: left bulb green only
+  if (h.ph) return ownTab(h)[ownBin(h, t)][h.grp][h.turn === 'S' ? 0 : h.turn === 'R' ? 2 : 1] === 2;
   const tm = ((t % 30) + 30) % 30; return ltab(env).go[h.jType][h.grp][Math.floor(tm * 4)][h.turn];
 }
 // Permission is not enough: the bus must also be out of the junction before the crossing road gets a green or an arrow.
 function deadline(env, h, t) {   // the moment the crossing road gets a green or an arrow
+  if (h.ph) { const tab = ownTab(h), n = tab.length, k0 = ownBin(h, t), tm = (((t + h.off) % h.per) + h.per) % h.per;
+    for (let k = 0; k < n; k++) if (tab[(k0 + k) % n][1 - h.grp].some(v => v === 2)) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
+    return t + h.per; }
   const T = ltab(env).other[h.jType][h.grp], tm = ((t % 30) + 30) % 30, k0 = Math.floor(tm * 4);
   for (let k = 0; k < 124; k++) if (T[(k0 + k) % 120]) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
   return t + 31;
@@ -176,6 +188,9 @@ function deadline(env, h, t) {   // the moment the crossing road gets a green or
 function canGo(env, h, t, tc) { return goAt(env, h, t) && deadline(env, h, t) - t >= tc; }
 const restTime = h => Math.max(Math.sqrt(2 * h.clear / ACC), h.turn === 'S' ? 0 : h.clear / (TURN_V * 0.75)) + 0.5;
 const passTime = (h, v) => h.clear / (h.turn === 'S' ? Math.max(v, 6) : Math.min(Math.max(v, 6), TURN_V)) + 0.3;
+
+/** live check for a bus that is running late (off its timetable): may it still cross this stop line now, at speed v? */
+export function lightOpen(env, h, t, v) { return canGo(env, h, t, v > 2 ? passTime(h, v) : restTime(h)); }
 
 function prepare(env, cyc) {
   const geo = buildGeometry(env, cyc), rs = resample(geo), { S } = env, nodes = geo.nodes, n = nodes.length, L = geo.L;
@@ -357,13 +372,13 @@ export function shelterClashes(list, registry) {
 export function addShelters(registry, list) { for (const e of list) { let a = registry.get(e.loc); if (!a) registry.set(e.loc, a = []); a.push([e.res, e.dir]); } }
 
 // ---------------------------------------------------------------- planning helpers used by the offline network planner and by the game
-export { combCycle, buildLoop, prepare, simulate, MAX_V, MIN_V };
+export { combCycle, buildLoop, prepare, simulate, lightInfo, MAX_V, MIN_V, HOLD_BACK, BUS_LEN_HALF };
 function halve(a, Type) { const o = new Type(Math.ceil(a.length / 2)); for (let k = 0; k < o.length; k++) o[k] = a[k * 2]; return o; }
 function packRoute(spec, P, r, cyc, vc, h0, tm = 0) {
   const us = P.turns.filter(t => t.turn === 'U').map(t => t.rE).sort((a, b) => a - b);
   const farStop = us.length ? P.stops.reduce((bi, st, i) => st.rel < us[0] && (bi < 0 || st.rel > P.stops[bi].rel) ? i : bi, -1) : -1;
   return { dt: DT * 2, arr: r.arr, termHold: tm, turnRel: us.length ? us[0] : null, farStop, id: spec.id, name: spec.name, color: spec.color, fleet: spec.fleet, phase: spec.phase || 0, T: spec.fleet * HEADWAY, L: P.L, X: P.rs.X, Z: P.rs.Z, N: P.rs.N, ds: P.rs.ds, s0: P.s0,
-    stops: P.stops, holds: P.holds, passes: P.passes, ind: P.ind, S: halve(r.S, Float32Array), V: halve(r.V, Float32Array), F: halve(r.F, Uint8Array), D: halve(r.D, Float32Array), vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
+    stops: P.stops, holds: P.holds, turns: P.turns, passes: P.passes, ind: P.ind, S: halve(r.S, Float32Array), V: halve(r.V, Float32Array), F: halve(r.F, Uint8Array), D: halve(r.D, Float32Array), vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
 }
 // Fit one loop into fleet x 4 minutes: slowest cruise speed that finishes in time, then tiny extra holds to use up the spare seconds.
 export function fitRoute(spec, env, cyc, P) {
@@ -419,7 +434,8 @@ export function countClashes(stops, arr, phase, registry) {
 export function resolveFit(base, registry, phase) {
   const { spec, cyc, P, T, vc, h } = base, holds = new Float32Array(P.stops.length);
   for (let it = 0; it < 120; it++) {
-    const r = simulate(base.env, P, vc, T, 0, false, h, 0, holds); if (!isFinite(r.L) || r.L > T) { FIT_STATS.overT++; return null; }
+    const sp = base.lit ? phase : 0;   // with traffic lights the lap depends on the clock, so simulate at the real phase
+    const r = simulate(base.env, P, vc, T, sp, false, h, 0, holds); if (!isFinite(r.L) || r.L > T) { FIT_STATS.overT++; return null; }
     const c = firstShelterClash(P.stops, r.arr, phase, registry); if (!c) break;
     if (c.i === 0) { FIT_STATS.clash0++; return null; } if (it === 119) { FIT_STATS.iter++; return null; }
     const reg = registry.get(c.loc) || [], mine = c.own.get(c.loc) || [];
@@ -427,7 +443,7 @@ export function resolveFit(base, registry, phase) {
     if (d > 40) { FIT_STATS.nofix++; return null; }
     holds[c.i - 1] += d;
   }
-  const r = simulate(base.env, P, vc, T, 0, true, h, 0, holds); if (!r.S) return null;
+  const r = simulate(base.env, P, vc, T, base.lit ? phase : 0, true, h, 0, holds); if (!r.S) return null;
   const route = packRoute({ ...spec, phase }, P, r, cyc, vc, h, 0);
   route.stopHolds = []; holds.forEach((d, i) => { if (d > 0) route.stopHolds.push([i, d]); });
   return route;
