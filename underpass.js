@@ -1,122 +1,25 @@
 // UNDERPASSES. Where a flyover cannot be raised enough for a bus, the road beneath it runs down into an open cut and back up again.
-// Depth is worked out ON THE ROAD NETWORK, so it follows the roads: a junction near an underpass sinks with it and every road that joins it
-// slopes down to meet it (no steps, no road cut off). Nothing is moved or removed; flyovers, bridges and bus routes stay as they are.
+// The layout (which road is how deep, junctions included) is ready-made in underpass-data.js.
 import * as D from './expansion-data.js';
+import { SUNK, LEVEL } from './underpass-data.js';
 
-export const UP = { SLOPE: 0.13, CLEAR: 15, STEP: 6, BANK: 3 };   // bus is 13.8 high; a slope of 0.13 is easy for every vehicle
-const NEED = 2.8 + UP.CLEAR, CELL = 60;   // 2.8 = thickness of a deck
-export const half = info => info.hw + info.walk * 0.5 + 3;   // half width of the sunk corridor (carriageway and shoulder)
-
-const nodes = new Map(), cells = new Map();
+export const UP = { BANK: 3 };
+const CELL = 60;
+const cells = new Map();
 let segments = [];
-const nk = (x, z) => Math.round(x * 2) + ':' + Math.round(z * 2);
-function node(x, z) { const k = nk(x, z); let n = nodes.get(k); if (!n) nodes.set(k, n = { x, z, links: [], want: 0, cap: Infinity, depth: 0 }); return n; }
-const deckY = (x, z, line) => { let y = 0; for (const d of D.decksAt(x, z) || []) if (d.sp.line === line) y = Math.max(y, d.y); return y; };
-
-function heap(better) {
-  const a = [];
-  return {
-    get size() { return a.length; },
-    push(v) { let i = a.push(v) - 1; while (i) { const p = (i - 1) >> 1; if (!better(a[i][0], a[p][0])) break; [a[i], a[p]] = [a[p], a[i]]; i = p; } },
-    pop() { const top = a[0], last = a.pop(); if (a.length) { a[0] = last; let i = 0; for (;;) { let c = 2 * i + 1; if (c >= a.length) break; if (c + 1 < a.length && better(a[c + 1][0], a[c][0])) c++; if (!better(a[c][0], a[i][0])) break; [a[i], a[c]] = [a[c], a[i]]; i = c; } } return top; }
-  };
+function bucket(s, create) {
+  const r = s.hw + UP.BANK + 2;
+  for (let i = Math.floor((Math.min(s.ax, s.bx) - r) / CELL); i <= Math.floor((Math.max(s.ax, s.bx) + r) / CELL); i++) for (let j = Math.floor((Math.min(s.az, s.bz) - r) / CELL); j <= Math.floor((Math.max(s.az, s.bz) + r) / CELL); j++) {
+    const k = i * 4096 + j; let c = cells.get(k); if (!c) { if (!create) continue; cells.set(k, c = []); } c.push(s);
+  }
 }
-
-export const STATS = { sources: 0, sunk: 0, maxDepth: 0, short: 0 };
+const unpack = a => { const out = []; for (let i = 0; i < a.length; i += 7) { const s = { ax: a[i] / 10, az: a[i + 1] / 10, bx: a[i + 2] / 10, bz: a[i + 3] / 10, da: a[i + 4] / 100, db: a[i + 5] / 100, hw: a[i + 6] / 10 }; s.len = Math.hypot(s.bx - s.ax, s.bz - s.az); out.push(s); } return out; };
 let built = false;
-export function buildUnderpasses() {
+export function buildUnderpasses() {   // only reads the ready-made layout
   if (built) return; built = true;
-  // 1. the road graph around every flyover
-  const edges = new Map();
-  for (const sp of D.SPANS) {
-    if (sp.kind !== 'flyover') continue;
-    const x0 = Math.min(sp.px, sp.px + sp.dx * sp.len) - 500, x1 = Math.max(sp.px, sp.px + sp.dx * sp.len) + 500;
-    const z0 = Math.min(sp.pz, sp.pz + sp.dz * sp.len) - 500, z1 = Math.max(sp.pz, sp.pz + sp.dz * sp.len) + 500;
-    for (const e of D.edgesInBox(x0, z0, x1, z1)) if (e.pieces.length && D.isPresent(e)) edges.set(e.key, e);
-  }
-  const list = [...edges.values()], xs = list.filter(e => e.t === 'X'), cross = new Map();
-  for (const x of xs) for (const e of list) {   // where ordinary roads meet the north-south highways
-    if (e.t === 'X' || Math.max(e.ax, e.bx) < x.ax - 2 || Math.min(e.ax, e.bx) > x.ax + 2) continue;
-    const r = D.segInt(x.ax, x.az, x.bx, x.bz, e.ax, e.az, e.bx, e.bz); if (!r || r[0] < -1e-6 || r[0] > 1 + 1e-6 || r[1] < -1e-6 || r[1] > 1 + 1e-6) continue;
-    if (D.underFlyover(x.i, x.az + (x.bz - x.az) * r[0])) continue;   // no junction there: one road is up on the deck
-    for (const [edge, t] of [[x, r[0]], [e, r[1]]]) { let l = cross.get(edge.key); if (!l) cross.set(edge.key, l = []); l.push({ t, x: x.ax, z: x.az + (x.bz - x.az) * r[0] }); }
-  }
-  for (const e of list) for (const p of e.pieces) {
-    const stops = [{ t: p.t0 }, { t: p.t1 }, ...(cross.get(e.key) || []).filter(c => c.t > p.t0 && c.t < p.t1)].sort((a, b) => a.t - b.t);
-    for (const s of stops) if (s.x === undefined) { s.x = e.ax + (e.bx - e.ax) * s.t; s.z = e.az + (e.bz - e.az) * s.t; }
-    for (let i = 1; i < stops.length; i++) {
-      const A = stops[i - 1], B = stops[i], len = Math.hypot(B.x - A.x, B.z - A.z), n = Math.max(1, Math.ceil(len / UP.STEP));
-      let prev = null;
-      for (let q = 0; q <= n; q++) {
-        const x = A.x + (B.x - A.x) * q / n, z = A.z + (B.z - A.z) * q / n;
-        if (deckY(x, z, e.line) > 0.05) {   // this road is up on its own deck here: the deck does not sink, and the road must be level where the deck starts
-          if (prev) prev.cap = 0; prev = null; continue;
-        }
-        const m = node(x, z);
-        if ([-32, -24, -16, -8, 8, 16, 24, 32].some(o => deckY(x + e.dx * o, z + e.dz * o, e.line) > 0)) m.cap = 0;   // next to the foot of this road's own deck: stay level
-        if (!prev && q > 0) m.cap = 0;
-        if (prev && prev !== m) { const l = Math.hypot(m.x - prev.x, m.z - prev.z); prev.links.push([m, l, e]); m.links.push([prev, l, e]); }
-        prev = m;
-      }
-    }
-  }
-  // roads that run into each other without a shared point (slant junctions, roads side by side) are tied together too, so no step can form
-  const grid = new Map(), G = 32;
-  for (const n of nodes.values()) {
-    if (!n.links.length) continue;
-    n.hw = Math.max(...n.links.map(l => half(l[2].info))); n.e = n.links[0][2];
-    const i = Math.floor(n.x / G), j = Math.floor(n.z / G);
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const m of grid.get((i + a) + ',' + (j + b)) || []) {
-      if (m.e.line === n.e.line) continue;   // one road is already joined along its length
-      const l = Math.hypot(m.x - n.x, m.z - n.z); if (l > Math.max(m.hw, n.hw) + 4) continue;
-      n.links.push([m, l, m.e]); m.links.push([n, l, n.e]); (n.tie || (n.tie = new Set())).add(m); (m.tie || (m.tie = new Set())).add(n);
-    }
-    const k = i + ',' + j; let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(n);
-  }
-  // 2. what must stay at ground level: rivers, the tram rails, the original city
-  for (const n of nodes.values()) {
-    const q = D.riverQuery(n.x, n.z);
-    if ((q && q.sd < 24) || D.tramDist(n.x, n.z) < 30 || (Math.abs(n.x) < D.OLD_HALF + 60 && Math.abs(n.z) < D.OLD_HALF + 60)) n.cap = 0;
-  }
-  // 3. how deep each road must be under a deck so that a bus fits
-  for (const n of nodes.values()) {
-    let done = null;
-    for (const [m, , e] of n.links) {
-      if ((m.e !== n.e && m.e === e) || e === done) continue;   // a tie to a neighbouring road, or this road again
-      done = e;
-      for (const k of [-1, 0, 1]) {
-        const x = n.x - e.dz * k * e.info.hw, z = n.z + e.dx * k * e.info.hw;
-        for (const d of D.decksAt(x, z) || []) if (d.sp.kind === 'flyover' && d.sp.line !== e.line && d.y > 0.4) n.want = Math.max(n.want, NEED - d.y);
-      }
-    }
-    if (n.want > 0) STATS.sources++;
-  }
-  // 4. spread: depth allowed by the level places (min heap), then depth wanted by the underpasses (max heap)
-  const lo = heap((a, b) => a < b);
-  for (const n of nodes.values()) if (n.cap === 0) lo.push([0, n]);
-  while (lo.size) { const [c, n] = lo.pop(); if (c > n.cap) continue; for (const [m, l] of n.links) { const v = c + UP.SLOPE * l; if (v < m.cap && v < 40) { m.cap = v; lo.push([v, m]); } } }
-  const hi = heap((a, b) => a > b), reach = new Map();
-  for (const n of nodes.values()) if (n.want > 0) { reach.set(n, n.want); hi.push([n.want, n]); }
-  while (hi.size) { const [v, n] = hi.pop(); if (v < reach.get(n)) continue; for (const [m, l] of n.links) { const w = v - UP.SLOPE * l; if (w > 0 && w > (reach.get(m) || 0)) { reach.set(m, w); hi.push([w, m]); } } }
-  for (const [n, v] of reach) { n.depth = Math.min(v, n.cap); if (n.want > 0 && n.depth < n.want - 1) STATS.short++; }
-  // 5. the sunk stretches, bucketed for quick look-up
-  // sunk stretches first; level ones are only kept where they lie beside a sunk one (that is what eases the depth to zero next to them)
-  const level = [];
-  const bucket = (s, create) => {
-    const r = s.hw + UP.BANK + 2;
-    for (let i = Math.floor((Math.min(s.ax, s.bx) - r) / CELL); i <= Math.floor((Math.max(s.ax, s.bx) + r) / CELL); i++) for (let j = Math.floor((Math.min(s.az, s.bz) - r) / CELL); j <= Math.floor((Math.max(s.az, s.bz) + r) / CELL); j++) {
-      const k = i * 4096 + j; let c = cells.get(k); if (!c) { if (!create) continue; cells.set(k, c = []); } c.push(s);
-    }
-  };
-  let id = 0; for (const n of nodes.values()) n.id = id++;
-  for (const a of nodes.values()) for (const [b, l, e] of a.links) {
-    if (b.id <= a.id || a.tie?.has(b)) continue;
-    const s = { ax: a.x, az: a.z, bx: b.x, bz: b.z, da: a.depth, db: b.depth, len: l, hw: half(e.info) };
-    if (s.da < 0.05 && s.db < 0.05) { level.push(s); continue; }
-    segments.push(s); STATS.sunk += l; STATS.maxDepth = Math.max(STATS.maxDepth, s.da, s.db); bucket(s, true);
-  }
-  for (const s of level) bucket(s, false);
-  nodes.clear();
+  segments = unpack(SUNK);
+  for (const s of segments) bucket(s, true);
+  for (const s of unpack(LEVEL)) bucket(s, false);
 }
 // depth of the ground below y = 0 at (x, z); wider = extra width (terrain is cut a little wider than the road)
 export function depthAt(x, z, wider = 0) {
@@ -168,7 +71,9 @@ export function sinkMesh(mb) {
 // retaining walls with a low parapet along both sides of every sunk stretch, open where another road joins
 export function walls(mb, cx, cz) {
   const WALL = [0.55, 0.56, 0.57], CAP = [0.8, 0.8, 0.78];
-  for (const s of segmentsInChunk(cx, cz)) {
+  const pieces = segmentsInChunk(cx, cz).flatMap(s => { const n = Math.max(1, Math.ceil(s.len / 8)), f = q => ({ x: s.ax + (s.bx - s.ax) * q / n, z: s.az + (s.bz - s.az) * q / n, d: s.da + (s.db - s.da) * q / n });
+    return Array.from({ length: n }, (_, q) => { const a = f(q), b = f(q + 1); return { ax: a.x, az: a.z, bx: b.x, bz: b.z, da: a.d, db: b.d, len: s.len / n, hw: s.hw }; }); });
+  for (const s of pieces) {
     if (Math.max(s.da, s.db) < 0.6) continue;
     const ux = (s.bx - s.ax) / s.len, uz = (s.bz - s.az) / s.len;
     for (const sd of [-1, 1]) {

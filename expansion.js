@@ -282,7 +282,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     let net = null;
     if (EXP.chunkMode(cx, cz) === 'tram') { job(() => buildTram(st, null)); job(() => finish(st, entry, group)); return; }
     job(() => terrain(st, entry));
-    job(() => { net = D.network(cx, cz); buildRoads(st, net); });
+    job(() => { net = D.network(cx, cz); const from = st.S.p.length; buildRoads(st, net); st.roadSolids = [from, st.S.p.length]; });
     job(() => boundaryRoads(st));
     job(() => spans(st, entry));
     job(() => rivers(st, entry));
@@ -487,6 +487,8 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   function sinkChunk(st) {
     for (const mb of [st.A, st.P, st.G, st.GL]) U.sinkMesh(mb);
     for (const recs of [...Object.values(st.inst).flatMap(v => Array.isArray(v) ? (Array.isArray(v[0]) ? v : [v]) : Object.values(v))]) for (const r of recs) if (r.y !== undefined) r.y -= U.depthAt(r.x, r.z);
+    const [from, to] = st.roadSolids || [0, 0], P = st.S.p;   // bus shelters and other solid street furniture go down with their road
+    for (let i = from; i < to; i += 3) P[i + 1] -= U.depthAt(P[i], P[i + 2]);
     U.walls(st.S, st.cx, st.cz);
   }
 
