@@ -1,4 +1,5 @@
 // This Is Lagos - EXPANSION road builder: everything on and beside the road for one chunk.
+import { depthAt } from './underpass.js';
 import * as D from './expansion-data.js';
 import { SIGN_CELLS } from './expansion-gfx.js';
 
@@ -41,6 +42,7 @@ export function shelterStops(s) {   // where the shelter pairs of a road segment
           const x = s.ax + s.dx * (a + e) + nx * sd * o, zz = s.az + s.dz * (a + e) + nz * sd * o;
           if (D.onRoad(x, zz, 2, s.line)) return false;                                   // never on another road
           if (D.tramDist(x, zz) < D.TRAM.HALF + 14) return false;                         // never on the tram corridor
+          if (depthAt(x, zz, 4) > 0.3) return false;                                        // no shelter on an underpass slope
           if (D.decksAt(x, zz)) return false;                                              // never under a flyover / bridge deck
         }
         return true;

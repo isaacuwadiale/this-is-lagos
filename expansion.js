@@ -2,6 +2,7 @@
 // Streams exactly like the old city: a chunk is built only when you are near it and freed when you leave. Nothing is downloaded, nothing is kept for the whole map.
 import * as THREE from 'three';
 import * as D from './expansion-data.js';
+import * as U from './underpass.js';   // roads sunk under flyovers so that buses fit
 import { keepVisible, keepVisibleLat, mipmapped } from './render-fixes.js';   // anti-flicker (thin paint / poles / sign textures)
 import { MB, rgb, tint, makeFacadeTextures, makeWaterTexture, makeSignAtlas, signCellGeo, SIGN_CELLS, nameTexture, boxBase, makeTreeGeos, FACADE_COUNT } from './expansion-gfx.js';
 import { buildRoads, signals as ringSignals, ASPH, WHITE, YEL } from './expansion-roads.js';
@@ -17,6 +18,7 @@ const RED_ON = new THREE.Color(0xff2a1a).toArray(), RED_OFF = new THREE.Color(0x
 export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, usedNames = [], oldRoadLive = () => false, oldRoadSpacing = 210, oldRoadHalf = 24 }) {
   D.OLDROAD.live = oldRoadLive; D.OLDROAD.spacing = oldRoadSpacing; D.OLDROAD.half = oldRoadHalf;   // tram crossings of the old avenue grid
   D.initExpansion(usedNames);
+  U.buildUnderpasses();
   const EXP = { WORLD_HALF: D.WORLD_HALF, stats: D.STATS };
 
   // ------------------------------------------------------------ shared materials / geometry (created once)
@@ -285,7 +287,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     job(() => spans(st, entry));
     job(() => rivers(st, entry));
     job(() => buildTram(st, net));
-    job(() => { for (const ln of D.lanesInChunk(cx, cz)) serviceLane(st, ln); });
+    job(() => { for (const ln of D.lanesInChunk(cx, cz)) if (!ln.pts.some((p, i) => { const q = ln.pts[(i + 1) % ln.pts.length]; return [0, 0.25, 0.5, 0.75].some(k => U.depthAt(p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k) > 0.5); })) serviceLane(st, ln); });
     job(() => { for (const lot of D.lotsInChunk(cx, cz)) emitLot(st, lot); });
     job(() => finish(st, entry, group));
   };
@@ -295,7 +297,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   function terrain(st, entry) {
     const { cx, cz } = st, x0 = cx * CS, z0 = cz * CS;
     const carved = !!(D.riverBucket(cx, cz));
-    const N = carved ? 30 : 6, step = CS / N, G = st.G;
+    const sunk = U.chunkSunk(cx, cz), N = sunk ? 60 : carved ? 30 : 6, step = CS / N, G = st.G;
     const verts = [], cols = [], idx = [];
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
       const x = x0 + i * step, z = z0 + j * step; let y = -0.2, c;
@@ -314,6 +316,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
           if (q.sd < 2) c = [mud[0], mud[1], mud[2]];
         }
       }
+      if (sunk) y -= U.depthAt(x, z, U.UP.BANK);
       verts.push(x, y, z); cols.push(c[0], c[1], c[2]);
     }
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -373,7 +376,8 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       const nx = -sp.dz, nz = sp.dx, outer = sp.hwid - 2, info = sp.info;
       const P = (s, o) => [sp.px + sp.dx * s + nx * o, sp.pz + sp.dz * s + nz * o];
       const overWater = (s) => { const [x, z] = P(s, 0), q = D.riverQuery(x, z); return !!q && q.sd < 12; };
-      const hollow = (s, y) => sp.kind === 'flyover' ? y >= (sp.solid || 11.2) : overWater(s);
+      const sunkAt = s => Math.max(...[-outer, -outer / 2, 0, outer / 2, outer].map(o => U.depthAt(...P(s, o), 2)));
+      const hollow = (s, y) => sp.kind === 'flyover' ? y >= (sp.solid || 11.2) || (y > 0.4 && sunkAt(s) > 0.5) : overWater(s);
       const ss = []; for (let s = 0; s <= sp.len + 0.01; s += 10) ss.push(Math.min(s, sp.len)); if (ss[ss.length - 1] < sp.len) ss.push(sp.len);
       for (let q = 0; q < ss.length - 1; q++) {
         const a = ss[q], b = ss[q + 1], ya = D.spanProfile(sp, a), yb = D.spanProfile(sp, b), hl = hollow((a + b) / 2, (ya + yb) / 2);
@@ -392,7 +396,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         const y = D.spanProfile(sp, s); if (!hollow(s, y)) continue;
         for (const sd of [-1, 1]) {
           const [x, z] = P(s, sd * info.hw * 0.55); if (sp.kind === 'flyover' && roadNear(x, z, sp.line, 6)) continue;
-          const bed = overWater(s) ? -2.7 : -0.2;
+          const bed = overWater(s) ? -2.7 : -0.2 - U.depthAt(x, z);
           S.box(x - 2.4, x + 2.4, bed, y - 2.8, z - 2.4, z + 2.4, CONC);
           colliders.push({ minX: x - 2.5, maxX: x + 2.5, minZ: z - 2.5, maxZ: z + 2.5, pillar: 1 });
         }
@@ -403,13 +407,13 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
           const [x, z] = P(s, 0);
           // the two posts stand beside the carriageway; if a crossing road runs there they step outward until both are clear of every road
           let po = outer + 2; for (let t = 0; t < 34; t++) { const a1 = P(s, po), b1 = P(s, -po); if (!D.onRoad(a1[0], a1[1], 6) && !D.onRoad(b1[0], b1[1], 6)) break; po += 3; }
-          for (const sd of [-1, 1]) { const [px2, pz2] = P(s, sd * po); inst.pole.push({ x: px2, y: 0, z: pz2, sx: 1.3, sy: 21, sz: 1.3 }); colliders.push({ minX: px2 - 1, maxX: px2 + 1, minZ: pz2 - 1, maxZ: pz2 + 1 }); }
+          for (const sd of [-1, 1]) { const [px2, pz2] = P(s, sd * po); inst.pole.push({ x: px2, y: 0, z: pz2, sx: 1.3, sy: 26, sz: 1.3 }); colliders.push({ minX: px2 - 1, maxX: px2 + 1, minZ: pz2 - 1, maxZ: pz2 + 1 }); }
           const bry = Math.atan2(-nz, nx);
-          inst.beam.push({ x, y: 20, z, ry: bry, sx: po * 2, sy: 1.2, sz: 1.2 });
-          st.boards.push({ text: name + '  \u2192 Flyover', kind: 'hwy', x, y: 14.5, z, ry: Math.atan2(face * sp.dx, face * sp.dz), w: 40, h: 7.5 });
+          inst.beam.push({ x, y: 25, z, ry: bry, sx: po * 2, sy: 1.2, sz: 1.2 });
+          st.boards.push({ text: name + '  \u2192 Flyover', kind: 'hwy', x, y: 19.5, z, ry: Math.atan2(face * sp.dx, face * sp.dz), w: 40, h: 7.5 });
           // the board hangs from the beam on four steel hanger rods (rod bottom overlaps the board's top frame, rod top overlaps the beam)
-          for (const o of [-17, -6, 6, 17]) { const [hx, hz] = P(s, o); inst.hanger.push({ x: hx, y: 17.9, z: hz, ry: bry, sx: 0.45, sy: 2.4, sz: 0.45 }); }
-          for (const o of [-20, 20]) { const [hx, hz] = P(s, o); inst.hanger.push({ x: hx, y: 10.45, z: hz, ry: bry, sx: 0.5, sy: 0.5, sz: 0.5 }); }   // lower corner clips
+          for (const o of [-17, -6, 6, 17]) { const [hx, hz] = P(s, o); inst.hanger.push({ x: hx, y: 22.9, z: hz, ry: bry, sx: 0.45, sy: 2.4, sz: 0.45 }); }
+          for (const o of [-20, 20]) { const [hx, hz] = P(s, o); inst.hanger.push({ x: hx, y: 15.45, z: hz, ry: bry, sx: 0.5, sy: 0.5, sz: 0.5 }); }   // lower corner clips
         }
       }
     }
@@ -479,10 +483,18 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     for (const a of [I.tree, I.palm, I.palmOld0, I.palmOld1, I.bush, ...I.flower, ...I.bloom]) if (a && a.length) strip(a);
   }
 
+  // lower everything that stands on a sunk road (surfaces, paint, shelters, poles, signs), then build the retaining walls
+  function sinkChunk(st) {
+    for (const mb of [st.A, st.P, st.G, st.GL]) U.sinkMesh(mb);
+    for (const recs of [...Object.values(st.inst).flatMap(v => Array.isArray(v) ? (Array.isArray(v[0]) ? v : [v]) : Object.values(v))]) for (const r of recs) if (r.y !== undefined) r.y -= U.depthAt(r.x, r.z);
+    U.walls(st.S, st.cx, st.cz);
+  }
+
   function finish(st, entry, group) {
     keepOffRoad(st);
     clearTramLine(st);
     lowerTreesUnderDecks(st);
+    if (U.chunkSunk(st.cx, st.cz)) sinkChunk(st);
     const add = (mb, mat) => { const m = mb.mesh(mat); if (m) { group.add(m); entry.disposables.push(m.userData.geo); } };
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
@@ -495,7 +507,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     for (const [cell, recs] of Object.entries(I.sign)) {
       if (!recs.length) continue;
       inst(signGeos[cell], signMat, recs, group);
-      inst(BOXB, poleMat, recs.map(r => ({ x: r.x, y: 0, z: r.z, sx: 0.5, sy: r.y - 3, sz: 0.5 })), group);
+      inst(BOXB, poleMat, recs.map(r => { const d = U.depthAt(r.x, r.z); return { x: r.x, y: -d, z: r.z, sx: 0.5, sy: r.y + d - 3, sz: 0.5 }; }), group);   // foot of the post on the sunk ground too
     }
     if (palmGeos) { inst(palmGeos[0], treeMat, I.palmOld0, group, true); inst(palmGeos[1], treeMat, I.palmOld1, group, true); }
     inst(busPoleGeo, busPoleMat, I.busPole, group); inst(busDiscGeo, busDiscMat, I.busDisc, group); inst(boardGeo, busFaceMat, I.busFace, group); inst(planeXZ, busMarkMat, I.busMark, group);
@@ -556,9 +568,9 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
 
   // ------------------------------------------------------------ height, collision
   EXP.heightAt = (x, z, curY) => {
-    const dk = D.decksAt(x, z); if (!dk) return 0;
+    const floor = 0 - U.depthAt(x, z), dk = D.decksAt(x, z); if (!dk) return floor;
     let best = null, bd = 1e9; for (const d of dk) { const df = Math.abs(d.y - curY); if (df < bd) { bd = df; best = d; } }
-    return best && bd < 3.4 ? best.y : 0;
+    return best && bd < 3.4 ? best.y : floor;
   };
   function boxesNear(x, z, rad, fn) {
     for (let cx = Math.floor((x - rad) / CS); cx <= Math.floor((x + rad) / CS); cx++) for (let cz = Math.floor((z - rad) / CS); cz <= Math.floor((z + rad) / CS); cz++) {
@@ -569,12 +581,15 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   function pointPen(x, z, y) {
     let pen = -Infinity;
     if (Math.abs(x) > D.WORLD_HALF - 30 || Math.abs(z) > D.WORLD_HALF - 30) pen = Math.max(pen, Math.max(Math.abs(x), Math.abs(z)) - (D.WORLD_HALF - 30));
-    const dk = D.decksAt(x, z);
+    const dk = D.decksAt(x, z), dip = U.depthAt(x, z);
     if (y < 2.2) {
+      // underpass walls: no driving off the top of one, and none through it from below
+      if (-dip < y - 2.5) pen = Math.max(pen, y + dip - 2.5);
+      if (y < -2 && -dip > y + CLIMB_RISE) pen = Math.max(pen, -dip - y - CLIMB_RISE);
       const sea = D.seaDepth(x, z); if (sea > 0) pen = Math.max(pen, sea);
       const q = D.riverQuery(x, z), onDeck = !!dk && dk.some(d => d.y >= 1.5 && Math.abs(d.y - y) < 3.4 && Math.abs(d.o) < d.sp.hwid - 3);   // a probe already over the carriageway of a bridge is not in the river
       if (q && q.sd < D.RIVER_BLOCK && !onDeck) pen = Math.max(pen, D.RIVER_BLOCK - q.sd);
-      if (dk) for (const d of dk) if (d.y - y > CLIMB_RISE && d.y <= (d.sp.solid || 11.2)) pen = Math.max(pen, d.y - y - 0.5);     // embankment of a ramp: solid at ground level (a car's probes reach ~8 units ahead, so a gentle ramp must read as 'climbable', not as a wall)
+      if (dk && dip < 0.5) for (const d of dk) if (d.y - y > CLIMB_RISE && d.y <= (d.sp.solid || 11.2)) pen = Math.max(pen, d.y - y - 0.5);     // embankment of a ramp: solid at ground level (a car's probes reach ~8 units ahead, so a gentle ramp must read as 'climbable', not as a wall)
     } else if (dk) {
       let on = null, bd = 1e9; for (const d of dk) { const df = Math.abs(d.y - y); if (df < bd) { bd = df; on = d; } }
       if (on && bd < 3.4) { const edge = on.sp.hwid - 2.8; if (Math.abs(on.o) > edge) pen = Math.max(pen, Math.abs(on.o) - edge); }
