@@ -553,6 +553,14 @@ export function initExpansion(usedNames, seed = 4242) {
       if (r && r[0] > -0.02 && r[0] < 1.02 && r[1] > -0.02 && r[1] < 1.02) cut.add(e.key);
     }
   }
+  // HEADROOM: raise the flyover decks only. No flyover or bridge is moved, lengthened or removed (bus routes use them).
+  // Target 19 (16.2 under the deck, the bus is 13.8). A flyover with short ramps rises only as far as they stay drivable (peak slope about 0.16).
+  for (const sp of SPANS) {
+    if (sp.kind !== 'flyover') continue;
+    const h = Math.max(sp.h, Math.min(19, 0.105 * Math.min(sp.rl0 || sp.rl, sp.rl1 || sp.rl)));
+    if (sp.solid) sp.solid = Math.min(SOLID_MAX, 0.62 * h);
+    sp.h = h;
+  }
   STATS.cutEdges = cut.size;
 }
 
