@@ -5517,9 +5517,21 @@ function drawCabMap(c, W, H, p) {
   }
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
-function busDeckY(x, z, yaw) {
+const busThrough = new WeakMap();
+function goesThrough(route, sp) {
+  let m = busThrough.get(route); if (!m) busThrough.set(route, m = new Map());
+  let ok = m.get(sp.id); if (ok !== undefined) return ok;
+  ok = false; let lo = 1e9, hi = -1e9; const n = route.N, a = (sp.g0 || 0) + 30, b = sp.len - (sp.g1 || 0) - 30, w = (sp.info?.hw ?? 12) + 2;
+  for (let k = 0; k < n * 2 && !ok; k++) {
+    const rx = route.X[k % n] - sp.px, rz = route.Z[k % n] - sp.pz, s = rx * sp.dx + rz * sp.dz;
+    if (s < 0 || s > sp.len || Math.abs(rz * sp.dx - rx * sp.dz) > w) { lo = 1e9; hi = -1e9; continue; }
+    lo = Math.min(lo, s); hi = Math.max(hi, s); ok = lo <= a && hi >= b;
+  }
+  m.set(sp.id, ok); return ok;
+}
+function busDeckY(x, z, yaw, route) {
   let h = 0; const sn = Math.sin(yaw), cs = Math.cos(yaw);
-  for (const d of EXPD.decksAt(x, z) || []) if (!d.sp.tram && Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.99 && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 2 && d.y > h) h = d.y;
+  for (const d of EXPD.decksAt(x, z) || []) if (!d.sp.tram && Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.99 && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 2 && d.y > h && (!route || goesThrough(route, d.sp))) h = d.y;
   return h || 0 - UNDER.depthAt(x, z);
 }
 function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars - at the bus's own height (a car parked under a bridge is no obstacle on the bridge)
@@ -5544,7 +5556,7 @@ const busSystem = createBusSystem({
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
-  deckY: (x, z, yaw) => busDeckY(x, z, yaw),   // only the bridge on its own road
+  deckY: (x, z, yaw, route) => busDeckY(x, z, yaw, route),   // only the bridge on its own road
   onRouteReady: () => { brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
