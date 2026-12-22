@@ -373,12 +373,12 @@ export function addShelters(registry, list) { for (const e of list) { let a = re
 
 // ---------------------------------------------------------------- planning helpers used by the offline network planner and by the game
 export { combCycle, buildLoop, prepare, simulate, lightInfo, MAX_V, MIN_V, HOLD_BACK, BUS_LEN_HALF };
-function halve(a, Type) { const o = new Type(Math.ceil(a.length / 2)); for (let k = 0; k < o.length; k++) o[k] = a[k * 2]; return o; }
+export function quarter(a, Type) { const o = new Type(Math.ceil(a.length / 4)); for (let k = 0; k < o.length; k++) o[k] = a[k * 4]; return o; }
 function packRoute(spec, P, r, cyc, vc, h0, tm = 0) {
   const us = P.turns.filter(t => t.turn === 'U').map(t => t.rE).sort((a, b) => a - b);
   const farStop = us.length ? P.stops.reduce((bi, st, i) => st.rel < us[0] && (bi < 0 || st.rel > P.stops[bi].rel) ? i : bi, -1) : -1;
-  return { dt: DT * 2, arr: r.arr, termHold: tm, turnRel: us.length ? us[0] : null, farStop, id: spec.id, name: spec.name, color: spec.color, fleet: spec.fleet, phase: spec.phase || 0, T: spec.fleet * HEADWAY, L: P.L, X: P.rs.X, Z: P.rs.Z, N: P.rs.N, ds: P.rs.ds, s0: P.s0,
-    stops: P.stops, holds: P.holds, turns: P.turns, passes: P.passes, ind: P.ind, S: halve(r.S, Float32Array), V: halve(r.V, Float32Array), F: halve(r.F, Uint8Array), D: halve(r.D, Float32Array), vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
+  return { dt: DT * 4, arr: r.arr, termHold: tm, turnRel: us.length ? us[0] : null, farStop, id: spec.id, name: spec.name, color: spec.color, fleet: spec.fleet, phase: spec.phase || 0, T: spec.fleet * HEADWAY, L: P.L, X: P.rs.X, Z: P.rs.Z, N: P.rs.N, ds: P.rs.ds, s0: P.s0,
+    stops: P.stops, holds: P.holds, turns: P.turns, passes: P.passes, ind: P.ind, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), vc, extraHold: h0, layover: r.layover, cycle: cyc, edges: cyc.length };
 }
 // Fit one loop into fleet x 4 minutes: slowest cruise speed that finishes in time, then tiny extra holds to use up the spare seconds.
 export function fitRoute(spec, env, cyc, P) {
@@ -483,12 +483,13 @@ export function routeFromData(spec, env) {
 }
 
 // ---------------------------------------------------------------- reading the timetable
-export function stateAt(route, m, now) {   // bus number m of the route at absolute time `now` (seconds)
+export function stateAt(route, m, now, o = {}) {   // bus number m of the route at absolute time `now` (seconds)
   const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
   let a = route.S[i], b = route.S[i2]; if (b < a - route.L / 2) b += route.L;           // wrapped past the end of the loop
   const s = (a + (b - a) * u) % route.L;
   const v0 = route.V[i], v1 = route.V[i2];
-  return { s, v: v0 + (v1 - v0) * u, accel: (v1 - v0) / dt, flag: route.F[i], dwell: route.D[i] + u * dt, tau };
+  o.s = s; o.v = v0 + (v1 - v0) * u; o.accel = (v1 - v0) / dt; o.flag = route.F[i]; o.dwell = route.D[i] + u * dt; o.tau = tau;
+  return o;
 }
 export function pointAt(route, sRel, out) {   // position on the loop; sRel counts from the first stop
   const N = route.N, sp = (((sRel + route.s0) % route.L) + route.L) % route.L, f = sp / route.ds, i = Math.floor(f) % N, u = f - Math.floor(f), j = (i + 1) % N;

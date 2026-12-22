@@ -5545,7 +5545,7 @@ const busSystem = createBusSystem({
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
   deckY: (x, z, yaw) => busDeckY(x, z, yaw),   // only the bridge on its own road
-  onRouteReady: () => { brtNoticeSoon(); brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
+  onRouteReady: () => { brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
 const newCityBusCtx = {
@@ -5569,7 +5569,7 @@ const newCityBusCtx = {
   },
   streetAt: (x, z) => streetAtPoint(x, z),
   onAdded: () => brtBuildLegend(),
-  onDone: () => { brtBuildLegend(); showBrtNotice(30); }
+  onDone: () => { brtBuildLegend(); brtNoticeSoon(); }
 };
 // ============================================================================
 // RIDING A BUS: board at a stop while the doors are open, walk about inside, get off at the next stop.

@@ -490,7 +490,9 @@ export function createBusSystem(ctx) {
     route.paint2 = spec.color2 === spec.color ? route.paint : new THREE.MeshStandardMaterial({ color: spec.color2, roughness: 0.4, metalness: 0.2 });
     route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
     route.ends = route.ends || (ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End']);            // street of the first stop / street of the last stop before the loop closes
-    route.boards = route.ends.map(street => boardTexture(route.id, street));
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let k = 0; k < route.N; k++) { const x = route.X[k], z = route.Z[k]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    route.bounds = [x0, x1, z0, z1];
     routes.set(route.id, route);
   }
 
@@ -525,8 +527,16 @@ export function createBusSystem(ctx) {
   }
   const smooth = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
   const doorFraction = st => (st.flag === 1 && st.v < 0.5 && st.dwell < DWELL) ? smooth((st.dwell - 0.3) / 0.6) * (1 - smooth((st.dwell - 4.2) / 0.6)) : 0;
-  const poseTmp = {};
+  const poseTmp = {}, scanSt = {};
 
+  const boardCache = new Map(), BOARD_MAX = maxActive;                   // destination boards exist only for routes that are on screen
+  function boardsOf(route) {
+    let t = boardCache.get(route);
+    if (t) boardCache.delete(route); else t = route.ends.map(street => boardTexture(route.id, street));
+    boardCache.set(route, t);
+    for (const [r, old] of boardCache) { if (boardCache.size <= BOARD_MAX) break; for (const x of old) x.dispose(); boardCache.delete(r); }
+    return t;
+  }
   function acquire() {
     let b = pool.pop();
     if (!b) { b = makeBusObject(BUS_SCALE); group.add(b.root); }
@@ -540,8 +550,10 @@ export function createBusSystem(ctx) {
     if (!routes.size) return;
     const t = now(), dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; const px = player.position.x, pz = player.position.z, cand = [];
     for (const route of routes.values()) {
+      const bb = route.bounds;
+      if (px < bb[0] - showDist || px > bb[1] + showDist || pz < bb[2] - showDist || pz > bb[3] + showDist) continue;
       for (let m = 0; m < route.fleet; m++) {
-        const dy0 = dyns.get(dk(route, m)), st = stateAt(route, m, dy0 ? t - dy0.delay : t); pointAt(route, st.s, tmpP);
+        const dy0 = dyns.get(dk(route, m)), st = stateAt(route, m, dy0 ? t - dy0.delay : t, scanSt); pointAt(route, st.s, tmpP);
         const dx = tmpP.x - px, dz = tmpP.z - pz, d2 = dx * dx + dz * dz;
         if (d2 < showDist * showDist) cand.push({ route, m, d2 });
       }
@@ -585,7 +597,7 @@ export function createBusSystem(ctx) {
         const scr = isRider ? cabMap.mat : PS.cab.idle; if (b.cab.screen.material !== scr) b.cab.screen.material = scr;
         if (isRider && t >= cabMap.at && ctx.drawCabMap) { cabMap.at = t + 0.05; ctx.drawCabMap(cabMap.c, cabMap.cv.width, cabMap.cv.height, { x: o.x, z: o.z, yaw: o.yaw, kmh: v * 1.125, routeId: c.route.id, m: c.m }); cabMap.t.needsUpdate = true; }
       }
-      const outbound = c.route.turnRel === null || c.route.turnRel === undefined || o.s < c.route.turnRel, tex = c.route.boards[outbound ? boardIdx : 1 - boardIdx];
+      const outbound = c.route.turnRel === null || c.route.turnRel === undefined || o.s < c.route.turnRel, tex = boardsOf(c.route)[outbound ? boardIdx : 1 - boardIdx];
       if (b.signMat.map !== tex) { b.signMat.map = tex; b.signMat.needsUpdate = true; }
       const f = doorFraction(st);
       if (Math.abs(f - b.doorOpen) > 0.002) { b.doorOpen = f; for (const d of b.doors) d.m.position.z = d.zc + d.sg * (0.37 + f * 0.62); }

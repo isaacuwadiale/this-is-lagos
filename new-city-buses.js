@@ -2,7 +2,7 @@
 import { COVER } from './new-city-lines-data.js';
 import * as D from './expansion-data.js';
 import { shelterStops, approachLight } from './expansion-roads.js';
-import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF } from './bus-planner.js';
+import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF, quarter } from './bus-planner.js';
 
 // end points [x1, z1, x2, z2] (both in the new city), colour name, colour
 const LINES = [
@@ -249,11 +249,13 @@ export async function buildNewCityLines(bus, ctx) {
       for (let extra = 0; !route && extra < 4; extra++, fleet++) {
         const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, env, [], P, 150); if (!base) continue;
         base.env = env; base.lit = true;
-        const phases = [...Array(8).keys()].map(k => k * 30).map(p => [countClashes(stops, simulate(env, P, base.vc, base.T, p, false, base.h).arr || base.arr, p, registry), p]).sort((a, b) => a[0] - b[0]);
+        const phases = [];
+        for (let p = 0; p < 240; p += 30) { phases.push([countClashes(stops, simulate(env, P, base.vc, base.T, p, false, base.h).arr || base.arr, p, registry), p]); await wait(); }
+        phases.sort((a, b) => a[0] - b[0]);
         if (phases[0][0] <= 12) route = resolveFit(base, registry, phases[0][1]);
         if (!route) {   // no clash-free timing: run it at the best phase
           const p = phases[0][1], r = simulate(env, P, base.vc, base.T, p, true, base.h);
-          if (r.S) route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, S: r.S, V: r.V, F: r.F, D: r.D, arr: r.arr };
+          if (r.S) route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
         }
         await wait();
       }
