@@ -15,7 +15,6 @@ import { DEALER_SITES, lotsInChunk as expLots, cellsOf as expCells, isBuilt as e
 import * as XD from './expansion-data.js';   // new-city addresses + street index (same house-number rules as the old city)
 import { buildNewCityLines } from './new-city-buses.js';
 import * as EXPD from './expansion-data.js';
-import * as UNDER from './underpass.js';
 import { createWorldGraph } from './world-graph.js';   // one road graph for the whole map: old grid + feeders + perimeter ring + new city
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
 
@@ -5520,7 +5519,7 @@ function drawCabMap(c, W, H, p) {
 function busDeckY(x, z, yaw) {
   let h = 0; const sn = Math.sin(yaw), cs = Math.cos(yaw);
   for (const d of EXPD.decksAt(x, z) || []) if (!d.sp.tram && Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.99 && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 2 && d.y > h) h = d.y;
-  return h || 0 - UNDER.depthAt(x, z);
+  return h;
 }
 function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars - at the bus's own height (a car parked under a bridge is no obstacle on the bridge)
   const by = busDeckY(o.x, o.z, o.yaw), same = y => Math.abs((y || 0) - by) < 2.5;

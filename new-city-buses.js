@@ -6,9 +6,9 @@ import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addS
 
 // end points [x1, z1, x2, z2] (both in the new city), colour name, colour
 const LINES = [
-  [-15000, -840, 15000, -840, 'Green', 0x1e8e3e], [-15000, -3360, 15000, -3360, 'Light Green', 0x8bd66b],
+  [-15000, 0, 15000, 0, 'Green', 0x1e8e3e], [-15000, -3360, 15000, -3360, 'Light Green', 0x8bd66b],
   [-15000, 3360, 15000, 3360, 'Blue', 0x1a53c6], [0, -15000, -13440, 6720, 'Light Blue', 0x6ec6f5],
-  [3360, -15000, 13759, 6720, 'Very Dark Green', 0x0b3d20], [-3360, -15000, -10080, 10080, 'Navy', 0x0d1f5c],
+  [3360, -15000, 13440, 6720, 'Very Dark Green', 0x0b3d20], [-3360, -15000, -10080, 10080, 'Navy', 0x0d1f5c],
   [-15000, -10080, 15000, -10080, 'Teal', 0x0f8b8d], [-10080, -15000, -10080, 13440, 'Mint', 0x66e0b0],
   [10080, -15000, 10080, 13440, 'Sky Blue', 0x35a7ff], [-15000, -6720, 15000, -6720, 'Lime', 0xb5e61d],
   [-15000, -13440, 15000, -13440, 'Royal Blue', 0x4361ee], [-6720, -15000, -6720, 13440, 'Forest Green', 0x2d6a4f]
