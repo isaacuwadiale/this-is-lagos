@@ -257,7 +257,7 @@ function dialFace(max, step, minor, title, redFrom = 1e9) {  // one lit dial dra
     if (major) { c.font = 'bold 44px "Segoe UI", Arial, sans-serif'; c.fillStyle = red ? '#ffb0a4' : '#f4fdff'; c.fillText(String(Math.round(v)), cx + Math.sin(a) * (r - 66), cy - Math.cos(a) * (r - 66)); }
   }
   c.shadowBlur = 10; c.fillStyle = '#9eeeff'; c.font = 'bold 34px "Segoe UI", Arial, sans-serif'; c.fillText(title, cx, cy + 118);
-  const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.onUpdate = () => { t.onUpdate = null; t.image.width = t.image.height = 1; }; return t;
 }
 const SEAT_LIFT = 0.26;
 const SEAT_OFFSET = SEAT_LIFT - 0.18;                   // lower the cushion and driver together while keeping the seat pedestal on the floor
@@ -384,7 +384,7 @@ function boardTexture(number, street) {   // electronic board: black, white glow
   let size = 44; c.textAlign = 'left';
   do { c.font = `bold ${size}px system-ui, Arial, sans-serif`; size -= 2; } while (c.measureText(street).width > 372 && size > 18);
   c.fillText(street, 132, 50);
-  const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.onUpdate = () => { t.onUpdate = null; t.image.width = t.image.height = 1; }; return t;
 }
 
 function makeBusObject(scale) {

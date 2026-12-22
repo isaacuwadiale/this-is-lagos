@@ -59,6 +59,7 @@ updatePixelK(camera, renderer);
 
 let contextLost = false;
 renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); contextLost = true; });
+renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());   // freed pictures cannot be re-sent: reload
 renderer.domElement.addEventListener('webglcontextrestored', () => { contextLost = false; }); // three re-uploads resources itself
 
 scene.add(new THREE.HemisphereLight(0xe7fff0, 0x71856d, 2));
@@ -434,6 +435,9 @@ const DISTRICT_POLE_HEIGHT = BUS_SHELTER_HEIGHT * 1.5, DISTRICT_POLE_OFFSET = 27
 const districtPoleGeo = new THREE.CylinderGeometry(0.5, 0.7, DISTRICT_POLE_HEIGHT, 8);
 const districtPoleMat = mat(0x2b3640);
 
+// the page's own copy of a fixed picture is emptied once the graphics card has it (same size and quality on screen)
+function freeAfterUpload(t) { t.onUpdate = () => { t.onUpdate = null; t.image.width = t.image.height = 1; }; return t; }
+
 function makeCompactSignTexture(text, bgHex, subtext = '') {
   const cw = 256, ch = 64, cv = document.createElement('canvas');
   cv.width = cw; cv.height = ch;
@@ -446,7 +450,7 @@ function makeCompactSignTexture(text, bgHex, subtext = '') {
   if (subtext) { c.fillStyle = '#8fdcff'; c.font = 'bold 13px Arial, sans-serif'; c.fillText(subtext.toUpperCase(), cw / 2, ch * 0.75, cw - 20); }
   const tex = new THREE.CanvasTexture(cv);
   if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
-  return mipmapped(tex);   // mip-mapped: lettering no longer sparkles at a distance
+  return mipmapped(freeAfterUpload(tex));   // mip-mapped: lettering no longer sparkles at a distance
 }
 
 // ============================================================================
@@ -545,7 +549,7 @@ const hexRGB = hex => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 const cssHex = (hex, f = 1) => { const [r, g, b] = hexRGB(hex); return `rgb(${Math.min(255, r * f | 0)},${Math.min(255, g * f | 0)},${Math.min(255, b * f | 0)})`; };
 const cssMix = (a, b, t) => { const A = hexRGB(a), B = hexRGB(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; };
 function facadeTexture(cv) {
-  const t = new THREE.CanvasTexture(cv);
+  const t = freeAfterUpload(new THREE.CanvasTexture(cv));
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   const maxA = renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
   t.anisotropy = Math.min(IS_MOBILE ? 2 : 8, maxA);
@@ -983,7 +987,7 @@ const barRedMat = mat(0xc9362b, 0.7), barWhiteMat = mat(0xf0efe8, 0.7);
 // textures 256/128/64 px, item lists are built on demand and only a few are cached.
 const vegCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 function vegTexture(cv, repeat) {
-  const t = new THREE.CanvasTexture(cv), maxA = renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
+  const t = freeAfterUpload(new THREE.CanvasTexture(cv)), maxA = renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = Math.min(IS_MOBILE ? 2 : 4, maxA);
   if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace;
