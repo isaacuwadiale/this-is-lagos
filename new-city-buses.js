@@ -1,5 +1,5 @@
 // New-city bus lines. Same buses and timetable engine as the old city; only the road geometry differs.
-import { COVER } from './new-city-lines-data.js';
+import { COVER, LINE_PATHS } from './new-city-lines-data.js';
 import * as D from './expansion-data.js';
 import { shelterStops, approachLight } from './expansion-roads.js';
 import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF, quarter } from './bus-planner.js';
@@ -224,7 +224,7 @@ export async function buildNewCityLines(bus, ctx) {
   const ring = ctx.ringSignals ? ctx.ringSignals() : [], env = ctx.env || {};
   for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
-  const jobs = COVER.concat(LINES.map(l => ({ ends: l })));   // quick coverage lines first
+  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })));   // quick coverage lines first
   for (const [n, job] of jobs.entries()) {
     const [colorName, color] = colourFor(n);
     try {
