@@ -11,8 +11,7 @@ export const D = {
   LAT_PER_M: 0.24,       // lateral travel is coupled to forward wheel travel
   BRAKE: 2.8,            // controlled but decisive braking
   ACCEL: 0.55,           // smooth pull-away
-  CATCHUP: 1.18,         // modest recovery speed after a delay
-  FOLLOW_GAP: 120,
+  CATCHUP: 1.3,          // recovery speed after a delay
   CRAWL: 0.35,            // slow forward movement while steering out
   PASS: 0.52,             // careful speed while passing / returning
   CLEAR_AHEAD: 70,
@@ -102,7 +101,7 @@ export function stepDyn(d, dt, env) {
     d.wait = false;
     if (d.latGoal !== 0) {
       d.state = 'around';
-      rateT = d.lat < d.latGoal - 0.5 ? D.CRAWL : D.PASS;
+      rateT = d.lat >= d.latGoal - 0.5 ? D.CATCHUP : d.gapS > D.SLOW_DIST ? 1 : D.CRAWL;   // pull out, then pass at speed
       if (d.lat >= d.latGoal - 0.5 && env.laneClear()) {
         d.latGoal = 0;
         d.lane = 0;
@@ -111,10 +110,7 @@ export function stepDyn(d, dt, env) {
       }
     } else if (d.lat > 0.3) {
       d.state = 'ret';
-      rateT = D.PASS;
-    } else if (env.frontDelay != null && d.delay < env.frontDelay - D.FOLLOW_GAP) {
-      d.state = 'layby';
-      rateT = 0.6;
+      rateT = 1;
     } else if (d.delay > 0.02) {
       d.state = 'catchup';
       rateT = D.CATCHUP;

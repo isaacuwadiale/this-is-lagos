@@ -479,7 +479,18 @@ export function routeFromData(spec, env) {
 // The road decides the times: a bus drives, obeys the lights (a red light at a shelter is part of the timetable) and stands DWELL seconds at each stop.
 // There is no other waiting. Each line gets its own interval H, a whole part of a day (so the times are the same every day) and a multiple of the
 // light cycles on its roads (so every bus of the line meets the same lights). The bus runs a little faster or slower to make  fleet x H  exactly.
-const INTERVALS = { 30: [150, 180, 240, 270], 40: [160, 200, 240], 120: [120, 240] };
+// No fixed list of intervals: a line's interval comes from its own lap (road distance + lights). It is a multiple of the light step g
+// (every bus meets the same lights) and divides a day (the same clock times every day).
+export function lineInterval(lap, want, g) {
+  let best = null;
+  for (let fleet = Math.max(1, want - 1); fleet <= want + 2; fleet++) {
+    let H = g * Math.max(1, Math.ceil(lap / (fleet * g)));
+    while (86400 % H) H += g;
+    const T = fleet * H, cost = T - lap + 30 * Math.abs(fleet - want);   // least spare time first, then about the usual number of buses
+    if (!best || cost < best.cost) best = { H, fleet, T, cost };
+  }
+  return best;
+}
 const CRUISE = 40;
 const gcd = (a, b) => b ? gcd(b, a % b) : a;
 export function scheduleLine(env, P, id, registry, target = 0) { const g = scheduleSteps(env, P, id, registry, target); for (;;) { const r = g.next(); if (r.done) return r.value; } }
@@ -489,22 +500,15 @@ export function* scheduleSteps(env, P, id, registry, target = 0) {
   const lap = vc => simulate(env, P, vc, 1e5, base, false);
   const first = lap(CRUISE); if (!isFinite(first.L)) return null;
   const want = target || Math.max(1, Math.ceil(first.L / 240));           // about as many buses as before: more buses would crowd the road
-  let best = null;                                                        // the interval needing the least extra buses, then the smallest change of speed
-  for (const H of INTERVALS[g]) for (const fleet of [Math.floor(first.L / H), Math.ceil(first.L / H)]) {
-    if (fleet < 1) continue;
-    const T = fleet * H, spare = T - first.L; if (spare < 0) continue;             // the lights do not reward hurrying: always allow the whole lap
-    const cost = spare + 600 * Math.max(0, fleet / want - 1.1);
-    if (!best || cost < best.cost - 1e-9 || (cost < best.cost + 1e-9 && H > best.H)) best = { H, fleet, T, cost };
-  }
-  const { H, fleet, T } = best || { H: INTERVALS[g][0], fleet: Math.ceil(first.L / INTERVALS[g][0]), T: Math.ceil(first.L / INTERVALS[g][0]) * INTERVALS[g][0] };
+  const { H, fleet, T } = lineInterval(first.L, want, g);
   // the lap must end no later than T, and as close to it as possible. Lights make the lap time move in steps,
   // and hurrying or easing off between lights changes little, so normal running speed is kept.
   let vc = CRUISE, slow = Infinity, sv = CRUISE, got = first.L;
   const attempt = (v, from, w) => { const t = simulate(env, P, v, 1e5, base, false, 0, 0, null, from, w).L; if (t <= T && t > got) { got = t; vc = v; slow = from; sv = w; } return t <= T; };
-  const near = () => T - got <= 20;
+  const near = () => T - got <= 5;
   // the lights can swallow a small change of speed, so any time still spare is used by driving slowly over the last part of the lap:
   // search for where that slow part has to begin
-  for (const w of [14, 10]) {
+  for (const w of [30, 22, 14, 10]) {
     if (near()) break;
     const v = CRUISE; let lo = 0, hi = P.L;
     for (let it = 0; it < 7 && !near(); it++) { const from = (lo + hi) / 2; if (attempt(v, from, w)) hi = from; else lo = from; yield; }

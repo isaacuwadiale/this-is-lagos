@@ -680,7 +680,7 @@ export function createBusSystem(ctx) {
     const qWait = d ? d.busWait || 0 : 0, yWait = d ? d.yWait || 0 : 0;           // how long it has waited for a bus: a bus never waits for ever
     const hitKind = boxes => {                                                      // 0 free, 1 walker / car, 2 bus in the same lane (queue), 3 bus in a junction conflict
       for (const q of boxes) for (const e of others) {
-        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : e.ob.v < 15 ? 4 : 2;           // 4 = standing or slow (keeping time): go round it in the other lane
+        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : e.ob.v < Math.max(15, (st.vt || 0) - 6) ? 4 : 2;           // 4 = standing, or slower than this bus wants to go: overtake it in the other lane
       }
       return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
     };
@@ -708,13 +708,15 @@ export function createBusSystem(ctx) {
     const atJunction = route.holds.some(h => near(h.rel - 40, h.rel + h.clear)) || (route.turns || []).some(q => near(q.rE - 60, q.rE + 60));
     if (!d) { if (scan(0).gap >= D.SEE - 1) return; d = newDyn(selfUid()); d.busWait = 0; d.yWait = 0; dyns.set(id, d); }
     const sc = scan(d.latGoal);
+    // a LATE bus must not replay a wait that has no reason now: a timetabled red light that is green at this moment, or standing time beyond DWELL
+    if (d.delay > 0.3 && !d.hold && st.v < 0.5 && ((st.flag === 2 && red >= 99) || (st.flag === 1 && st.dwell >= DWELL) || st.flag === 3)) d.delay = Math.max(0, d.delay - dt * 8);
     d.busWait = sc.bus && !sc.yield && sc.gap < 14 ? (d.busWait || 0) + dt : (sc.bus ? d.busWait || 0 : Math.max(0, (d.busWait || 0) - dt * 0.5));
     d.yWait = sc.yield && sc.gap < 14 ? (d.yWait || 0) + dt : Math.max(0, (d.yWait || 0) - dt * 0.5);
     const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
     stepDyn(d, dt, {
       scan: lane => scan(lane), vt: st.vt || st.v, dwelling: st.flag === 1 || st.flag === 4 || atJunction || sc.light,
       rearClear: () => { const r = pathBoxes(route, o.s - HL_U - 10, o.s - HL_U, 0, HW_U + 0.3); return !hitKind(r); },
-      laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3); return !hitKind(l); },
+      laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + D.EARLY + 4, 0, HW_U + 0.3); return !hitKind(l); },
       frontDelay: front ? front.delay : null
     });
     if (isRest(d)) { dyns.delete(id); pendingClear.push([route.id, m, 0, 0, 100, 0, 0]); }
