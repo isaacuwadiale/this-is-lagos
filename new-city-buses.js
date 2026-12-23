@@ -23,6 +23,22 @@ function colourFor(i) {   // every line its own colour, right round the colour w
   return [['Dark ', '', 'Light '][i % 3] + hue + ' ' + (i + 1), (c(0) << 16) | (c(8) << 8) | c(4)];
 }
 const wait = () => new Promise(r => setTimeout(r, 15));
+// v63: the lines are worked out while you play, so the work is done in small slices: at most SLICE ms, then the game gets time to draw
+const SLICE = 6;
+let sliceFrom = 0;
+async function pace() { if (performance.now() - sliceFrom > SLICE) { await new Promise(r => setTimeout(r, 12)); sliceFrom = performance.now(); } }
+// where a traffic light stands depends only on the road, not on the line: work it out once per junction arm
+const LIGHT_AT = new WeakMap();
+const lightAt = (j, a) => { let g = LIGHT_AT.get(a); if (g === undefined) LIGHT_AT.set(a, g = approachLight(j, a)); return g; };
+// distance from (x, z) to a line's path, to decide which line to build next
+function pathDist(p, x, z) {
+  let best = Infinity;
+  for (let i = 1; i < p.length; i++) {
+    const [ax, az] = p[i - 1], dx = p[i][0] - ax, dz = p[i][1] - az, u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, (x - ax - dx * u) ** 2 + (z - az - dz * u) ** 2);
+  }
+  return best;
+}
 
 // ---------------------------------------------------------------- straight, direct paths
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -98,6 +114,18 @@ function roadHalfAt(ctx, cache, a, b) {   // half width of the road under the mi
 }
 function netAt(cache, i, j) { const k = 'n' + i + ',' + j; let n = cache.get(k); if (!n) cache.set(k, n = D.network(i, j)); return n; }
 
+// read the road map around a long path a few squares at a time, so no single step has to read all of it at once
+async function warm(road, cache) {
+  for (let i = 1; i < road.length; i++) {
+    const a = road[i - 1], b = road[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (D.CS / 2)) || 1;
+    for (let k = 0; k <= n; k++) {
+      const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n;
+      if (Math.max(Math.abs(x), Math.abs(z)) <= D.OLD_HALF) continue;
+      for (let p = -1; p <= 1; p++) for (let q = -1; q <= 1; q++) { netAt(cache, Math.floor(x / D.CS) + p, Math.floor(z / D.CS) + q); await pace(); }
+    }
+  }
+}
+
 // ---------------------------------------------------------------- the stop lines this line has to obey
 function lightsFor(ctx, rs, L, s0, cache, ring) {
   const { X, Z, N, ds } = rs, found = [], grid = new Map(), seen = new Set();
@@ -115,7 +143,7 @@ function lightsFor(ctx, rs, L, s0, cache, ring) {
   for (const j of junctions.concat(ring)) {
     const near = samplesNear(j.x, j.z); if (!near.length) continue;
     for (const a of j.arms) {
-      const g = approachLight(j, a); if (!g) continue;                       // no gantry on this approach = no light to obey
+      const g = lightAt(j, a); if (!g) continue;                       // no gantry on this approach = no light to obey
       const back = g.clear + HOLD_BACK - 3, hw = a.info.hw;
       for (const k of near) {
         const rx = X[k] - j.x, rz = Z[k] - j.z, t = rx * a.dx + rz * a.dz, o = -rx * a.dz + rz * a.dx;
@@ -224,18 +252,30 @@ export function stopsOnLoop({ rs: { X, Z, N, ds }, L }, list) {
 export async function buildNewCityLines(bus, ctx) {
   const cache = new Map();
   const ring = ctx.ringSignals ? ctx.ringSignals() : [], env = ctx.env || {};
-  let id = 500;
-  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })), EXTRA_PATHS.map(p => ({ p, extra: true })), MORE_PATHS.map(p => ({ p, extra: true })));   // quick coverage lines first
+  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })), EXTRA_PATHS.map(p => ({ p, extra: true })), MORE_PATHS.map(p => ({ p, extra: true })));
+  // every line's number is fixed before anything is built, so it is the same for every player whatever order the lines are built in
+  const todo = [];
+  let plain = 500, extra = 2000, done = 0;
   for (let [n, job] of jobs.entries()) {
     if (n in FIXED) { if (!FIXED[n]) continue; job = { ...job, p: FIXED[n] }; }
+    const e = job.ends;
+    todo.push({ n, job, id: job.extra ? extra++ : plain++, path: job.p || [[e[0], e[1]], [e[2], e[3]]] });
+  }
+  // nearest to the player first (measured again when the player has moved far)
+  let fromX = Infinity, fromZ = Infinity;
+  while (todo.length) {
+    const at = ctx.playerPos ? ctx.playerPos() : { x: 0, z: 0 };
+    if (Math.hypot(at.x - fromX, at.z - fromZ) > 600) { fromX = at.x; fromZ = at.z; for (const t of todo) t.d = pathDist(t.path, fromX, fromZ); todo.sort((a, b) => b.d - a.d || b.n - a.n); }
+    const { n, job, id } = todo.pop();
+    await pace();
     const [colorName, color] = colourFor(n);
-    if (job.extra && id < 2000) id = 2000;   // own number range: never collides with feeder numbers
     try {
       const raw = job.p || ctx.path(...job.ends.slice(0, 4)); if (!raw) { console.warn('[NEW BUS] no road', colorName); continue; }
       const road = cleanPath(raw); if (road.length < 2) continue;
       if (!job.p && offRoad(road, cache) > 0.03) { console.warn('[NEW BUS] ' + colorName + ' skipped: its path leaves the built roads'); continue; }
-      await wait();
+      await warm(road, cache);
       const g = geometry(ctx, road, cache), list = await shelters(ctx, g.dense, cache);   // stops are always at the REAL shelters beside the road
+      await pace();
       const { stops, s0 } = stopsOnLoop(g, list);
       if (!stops.length) continue;
       const { X, Z, N, ds } = g.rs, ind = new Uint8Array(N), turns = [];
@@ -244,8 +284,10 @@ export async function buildNewCityLines(bus, ctx) {
         const a = Math.atan2(Math.sin(h(6) - h(-6)), Math.cos(h(6) - h(-6))); if (Math.abs(a) < 0.5) continue;
         ind[k] = a > 0 ? 1 : 2; const rel = (k * ds - s0 + g.L) % g.L; turns.push({ rE: rel, rX: rel + ds, turn: a > 0 ? 'L' : 'R', v: Math.abs(a) > 2 ? 11 : 16 });
       }
+      await pace();
       const P = { rs: g.rs, s0, L: g.L, stops, holds: lightsFor(ctx, g.rs, g.L, s0, cache, ring), passes: [], ind, turns };
-      const timetable = async () => { const it = scheduleSteps(env, P, id, bus.registry); for (let t = performance.now(); ;) { const q = it.next(); if (q.done) return q.value; if (performance.now() - t > 6) { await wait(); t = performance.now(); } } };   // at most a few ms per frame
+      await pace();
+      const timetable = async () => { const it = scheduleSteps(env, P, id); for (;;) { const q = it.next(); if (q.done) return q.value; await pace(); } };
       let s = await timetable();
       if (!s) { console.warn('[NEW BUS] a light never opens', colorName); P.holds = []; s = await timetable(); }
       if (!s) { console.warn('[NEW BUS] no timetable fits', colorName); continue; }
@@ -253,8 +295,9 @@ export async function buildNewCityLines(bus, ctx) {
       const r = s.sim, route = { id, name: 'BUS ' + id, color, fleet: s.fleet, H: s.H, phase: s.phase, T: s.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
       const names = [stops[0], stops.filter(s => !s.dir).pop() || stops[0]].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
-      bus.addRoute(route, { colorName, color, color2: color }); id++;
-      if (id % 20 === 0 || n === jobs.length - 1) ctx.onAdded();
+      await pace();
+      bus.addRoute(route, { colorName, color, color2: color });
+      if (++done % 20 === 0) ctx.onAdded();
     } catch (e) { console.error('[NEW BUS]', colorName, e); }
   }
   ctx.onDone?.();

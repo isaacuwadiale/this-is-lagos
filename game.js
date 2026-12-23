@@ -5593,7 +5593,7 @@ const busSystem = createBusSystem({
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
   deckY: (x, z, yaw, route) => busDeckY(x, z, yaw, route),   // only the bridge on its own road
-  onRouteReady: () => { brtBuildLegend(); buildNewCityLines(busSystem, newCityBusCtx); }
+  onRouteReady: () => { brtBuildLegend(); brtNoticeSoon(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
 const newCityBusCtx = {
@@ -5617,7 +5617,8 @@ const newCityBusCtx = {
   },
   streetAt: (x, z) => streetAtPoint(x, z),
   onAdded: () => brtBuildLegend(),
-  onDone: () => { brtBuildLegend(); brtNoticeSoon(); }
+  playerPos: () => player.position,
+  onDone: () => brtBuildLegend()
 };
 // ============================================================================
 // RIDING A BUS: board at a stop while the doors are open, walk about inside, get off at the next stop.
@@ -5773,8 +5774,7 @@ function brtRouteEnds(r) {   // street of the first stop <-> street of the stop 
 function showBrtNotice(seconds = 20) {
   if (!busSystem.routes.size) { brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses</b>The buses are still being planned. Try again in a few seconds.<button aria-label="Close">×</button>'; }
   else if (busSystem.routes.size > 3) {
-    const rs = [...busSystem.routes.values()], buses = rs.reduce((n, r) => n + r.fleet, 0);
-    brtNoticeEl.innerHTML = `<b class="t">🚌 BRT buses are running</b><div class="r"><b>${rs.length} routes (BUS ${rs[0].id} to BUS ${rs[rs.length - 1].id}) · ${buses} buses</b><small>Each line keeps its own fixed timetable and stops 5 seconds with its doors open. The front board shows the route number and switches between the start and end street every 6 seconds.</small></div><small>🗺 Map view → 🚌 Bus lines shows every route in its colour. Console: tilBuses.toBus(10, 0)</small><button aria-label="Close">×</button>`;
+    brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses are running</b><div class="r"><small>Each line keeps its own fixed timetable and stops 5 seconds with its doors open. Lines near you are ready first; the rest of the city follows while you play.</small></div><small>🗺 Map view → 🚌 Bus lines shows every route in its colour.</small><button aria-label="Close">×</button>';
   } else {
     brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses are running</b>' + [...busSystem.routes.values()].map(r => {
       const [a, b] = brtRouteEnds(r), hex = '#' + r.color.toString(16).padStart(6, '0');
@@ -5785,12 +5785,13 @@ function showBrtNotice(seconds = 20) {
   brtNoticeEl.querySelector('button').onclick = () => { brtNoticeEl.style.display = 'none'; };
   clearTimeout(brtNoticeTimer); brtNoticeTimer = setTimeout(() => { brtNoticeEl.style.display = 'none'; }, seconds * 1000);
 }
-function brtNoticeSoon() {   // show it as soon as the welcome / login screen is gone
+function brtNoticeSoon() {   // show it as soon as the welcome / login screen is gone, once only (not again after a reload of this tab)
+  try { if (sessionStorage.getItem('tilBrtNotice')) return; } catch (_) {}
   clearInterval(brtNoticePoll);
   brtNoticePoll = setInterval(() => {
     const w = document.querySelector('#tilWelcome');
     if (w && getComputedStyle(w).display !== 'none') return;
-    clearInterval(brtNoticePoll); showBrtNotice(20);
+    clearInterval(brtNoticePoll); showBrtNotice(20); try { sessionStorage.setItem('tilBrtNotice', '1'); } catch (_) {}
   }, 1000);
 }
 busSystem.info = () => showBrtNotice(30);
@@ -5841,12 +5842,13 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 </style>`);
 cityMapPanel.insertAdjacentHTML('beforeend', '<button id="brtBtn" type="button" aria-label="Bus lines">🚌 Bus lines</button><div id="brtLegend"></div>');
 const brtLegendEl = cityMapPanel.querySelector('#brtLegend');
-cityMapPanel.querySelector('#brtBtn').addEventListener('click', () => { brtLegendEl.style.display = brtLegendEl.style.display === 'block' ? 'none' : 'block'; });
+cityMapPanel.querySelector('#brtBtn').addEventListener('click', () => { brtLegendEl.style.display = brtLegendEl.style.display === 'block' ? 'none' : 'block'; brtBuildLegend(); });
 function brtBuildLegend() {
+  if (brtLegendEl.style.display !== 'block') return;   // over a thousand rows: only built while the list is open
   const rs = [...busSystem.routes.values()].sort((a, b) => a.id - b.id);
   brtLegendEl.innerHTML = '<div class="h"><button data-a="all">Show all lines</button><button data-a="hide">Hide lines</button></div>' + rs.map(r => {
     const two = r.color2 !== r.color;
-    return `<div class="row" data-id="${r.id}"><span class="chip"><i style="background:${brtHex(two ? r.color2 : r.color)}"></i><i style="background:${brtHex(r.color)}"></i></span><span><b>BUS ${r.id}</b> · ${r.colorName}<small>${r.ends[0]} ⇄ ${r.ends[1]}</small><small>${r.fleet} buses · ${r.stops.length} stops · bus every ${r.H / 60} min</small></span></div>`;
+    return `<div class="row${brtMap.sel === r.id ? ' sel' : ''}" data-id="${r.id}"><span class="chip"><i style="background:${brtHex(two ? r.color2 : r.color)}"></i><i style="background:${brtHex(r.color)}"></i></span><span><b>BUS ${r.id}</b> · ${r.colorName}<small>${r.ends[0]} ⇄ ${r.ends[1]}</small><small>${r.fleet} buses · ${r.stops.length} stops · bus every ${r.H / 60} min</small></span></div>`;
   }).join('');
 }
 brtLegendEl.addEventListener('click', e => {

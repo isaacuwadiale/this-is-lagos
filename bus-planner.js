@@ -514,7 +514,8 @@ export function* scheduleSteps(env, P, id, registry, target = 0) {
 function finishSchedule(env, P, id, registry, g, base, [vc, slow, sv], H, fleet) {
   const T = fleet * H, arr = simulate(env, P, vc, 1e5, base, false, 0, 0, null, slow, sv).arr;
   // start time: keep the buses of different lines apart at shared shelters as far as possible
-  let phase = base, least = Infinity;
+  // Without a registry (new-city lines, which may be built in any order) the start time comes from the line number alone.
+  let phase = registry ? base : base + g * ((id * 7) % (H / g)), least = registry ? Infinity : 0;
   for (let p = base; p < base + H && least > 0; p += g) {
     let n = 0;
     if (registry) P.stops.forEach((st, i) => { for (const [res, h] of registry.get(st.axis + ',' + st.gi + ',' + st.c + ',' + st.dir) || []) { const m = gcd(H, h), d = Math.abs(arr[i] + p - res) % m; if (Math.min(d, m - d) < DWELL + 1) n++; } });
