@@ -2,10 +2,9 @@
 import { COVER, LINE_PATHS } from './new-city-lines-data.js';
 import { EXTRA_PATHS } from './extra-lines-data.js';
 import { FIXED, MORE_PATHS } from './flyover-fixes.js';
-import { TIMETABLES } from './new-city-timetables.js';
 import * as D from './expansion-data.js';
 import { shelterStops, approachLight } from './expansion-roads.js';
-import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF, quarter } from './bus-planner.js';
+import { scheduleSteps, lightInfo, HOLD_BACK, BUS_LEN_HALF, quarter } from './bus-planner.js';
 
 // end points [x1, z1, x2, z2] (both in the new city), colour name, colour
 const LINES = [
@@ -223,9 +222,8 @@ export function stopsOnLoop({ rs: { X, Z, N, ds }, L }, list) {
 }
 
 export async function buildNewCityLines(bus, ctx) {
-  const registry = new Map(), cache = new Map();
+  const cache = new Map();
   const ring = ctx.ringSignals ? ctx.ringSignals() : [], env = ctx.env || {};
-  for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
   const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })), EXTRA_PATHS.map(p => ({ p, extra: true })), MORE_PATHS.map(p => ({ p, extra: true })));   // quick coverage lines first
   for (let [n, job] of jobs.entries()) {
@@ -247,37 +245,14 @@ export async function buildNewCityLines(bus, ctx) {
         ind[k] = a > 0 ? 1 : 2; const rel = (k * ds - s0 + g.L) % g.L; turns.push({ rE: rel, rX: rel + ds, turn: a > 0 ? 'L' : 'R', v: Math.abs(a) > 2 ? 11 : 16 });
       }
       const P = { rs: g.rs, s0, L: g.L, stops, holds: lightsFor(ctx, g.rs, g.L, s0, cache, ring), passes: [], ind, turns };
-      let lap = simulate(env, P, 40, 1e5, 0, false).L;
-      if (!isFinite(lap)) { console.warn('[NEW BUS] a light never opens', colorName); P.holds = []; lap = simulate(env, P, 40, 1e5, 0, false).L; }
-      let route = null, fleet = Math.ceil((lap + 180) / HEADWAY);
-      const saved = TIMETABLES[n];   // [fleet, speed, wait per stop, phase, extra waits, stop count, loop length]: one simulation instead of a long search
-      if (saved && saved[5] === stops.length && Math.abs(saved[6] - g.L) < 2) {
-        const [fl, vc, h, p, extra] = saved, waits = new Float32Array(stops.length); for (const [i, d] of extra) waits[i] = d;
-        const r = simulate(env, P, vc, fl * HEADWAY, p, true, h, 0, waits);
-        if (r.S) { fleet = fl; route = { id, name: 'BUS ' + id, color, fleet: fl, phase: p, T: fl * HEADWAY, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr }; }
-      }
-      if (!(fleet <= 50)) { console.warn('[NEW BUS] too long', colorName, fleet); continue; }
-      let used = null;
-      for (let extra = 0; !route && extra < 4; extra++, fleet++) {
-        const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, env, [], P, 150); if (!base) continue;
-        base.env = env; base.lit = true;
-        const phases = [];
-        for (let p = 0; p < 240; p += 30) { phases.push([countClashes(stops, simulate(env, P, base.vc, base.T, p, false, base.h).arr || base.arr, p, registry), p]); await wait(); }
-        phases.sort((a, b) => a[0] - b[0]);
-        if (phases[0][0] <= 12) route = resolveFit(base, registry, phases[0][1]);
-        if (route) used = [route.fleet, route.vc, route.extraHold, route.phase, route.stopHolds, stops.length, g.L];
-        if (!route) {   // no clash-free timing: run it at the best phase
-          const p = phases[0][1], r = simulate(env, P, base.vc, base.T, p, true, base.h);
-          if (r.S) used = [fleet, base.vc, base.h, p, [], stops.length, g.L];
-          if (r.S) route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
-        }
-        await wait();
-      }
-      if (!route) { console.warn('[NEW BUS] no timetable fits', colorName); continue; }
-      if (used) ctx.record?.(n, used);
+      const timetable = async () => { const it = scheduleSteps(env, P, id, bus.registry); for (let t = performance.now(); ;) { const q = it.next(); if (q.done) return q.value; if (performance.now() - t > 6) { await wait(); t = performance.now(); } } };   // at most a few ms per frame
+      let s = await timetable();
+      if (!s) { console.warn('[NEW BUS] a light never opens', colorName); P.holds = []; s = await timetable(); }
+      if (!s) { console.warn('[NEW BUS] no timetable fits', colorName); continue; }
+      if (s.fleet > 60) { console.warn('[NEW BUS] too long', colorName, s.fleet); continue; }
+      const r = s.sim, route = { id, name: 'BUS ' + id, color, fleet: s.fleet, H: s.H, phase: s.phase, T: s.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
       const names = [stops[0], stops.filter(s => !s.dir).pop() || stops[0]].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
-      addShelters(registry, shelterList(route));
       bus.addRoute(route, { colorName, color, color2: color }); id++;
       if (id % 20 === 0 || n === jobs.length - 1) ctx.onAdded();
     } catch (e) { console.error('[NEW BUS]', colorName, e); }

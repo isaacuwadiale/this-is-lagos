@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, HEADWAY, DWELL, compactRoute, sampleAt, moveWaits, laybyAt } from './bus-planner.js';
+import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
 import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
@@ -423,7 +423,6 @@ function makeBusObject(scale) {
 }
 
 // ---------------------------------------------------------------- the system
-const LAYBY = 13;   // sideways distance from the bus lane to the waiting spot beside the road
 export function createBusSystem(ctx) {
   const { scene, now, player, isDark, IS_MOBILE, VEHICLE_SCALE } = ctx;
   const routes = new Map(), pending = [], pool = [], active = new Map();
@@ -441,7 +440,7 @@ export function createBusSystem(ctx) {
   let riderKey = null;                       // 'routeId:m' of the bus the local player is inside (always drawn)
   let riderOutside = false;                  // the passenger is using an outside camera (third person / isometric): the roof is taken off so he can be seen
   const drivers = new Map();                 // 'routeId:m' -> provider () => pose | null   (future: a player drives this bus instead of the timetable)
-  const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, hAt: ctx.hAt, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl };
+  const env = { S: ctx.S, HALF: ctx.HALF, LANE: ctx.LANE, hAt: ctx.hAt, limit: 22, blockOpen: ctx.blockOpen, armOpen: ctx.armOpen, stopAt: ctx.stopAt, tl: ctx.tl, registry: new Map() };
   const tmpA = {}, tmpB = {}, tmpC = {}, tmpP = {};
   const group = new THREE.Group(); group.name = 'brt-buses'; scene.add(group);
   const PS = sharedParts();
@@ -458,7 +457,7 @@ export function createBusSystem(ctx) {
     for (const spec of BUS_ROUTES) pending.push(spec);
     const tick = () => {
       let spec = pending.shift();
-      if (!spec && !feedersDone) {   // v53: every stop location that no line reaches gets a short out-and-back feeder line (4 minute interval too)
+      if (!spec && !feedersDone) {   // v53: every stop location that no line reaches gets a short out-and-back feeder line (timetabled like every line)
         feedersDone = true;
         const have = new Set(); for (const r of routes.values()) for (const st of r.stops) have.add(st.axis + ',' + st.gi + ',' + st.c);
         let nid = Math.max(...BUS_ROUTES.map(d => d.id)) + 1; const nid0 = nid;
@@ -491,12 +490,6 @@ export function createBusSystem(ctx) {
   const paintOf = c => { let m = paints.get(c); if (!m) paints.set(c, m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.2 })); return m; };
   function finishRoute(route, spec) {
     route.colorName = spec.colorName; route.color2 = spec.color2;
-    const spot = {}, a = {}, b = {};
-    moveWaits(route, s => {                                              // is there clear ground beside the road here?
-      pointAt(route, s + 12, a); pointAt(route, s - 12, b); pointAt(route, s, spot);
-      const l = Math.hypot(a.x - b.x, a.z - b.z) || 1, fx = (a.x - b.x) / l, fz = (a.z - b.z) / l;
-      return !ctx.clearAt || ctx.clearAt(spot.x - fz * LAYBY, spot.z + fx * LAYBY, fx, fz);
-    });
     compactRoute(route);                                                 // memory budget: keep only the points where something changes
     route.paint = paintOf(spec.color); route.paint2 = paintOf(spec.color2);
     route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
@@ -513,10 +506,6 @@ export function createBusSystem(ctx) {
   function pose(route, m, t, o) {
     const st = stateAt(route, m, t), s = st.s;
     pointAt(route, s + 12, tmpA); pointAt(route, s, tmpB); pointAt(route, s - 12, tmpC);
-    if (route.laybys && route.laybys.length) {
-      const l = Math.hypot(tmpA.x - tmpC.x, tmpA.z - tmpC.z) || 1, rx = -(tmpA.z - tmpC.z) / l, rz = (tmpA.x - tmpC.x) / l;
-      for (const [p, ds] of [[tmpA, 12], [tmpB, 0], [tmpC, -12]]) { const k = laybyAt(route, s + ds + 0) * LAYBY; p.x += rx * k; p.z += rz * k; }
-    }
     o.x = tmpB.x; o.z = tmpB.z;
     const fx = tmpA.x - tmpC.x, fz = tmpA.z - tmpC.z;
     o.yaw = Math.atan2(fx, fz);
@@ -691,7 +680,7 @@ export function createBusSystem(ctx) {
     const qWait = d ? d.busWait || 0 : 0, yWait = d ? d.yWait || 0 : 0;           // how long it has waited for a bus: a bus never waits for ever
     const hitKind = boxes => {                                                      // 0 free, 1 walker / car, 2 bus in the same lane (queue), 3 bus in a junction conflict
       for (const q of boxes) for (const e of others) {
-        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : e.ob.v < 0.5 ? 4 : 2;
+        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : e.ob.v < 15 ? 4 : 2;           // 4 = standing or slow (keeping time): go round it in the other lane
       }
       return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
     };
@@ -792,7 +781,7 @@ export function createBusSystem(ctx) {
     if (tlCache && tlSize === routes.size) return tlCache;
     tlSize = routes.size; const q = {};
     tlCache = [...routes.values()].map(r => ({
-      id: r.id, name: r.name, color: r.color, fleet: r.fleet, phase: r.phase || 0, T: r.T, ends: r.ends,
+      id: r.id, name: r.name, color: r.color, fleet: r.fleet, H: r.H, phase: r.phase || 0, T: r.T, ends: r.ends,
       stops: r.stops.map((s, k) => { pointAt(r, s.rel, q); return { x: q.x, z: q.z, arr: r.arr[k], ref: s }; })
     }));
     return tlCache;
@@ -825,11 +814,11 @@ export function createBusSystem(ctx) {
   function stopPosition(routeId, k) { const r = routes.get(routeId); if (!r) return null; const s = r.stops[((k % r.stops.length) + r.stops.length) % r.stops.length]; pointAt(r, s.rel, tmpP); return { x: tmpP.x, z: tmpP.z, stop: s }; }
 
   return {
-    start: startPlanning, addRoute: finishRoute, update, getBus, stopPosition, routes,
+    start: startPlanning, registry: env.registry, addRoute: finishRoute, update, getBus, stopPosition, routes,
     forEachBox, getBusPose, boardable, nextStop, transitLines, routePath, setRider, setRiderOutside, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * BUS_SCALE, SCALE: BUS_SCALE, dynOut, dynIn, dynState,
     get ready() { return routes.size > 0; },
     get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
-    describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: HEADWAY / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },
+    describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: r.H / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },
     // which stop locations have a bus (needs ctx.stopLocations: ['x,-3,6', ...] = axis, road index, block)
     coverage() {
       const all = ctx.stopLocations ? ctx.stopLocations() : [], have = new Set(); for (const r of routes.values()) for (const st of r.stops) have.add(st.axis + ',' + st.gi + ',' + st.c);

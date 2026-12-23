@@ -4378,7 +4378,7 @@ function transitSheetHtml(p) {
   const rows = [];
   for (const l of p.legs) {
     if (l.kind === 'walk') { rows.push(`🚶 Walk ${navFmtDist(l.len)} · ${navFmtDur(l.len / TR.WALK_SPEED)}`); continue; }
-    const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * TR.HEADWAY) * 1000)).join(', ');
+    const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * line.H) * 1000)).join(', ');
     rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
   }
   const sum = TR.summary(p);
@@ -5774,11 +5774,11 @@ function showBrtNotice(seconds = 20) {
   if (!busSystem.routes.size) { brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses</b>The buses are still being planned. Try again in a few seconds.<button aria-label="Close">×</button>'; }
   else if (busSystem.routes.size > 3) {
     const rs = [...busSystem.routes.values()], buses = rs.reduce((n, r) => n + r.fleet, 0);
-    brtNoticeEl.innerHTML = `<b class="t">🚌 BRT buses are running</b><div class="r"><b>${rs.length} routes (BUS ${rs[0].id} to BUS ${rs[rs.length - 1].id}) · ${buses} buses</b><small>A bus of each route reaches each of its stops every 4 minutes and waits 5 seconds with its doors open. The front board shows the route number and switches between the start and end street every 6 seconds.</small></div><small>🗺 Map view → 🚌 Bus lines shows every route in its colour. Console: tilBuses.toBus(10, 0)</small><button aria-label="Close">×</button>`;
+    brtNoticeEl.innerHTML = `<b class="t">🚌 BRT buses are running</b><div class="r"><b>${rs.length} routes (BUS ${rs[0].id} to BUS ${rs[rs.length - 1].id}) · ${buses} buses</b><small>Each line keeps its own fixed timetable and stops 5 seconds with its doors open. The front board shows the route number and switches between the start and end street every 6 seconds.</small></div><small>🗺 Map view → 🚌 Bus lines shows every route in its colour. Console: tilBuses.toBus(10, 0)</small><button aria-label="Close">×</button>`;
   } else {
     brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses are running</b>' + [...busSystem.routes.values()].map(r => {
       const [a, b] = brtRouteEnds(r), hex = '#' + r.color.toString(16).padStart(6, '0');
-      return `<div class="r"><span class="c" style="background:${hex}"></span><b>${r.name}</b> · ${r.colorName} · ${r.fleet} buses · ${r.stops.length} stops<small>A bus every 4 min at each stop, doors open 5 s · ${a} ⇄ ${b}</small></div>`;
+      return `<div class="r"><span class="c" style="background:${hex}"></span><b>${r.name}</b> · ${r.colorName} · ${r.fleet} buses · ${r.stops.length} stops<small>A bus every ${r.H / 60} min at each stop, doors open 5 s · ${a} ⇄ ${b}</small></div>`;
     }).join('') + '<small>Console: tilBuses.toBus(10, 0) takes you next to a bus.</small><button aria-label="Close">×</button>';
   }
   brtNoticeEl.style.display = 'block';
@@ -5846,7 +5846,7 @@ function brtBuildLegend() {
   const rs = [...busSystem.routes.values()].sort((a, b) => a.id - b.id);
   brtLegendEl.innerHTML = '<div class="h"><button data-a="all">Show all lines</button><button data-a="hide">Hide lines</button></div>' + rs.map(r => {
     const two = r.color2 !== r.color;
-    return `<div class="row" data-id="${r.id}"><span class="chip"><i style="background:${brtHex(two ? r.color2 : r.color)}"></i><i style="background:${brtHex(r.color)}"></i></span><span><b>BUS ${r.id}</b> · ${r.colorName}<small>${r.ends[0]} ⇄ ${r.ends[1]}</small><small>${r.fleet} buses · ${r.stops.length} stops · bus every 4 min</small></span></div>`;
+    return `<div class="row" data-id="${r.id}"><span class="chip"><i style="background:${brtHex(two ? r.color2 : r.color)}"></i><i style="background:${brtHex(r.color)}"></i></span><span><b>BUS ${r.id}</b> · ${r.colorName}<small>${r.ends[0]} ⇄ ${r.ends[1]}</small><small>${r.fleet} buses · ${r.stops.length} stops · bus every ${r.H / 60} min</small></span></div>`;
   }).join('');
 }
 brtLegendEl.addEventListener('click', e => {

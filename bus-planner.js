@@ -4,8 +4,8 @@
 //  * Builds a winding closed loop for a bus route on the junction grid (only fully open road stretches are used).
 //  * Simulates ONE lap of a bus: it accelerates, brakes for every bus stop, waits DWELL seconds there (doors open),
 //    obeys the traffic lights (they run on the shared clock, so the lap is the same every time) and takes corners slowly.
-//  * Fits that lap into exactly  fleet x HEADWAY  seconds, so with `fleet` buses spaced HEADWAY seconds apart, a bus of this
-//    route arrives at every stop of the route every HEADWAY seconds (4 minutes).
+//  * v62: each line has its own fixed interval H (see scheduleLine below). With `fleet` buses spaced H seconds apart, a bus of this
+//    route arrives at every stop at the same clock times every day.
 //  * The result is a timetable (position along the route for every 0.1 s of the lap). Every player's game computes the same
 //    positions from the shared clock, so everybody sees the same buses without any network traffic.
 //
@@ -229,11 +229,12 @@ function prepare(env, cyc) {
   return { geo, rs, nodes, stops, holds, turns, ind, s0, L, passes };
 }
 
-function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = null) {
+function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = null, slowFrom = Infinity, slowV = vc) {
   const { L, stops, holds } = P, dt = DT;
   // speed cap along the route (1-unit steps): corners are slow, and the bus starts slowing down before them
   const NC = Math.ceil(L) + 2, cap = new Float32Array(NC).fill(vc);
   for (const t of P.turns) { const a = Math.floor(t.rE - 6), b = Math.ceil(((t.rX - t.rE + L) % L) + t.rE + 6); for (let s = a; s <= b; s++) { const k = ((s % NC) + NC) % NC; cap[k] = Math.min(cap[k], t.v); } }
+  for (let k = Math.ceil(Math.min(slowFrom, NC)); k < NC; k++) cap[k] = Math.min(cap[k], slowV);
   for (let pass = 0; pass < 2; pass++) for (let k = NC - 1; k >= 0; k--) { const nx = cap[(k + 1) % NC]; cap[k] = Math.min(cap[k], Math.sqrt(nx * nx + 2 * BRAKE_LOOK * 1)); }
   const maxSamples = Math.ceil(T / dt) + 2;
   let S, V, F, D; if (store) { S = new Float32Array(maxSamples); V = new Float32Array(maxSamples); F = new Uint8Array(maxSamples); D = new Float32Array(maxSamples); }
@@ -262,7 +263,7 @@ function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = nul
     s = sn;
     if (sStop - s <= 0.25) {                                              // arrived at a stop
       s = sStop; rec(s, 0, 1, 0); if (ns < stops.length) arr.push(t); t += dt;
-      if (ns >= stops.length) return finish(store, S, V, F, D, n, t, T, L, vc, arr);
+      if (ns >= stops.length) return finish(store, S, V, F, D, n, t, T, L, vc, arr, holds.length ? holds[holds.length - 1].rel : 0);
       ds0 = dsFor(ns); ns++; dwellSteps = ds0 - 1;
       while (nh < holds.length && holds[nh].rel <= s + 0.3 && holds[nh].rel >= s - 0.3) { waitHold = holds[nh]; nh++; commit = 0; }
       continue;
@@ -272,10 +273,16 @@ function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = nul
   }
   return { L: Infinity };
 }
-function finish(store, S, V, F, D, n, t, T, L, vc, arr) {
+function finish(store, S, V, F, D, n, t, T, L, vc, arr, lastLine) {
   if (!store) return { L: t, arr };
-  const total = Math.round(T / DT);                                       // the rest of the lap: the bus stands at the first stop (doors closed)
-  for (let k = n; k < total; k++) { S[k] = L; V[k] = 0; F[k] = 3; D[k] = 0; }
+  const total = Math.round(T / DT);
+  // v62: spare seconds are never spent standing at a shelter: the bus drives its last stretch (after the last dwell / light) more slowly
+  let a = n - 2; while (a > 0 && F[a - 1] === 0 && S[a - 1] > lastLine + 0.5) a--;
+  const from = n - 1 - a, to = total - 1 - a;
+  if (total > n && from > 1) {
+    const s0 = S.slice(a, n), v0 = V.slice(a, n), ratio = from / to;
+    for (let k = 0; k <= to; k++) { const u = k * ratio, j = Math.min(from - 1, Math.floor(u)), f = u - j; S[a + k] = s0[j] + (s0[j + 1] - s0[j]) * f; V[a + k] = (v0[j] + (v0[j + 1] - v0[j]) * f) * ratio; F[a + k] = 0; D[a + k] = 0; }
+  } else for (let k = n; k < total; k++) { S[k] = L; V[k] = 0; F[k] = 3; D[k] = 0; }
   return { L: t, S: S.subarray(0, total), V: V.subarray(0, total), F: F.subarray(0, total), D: D.subarray(0, total), vc, layover: T - t, arr };
 }
 
@@ -454,32 +461,68 @@ export function fitRouteShelter(spec, env, cyc, P, registry, phase, reserve = 10
 
 // Rebuild a route from saved data (loop + cruise speed + hold): one simulation, no search. Returns null if the roads no longer match.
 export function routeFromData(spec, env) {
-  const cyc = spec.path ? pathToCycle(spec.path) : spec.cycle, T = spec.fleet * HEADWAY;
+  const cyc = spec.path ? pathToCycle(spec.path) : spec.cycle;
   for (let k = 0; k < cyc.length; k++) { const a = cyc[k], b = cyc[(k + 1) % cyc.length], d = dirOf(a, b); if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) !== 1) return null; const [ax, g, c] = blk(a[0], a[1], d); if (!env.blockOpen(ax, g, c)) return null; }
-  const P = prepare(env, cyc); if (!P) return null;
-  // the saved numbers are rounded: if the lap comes out a hair too long, shorten the extra hold, then speed up a touch
-  const tm0 = spec.term || 0, sh = spec.stopHolds || [], holdArr = sh.length ? new Float32Array(P.stops.length) : null;
-  for (const [i, d] of sh) if (holdArr && i < holdArr.length) holdArr[i] = d;
-  for (const [vc, hold, tm, ha] of [[spec.vc, spec.hold || 0, tm0, holdArr], [spec.vc, (spec.hold || 0) / 2, tm0 / 2, holdArr], [spec.vc, 0, 0, holdArr], [spec.vc * 1.004, 0, 0, null], [spec.vc * 1.012, 0, 0, null]]) {
-    const r = simulate(env, P, vc, T, 0, true, hold, tm, ha);
-    if (r.S && r.layover >= 0) return packRoute(spec, P, r, cyc, vc, hold, tm);
-  }
-  // v53: the saved timing no longer fits (a shelter moved, a junction clock changed, an end junction became a T...). Fit the roads again:
-  // first as saved, then with the line's ends pulled back one junction at a time (a turn-round that no longer fits inside its junction), and
-  // each time adding buses one by one: a lap of (fleet + k) x 4 minutes always has room, the buses stay exactly 4 minutes apart,
-  // so every stop of the line still sees a bus every 4 minutes.
+  // the line as saved; only if its roads no longer work (a light that never opens) are its ends pulled back one junction at a time
   const full = spec.path, cuts = [];
   if (full) for (let tot = 0; tot <= 5; tot++) for (let a = 0; a <= tot; a++) { const b2 = tot - a; if (full.length - a - b2 >= 2) cuts.push([a, b2]); }
   else cuts.push([0, 0]);
   for (const [ca, cb] of cuts) {
-    const cy = full ? pathToCycle(full.slice(ca, full.length - cb)) : cyc, PP = (ca || cb) ? prepare(env, cy) : P; if (!PP) continue;
-    const lap = simulate(env, PP, MAX_V, 24000, 0, false, 0, 0).L; if (!isFinite(lap)) continue;   // stuck at a light for ever: no number of buses helps
-    for (let fl = Math.max(spec.fleet, Math.ceil((lap + 25) / HEADWAY)), k = 0; k < 6; k++, fl++) {
-      const r = fitRoute({ ...spec, fleet: fl, phase: spec.phase || 0, stopHolds: [] }, env, cy, PP);
-      if (r) { r.refit = fl - spec.fleet; r.trimmed = ca + cb; return r; }
-    }
+    const cy = full ? pathToCycle(full.slice(ca, full.length - cb)) : cyc, P = prepare(env, cy); if (!P) continue;
+    const r = scheduleLine(env, P, spec.id, env.registry, spec.fleet);
+    if (r) return { ...packRoute({ ...spec, fleet: r.fleet, phase: r.phase }, P, r.sim, cy, r.vc, 0, 0), T: r.T, H: r.H, trimmed: ca + cb };
   }
   return null;
+}
+
+// ---------------------------------------------------------------- v62: the fixed timetable
+// The road decides the times: a bus drives, obeys the lights (a red light at a shelter is part of the timetable) and stands DWELL seconds at each stop.
+// There is no other waiting. Each line gets its own interval H, a whole part of a day (so the times are the same every day) and a multiple of the
+// light cycles on its roads (so every bus of the line meets the same lights). The bus runs a little faster or slower to make  fleet x H  exactly.
+const INTERVALS = { 30: [150, 180, 240, 270], 40: [160, 200, 240], 120: [120, 240] };
+const CRUISE = 40;
+const gcd = (a, b) => b ? gcd(b, a % b) : a;
+export function scheduleLine(env, P, id, registry, target = 0) { const g = scheduleSteps(env, P, id, registry, target); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+export function* scheduleSteps(env, P, id, registry, target = 0) {
+  const own = P.holds.some(h => h.ph), city = P.holds.some(h => !h.ph), g = own && city ? 120 : own ? 40 : 30;
+  const base = (id * 37) % g;                                            // moving the start by whole light cycles changes nothing on the road
+  const lap = vc => simulate(env, P, vc, 1e5, base, false);
+  const first = lap(CRUISE); if (!isFinite(first.L)) return null;
+  const want = target || Math.max(1, Math.ceil(first.L / 240));           // about as many buses as before: more buses would crowd the road
+  let best = null;                                                        // the interval needing the least extra buses, then the smallest change of speed
+  for (const H of INTERVALS[g]) for (const fleet of [Math.floor(first.L / H), Math.ceil(first.L / H)]) {
+    if (fleet < 1) continue;
+    const T = fleet * H, spare = T - first.L; if (spare < 0) continue;             // the lights do not reward hurrying: always allow the whole lap
+    const cost = spare + 600 * Math.max(0, fleet / want - 1.1);
+    if (!best || cost < best.cost - 1e-9 || (cost < best.cost + 1e-9 && H > best.H)) best = { H, fleet, T, cost };
+  }
+  const { H, fleet, T } = best || { H: INTERVALS[g][0], fleet: Math.ceil(first.L / INTERVALS[g][0]), T: Math.ceil(first.L / INTERVALS[g][0]) * INTERVALS[g][0] };
+  // the lap must end no later than T, and as close to it as possible. Lights make the lap time move in steps,
+  // and hurrying or easing off between lights changes little, so normal running speed is kept.
+  let vc = CRUISE, slow = Infinity, sv = CRUISE, got = first.L;
+  const attempt = (v, from, w) => { const t = simulate(env, P, v, 1e5, base, false, 0, 0, null, from, w).L; if (t <= T && t > got) { got = t; vc = v; slow = from; sv = w; } return t <= T; };
+  const near = () => T - got <= 20;
+  // the lights can swallow a small change of speed, so any time still spare is used by driving slowly over the last part of the lap:
+  // search for where that slow part has to begin
+  for (const w of [14, 10]) {
+    if (near()) break;
+    const v = CRUISE; let lo = 0, hi = P.L;
+    for (let it = 0; it < 7 && !near(); it++) { const from = (lo + hi) / 2; if (attempt(v, from, w)) hi = from; else lo = from; yield; }
+  }
+  return finishSchedule(env, P, id, registry, g, base, [vc, slow, sv], H, fleet);
+}
+function finishSchedule(env, P, id, registry, g, base, [vc, slow, sv], H, fleet) {
+  const T = fleet * H, arr = simulate(env, P, vc, 1e5, base, false, 0, 0, null, slow, sv).arr;
+  // start time: keep the buses of different lines apart at shared shelters as far as possible
+  let phase = base, least = Infinity;
+  for (let p = base; p < base + H && least > 0; p += g) {
+    let n = 0;
+    if (registry) P.stops.forEach((st, i) => { for (const [res, h] of registry.get(st.axis + ',' + st.gi + ',' + st.c + ',' + st.dir) || []) { const m = gcd(H, h), d = Math.abs(arr[i] + p - res) % m; if (Math.min(d, m - d) < DWELL + 1) n++; } });
+    if (n < least) { least = n; phase = p; }
+  }
+  const sim = simulate(env, P, vc, T, phase, true, 0, 0, null, slow, sv); if (!sim.S) return null;
+  if (registry) P.stops.forEach((st, i) => { const key = st.axis + ',' + st.gi + ',' + st.c + ',' + st.dir; let a = registry.get(key); if (!a) registry.set(key, a = []); a.push([sim.arr[i] + phase, H]); });
+  return { sim, vc, H, fleet, T, phase };
 }
 
 // ---------------------------------------------------------------- never more than DWELL seconds at a shelter
@@ -570,14 +613,14 @@ export function sampleAt(r, k, out) {   // path sample k (0 .. N-1) of a compact
 // ---------------------------------------------------------------- reading the timetable
 export function stateAt(route, m, now, o = {}) {   // bus number m of the route at absolute time `now` (seconds)
   if (!route.TK) return rawStateAt(route, m, now, o);
-  const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, dt = route.dt || DT, f = Math.min(tau / dt, route.samples), K = route.TK;
+  const T = route.T, tau = (((now - route.phase - m * (route.H || HEADWAY)) % T) + T) % T, dt = route.dt || DT, f = Math.min(tau / dt, route.samples), K = route.TK;
   const j = segment(K, f), span = K[j + 1] - K[j], u = (f - K[j]) / span, v0 = route.V[j] / 4, v1 = route.V[j + 1] / 4, d0 = route.D[j] / 10, d1 = route.D[j + 1] / 10;
   o.s = (route.S[j] + (route.S[j + 1] - route.S[j]) * u) % route.L; o.v = v0 + (v1 - v0) * u; o.accel = (v1 - v0) / (span * dt); o.flag = route.F[j];
   o.dwell = d1 >= d0 ? d0 + (d1 - d0) * u : d0 + (f - K[j]) * dt; o.tau = tau;
   return o;
 }
 function rawStateAt(route, m, now, o) {   // full-resolution timetable (only while a line is being planned)
-  const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
+  const T = route.T, tau = (((now - route.phase - m * (route.H || HEADWAY)) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
   let a = route.S[i], b = route.S[i2]; if (b < a - route.L / 2) b += route.L;           // wrapped past the end of the loop
   const s = (a + (b - a) * u) % route.L;
   const v0 = route.V[i], v1 = route.V[i2];

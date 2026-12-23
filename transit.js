@@ -6,12 +6,11 @@
 // If you miss a bus the game simply asks for a new plan from where you stand now (replanning is cheap).
 //
 // A "line" (built by buses.js: transitLines()) is
-//   { id, name, color, fleet, phase, T, stops: [{ x, z, arr }], ... }
-// A bus of the line reaches stop i at lap-second arr[i]; bus m is `m * HEADWAY` seconds behind bus 0, and a lap is T = fleet * HEADWAY seconds, so
-//   bus m is at stop i at absolute time  phase + m*HEADWAY + arr[i] + n*T   (n = 0, 1, 2 ...)
-// i.e. a bus of this line reaches every stop of the line every HEADWAY (240) seconds, and which bus it is follows from the time alone.
+//   { id, name, color, fleet, H, phase, T, stops: [{ x, z, arr }], ... }
+// A bus of the line reaches stop i at lap-second arr[i]; bus m is `m * H` seconds behind bus 0, and a lap is T = fleet * H seconds, so
+//   bus m is at stop i at absolute time  phase + m*H + arr[i] + n*T   (n = 0, 1, 2 ...)
+// i.e. a bus of this line reaches every stop of the line every H seconds (each line has its own H), and which bus it is follows from the time alone.
 
-export const HEADWAY = 240;
 export const WALK_SPEED = 2.3;          // world units per second: the normal walking pace in the game (the same number navigation uses)
 export const BOARD_MARGIN = 6;          // be at the stop this many seconds before the bus (doors are open only ~5 s)
 export const BOARD_PENALTY = 75;        // each extra bus "costs" this many seconds when comparing plans, so fewer changes win unless much slower
@@ -27,8 +26,8 @@ const manhattan = (ax, az, bx, bz) => Math.abs(ax - bx) + Math.abs(az - bz);
 
 /** first time >= t at which some bus of the line reaches stop i, and which bus it is (0 .. fleet-1) */
 export function nextArrival(line, i, t) {
-  const base = line.phase + line.stops[i].arr, k = Math.ceil((t - base) / HEADWAY - 1e-9), time = base + k * HEADWAY;
-  return { time, m: mod(k, line.fleet) };                        // bus m: (time - phase - arr) = m*HEADWAY (mod T)
+  const base = line.phase + line.stops[i].arr, k = Math.ceil((t - base) / line.H - 1e-9), time = base + k * line.H;
+  return { time, m: mod(k, line.fleet) };                        // bus m: (time - phase - arr) = m*H (mod T)
 }
 /** seconds a bus needs from stop i to stop j of its lap (going forward, wrapping round the loop) */
 export function rideSeconds(line, i, j) { return mod(line.stops[j].arr - line.stops[i].arr, line.T); }
@@ -152,7 +151,7 @@ function planCore(net, opts, targets) {
 }
 // the bus that is `m` laps-of-headway behind: when does bus m (of this line) next reach stop j at or after t?
 function nextArrivalOfBus(line, j, m, t) {
-  const base = line.phase + m * HEADWAY + line.stops[j].arr, k = Math.ceil((t - base) / line.T - 1e-9);
+  const base = line.phase + m * line.H + line.stops[j].arr, k = Math.ceil((t - base) / line.T - 1e-9);
   return base + k * line.T;
 }
 
