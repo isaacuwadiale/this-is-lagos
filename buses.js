@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, HEADWAY, DWELL } from './bus-planner.js';
+import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, HEADWAY, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
 import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
@@ -486,17 +486,19 @@ export function createBusSystem(ctx) {
     };
     setTimeout(tick, 1200);
   }
+  const paints = new Map();   // lines of the same colour share one material
+  const paintOf = c => { let m = paints.get(c); if (!m) paints.set(c, m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.2 })); return m; };
   function finishRoute(route, spec) {
     route.colorName = spec.colorName; route.color2 = spec.color2;
-    route.paint = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.4, metalness: 0.2 });
-    route.paint2 = spec.color2 === spec.color ? route.paint : new THREE.MeshStandardMaterial({ color: spec.color2, roughness: 0.4, metalness: 0.2 });
+    compactRoute(route);                                                 // memory budget: keep only the points where something changes
+    route.paint = paintOf(spec.color); route.paint2 = paintOf(spec.color2);
     route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
     route.ends = route.ends || (ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End']);            // street of the first stop / street of the last stop before the loop closes
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (let k = 0; k < route.N; k++) { const x = route.X[k], z = route.Z[k]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    for (let k = 0; k < route.X.length; k++) { const x = route.X[k], z = route.Z[k]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
     route.bounds = [x0, x1, z0, z1];
     route.cells = new Set();                                              // map squares the line passes through (lines far away cost nothing per frame)
-    for (let k = 0; k < route.N; k += 16) route.cells.add(cellKey(route.X[k], route.Z[k]));
+    const q = {}; for (let k = 0; k < route.N; k += 16) { sampleAt(route, k, q); route.cells.add(cellKey(q.x, q.z)); }
     routes.set(route.id, route);
   }
 

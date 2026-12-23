@@ -17,13 +17,14 @@ import { buildNewCityLines } from './new-city-buses.js';
 import * as EXPD from './expansion-data.js';
 import * as UNDER from './underpass.js';
 import { createWorldGraph } from './world-graph.js';   // one road graph for the whole map: old grid + feeders + perimeter ring + new city
-import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';   // BRT buses (see buses.js + bus-planner.js)
+import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';
+import { sampleAt } from './bus-planner.js';   // BRT buses (see buses.js + bus-planner.js)
 
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
 const NO_AVATAR = /[?&]noavatar/.test(location.search);   // diagnostic: skip the GLB character
 const CITY_HALF = 5250, CHUNK_SIZE = 300, WORLD_LIM = 15720;   // WORLD_LIM = edge of the expanded map (3x3 blocks of 10.5 km)
-const LOAD_RADIUS = IS_MOBILE ? 480 : 1050;
+const LOAD_RADIUS = IS_MOBILE ? 480 : 700;   // memory budget
 const UNLOAD_RADIUS = LOAD_RADIUS + (IS_MOBILE ? 150 : 300);
 const FOG_FAR = LOAD_RADIUS * 0.95;            // fog fully hides the edge of the loaded area (no pop-in)
 const TREE_SHADE_DECALS = !IS_MOBILE;          // transparent decals cost fill-rate on phones
@@ -2464,7 +2465,7 @@ player.add(fallbackAvatar);
 // character can cost gigabytes. Textures are capped BEFORE they are decoded (Chrome/Android
 // path), with a post-decode shrink as the fallback (Safari/iOS path).
 // ----------------------------------------------------------------------------
-const AVATAR_TEX_MAX = IS_MOBILE ? 1024 : 2048;
+const AVATAR_TEX_MAX = 512;   // memory budget (PERFORMANCE-BUDGET.md)
 function imageSizeOf(b) {   // read width/height from the file header without decoding the pixels
   if (b[0] === 0x89 && b[1] === 0x50)   // PNG
     return { w: ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]) >>> 0, h: ((b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]) >>> 0 };
@@ -2579,7 +2580,7 @@ const loadingBadge = document.createElement('div');
 loadingBadge.id = 'modelLoading'; loadingBadge.textContent = 'Loading your character…';
 document.body.appendChild(loadingBadge);
 
-const AVATAR_FULL = './models/The_Miami_Dealer.glb';
+const AVATAR_FULL = './models/The_Miami_Dealer_mobile.glb';   // memory budget: the light model on every device
 const AVATAR_MOBILE = './models/The_Miami_Dealer_mobile.glb';
 const FEMALE_AVATAR = './models/Athletic_woman.glb'; // one optimised GLB serves desktop and mobile
 const FEMALE_ANIM_SPEED = 0.85;   // playback speed of the female walk/run/idle animations (1 = original; lower = slower)
@@ -5539,13 +5540,13 @@ function drawCabMap(c, W, H, p) {
   }
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
-const busThrough = new WeakMap();
+const busThrough = new WeakMap(), gtTmp = {};
 function goesThrough(route, sp) {
   let m = busThrough.get(route); if (!m) busThrough.set(route, m = new Map());
   let ok = m.get(sp.id); if (ok !== undefined) return ok;
   ok = false; let lo = 1e9, hi = -1e9; const n = route.N, a = (sp.g0 || 0) + 30, b = sp.len - (sp.g1 || 0) - 30, w = (sp.info?.hw ?? 12) + 2;
   for (let k = 0; k < n * 2 && !ok; k++) {
-    const rx = route.X[k % n] - sp.px, rz = route.Z[k % n] - sp.pz, s = rx * sp.dx + rz * sp.dz;
+    sampleAt(route, k % n, gtTmp); const rx = gtTmp.x - sp.px, rz = gtTmp.z - sp.pz, s = rx * sp.dx + rz * sp.dz;
     if (s < 0 || s > sp.len || Math.abs(rz * sp.dx - rx * sp.dz) > w) { lo = 1e9; hi = -1e9; continue; }
     lo = Math.min(lo, s); hi = Math.max(hi, s); ok = lo <= a && hi >= b;
   }
@@ -5794,8 +5795,8 @@ function simplifyLoop(X, Z, N, tol) {   // Douglas-Peucker: the fewest points th
   const out = []; for (let k = 0; k < N; k++) if (keep[k]) out.push(X[k], Z[k]);
   out.push(X[0], Z[0]); return out;
 }
-function brtPoly(r) { if (r.poly) return r.poly; if (r.newCity) return (r.poly = simplifyLoop(r.X, r.Z, r.N, 1.5));   // keeps every corner exactly (even sampling cut corners into zigzags on the map)
-  const step = Math.max(1, Math.round(10 / r.ds)), a = []; for (let k = 0; k < r.N; k += step) a.push(r.X[k], r.Z[k]); a.push(r.X[0], r.Z[0]); return (r.poly = a); }
+function brtPoly(r) {   // the stored path points ARE the line's corners and bends
+  if (r.poly) return r.poly; const a = []; for (let k = 0; k < r.X.length; k++) a.push(r.X[k], r.Z[k]); return (r.poly = a); }
 function drawBrtLines(ctx, X, Y, S) {          // called from drawCityMap
   const bs = window.tilBuses; if (!brtMap.on || !bs || !bs.routes.size) return;
   const sel = brtMap.sel; if (nav.mini && !sel) return;

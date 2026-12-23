@@ -482,8 +482,46 @@ export function routeFromData(spec, env) {
   return null;
 }
 
+// ---------------------------------------------------------------- compact storage (memory budget, see PERFORMANCE-BUDGET.md)
+// Only the samples where something changes are kept; everything between two kept samples is a straight line. Read back by binary search.
+function keyPoints(n, chans, tols) {
+  const keep = [0]; let i = 0; const lo = chans.map(() => -Infinity), hi = chans.map(() => Infinity);
+  for (let j = 1; j < n; j++) {
+    let ok = true;
+    for (let c = 0; c < chans.length; c++) { const m = (chans[c][j] - chans[c][i]) / (j - i); if (m < lo[c] || m > hi[c]) { ok = false; break; } }
+    if (!ok) { i = j - 1; keep.push(i); lo.fill(-Infinity); hi.fill(Infinity); }
+    for (let c = 0; c < chans.length; c++) { const d = chans[c][j] - chans[c][i]; lo[c] = Math.max(lo[c], (d - tols[c]) / (j - i)); hi[c] = Math.min(hi[c], (d + tols[c]) / (j - i)); }
+  }
+  keep.push(n - 1); return keep;
+}
+function segment(K, f) { let a = 0, b = K.length - 2; while (a < b) { const m = (a + b + 1) >> 1; if (K[m] <= f) a = m; else b = m - 1; } return a; }
+export function compactRoute(r) {
+  if (r.PK) return r;
+  const n = r.S.length, S = new Float64Array(n + 1), V = new Float64Array(n + 1), F = new Float64Array(n + 1), D = new Float64Array(n + 1);
+  for (let i = 0, wrap = 0; i <= n; i++) { const k = i % n; if (i && r.S[k] < r.S[(i - 1) % n] - r.L / 2) wrap += r.L; S[i] = r.S[k] + wrap; V[i] = r.V[k]; F[i] = r.F[k]; D[i] = Math.min(25, r.D[k]); }
+  const t = keyPoints(n + 1, [S, V, F, D], [0.4, 0.8, 0, 0.06]);
+  r.TK = Uint32Array.from(t); r.S = Float32Array.from(t, i => S[i]); r.V = Uint8Array.from(t, i => Math.round(V[i] * 4)); r.F = Uint8Array.from(t, i => F[i]); r.D = Uint8Array.from(t, i => Math.round(D[i] * 10)); r.samples = n;
+  const N = r.N, X = new Float64Array(N + 1), Z = new Float64Array(N + 1), I = new Float64Array(N + 1);
+  for (let i = 0; i <= N; i++) { X[i] = r.X[i % N]; Z[i] = r.Z[i % N]; I[i] = r.ind[i % N]; }
+  const p = keyPoints(N + 1, [X, Z, I], [0.25, 0.25, 0]);
+  r.PK = Uint32Array.from(p); r.X = Float32Array.from(p, i => X[i]); r.Z = Float32Array.from(p, i => Z[i]); r.ind = Uint8Array.from(p, i => I[i]);
+  return r;
+}
+export function sampleAt(r, k, out) {   // path sample k (0 .. N-1) of a compact route
+  const j = segment(r.PK, k), w = (k - r.PK[j]) / (r.PK[j + 1] - r.PK[j]);
+  out.x = r.X[j] + (r.X[j + 1] - r.X[j]) * w; out.z = r.Z[j] + (r.Z[j + 1] - r.Z[j]) * w; return out;
+}
+
 // ---------------------------------------------------------------- reading the timetable
 export function stateAt(route, m, now, o = {}) {   // bus number m of the route at absolute time `now` (seconds)
+  if (!route.TK) return rawStateAt(route, m, now, o);
+  const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, dt = route.dt || DT, f = Math.min(tau / dt, route.samples), K = route.TK;
+  const j = segment(K, f), span = K[j + 1] - K[j], u = (f - K[j]) / span, v0 = route.V[j] / 4, v1 = route.V[j + 1] / 4, d0 = route.D[j] / 10, d1 = route.D[j + 1] / 10;
+  o.s = (route.S[j] + (route.S[j + 1] - route.S[j]) * u) % route.L; o.v = v0 + (v1 - v0) * u; o.accel = (v1 - v0) / (span * dt); o.flag = route.F[j];
+  o.dwell = d1 >= d0 ? d0 + (d1 - d0) * u : d0 + (f - K[j]) * dt; o.tau = tau;
+  return o;
+}
+function rawStateAt(route, m, now, o) {   // full-resolution timetable (only while a line is being planned)
   const T = route.T, tau = (((now - route.phase - m * HEADWAY) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
   let a = route.S[i], b = route.S[i2]; if (b < a - route.L / 2) b += route.L;           // wrapped past the end of the loop
   const s = (a + (b - a) * u) % route.L;
@@ -492,8 +530,10 @@ export function stateAt(route, m, now, o = {}) {   // bus number m of the route 
   return o;
 }
 export function pointAt(route, sRel, out) {   // position on the loop; sRel counts from the first stop
-  const N = route.N, sp = (((sRel + route.s0) % route.L) + route.L) % route.L, f = sp / route.ds, i = Math.floor(f) % N, u = f - Math.floor(f), j = (i + 1) % N;
-  out.x = route.X[i] + (route.X[j] - route.X[i]) * u; out.z = route.Z[i] + (route.Z[j] - route.Z[i]) * u; out.ind = route.ind[i];
+  const sp = (((sRel + route.s0) % route.L) + route.L) % route.L, f = sp / route.ds;
+  if (!route.PK) { const N = route.N, i = Math.floor(f) % N, u = f - Math.floor(f), j = (i + 1) % N; out.x = route.X[i] + (route.X[j] - route.X[i]) * u; out.z = route.Z[i] + (route.Z[j] - route.Z[i]) * u; out.ind = route.ind[i]; return out; }
+  const g = Math.min(f, route.N), K = route.PK, j = segment(K, g), w = (g - K[j]) / (K[j + 1] - K[j]);
+  out.x = route.X[j] + (route.X[j + 1] - route.X[j]) * w; out.z = route.Z[j] + (route.Z[j + 1] - route.Z[j]) * w; out.ind = route.ind[j];
   return out;
 }
 

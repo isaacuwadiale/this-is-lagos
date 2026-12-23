@@ -1,6 +1,7 @@
 // New-city bus lines. Same buses and timetable engine as the old city; only the road geometry differs.
 import { COVER, LINE_PATHS } from './new-city-lines-data.js';
 import { EXTRA_PATHS } from './extra-lines-data.js';
+import { TIMETABLES } from './new-city-timetables.js';
 import * as D from './expansion-data.js';
 import { shelterStops, approachLight } from './expansion-roads.js';
 import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF, quarter } from './bus-planner.js';
@@ -247,7 +248,14 @@ export async function buildNewCityLines(bus, ctx) {
       let lap = simulate(env, P, 40, 1e5, 0, false).L;
       if (!isFinite(lap)) { console.warn('[NEW BUS] a light never opens', colorName); P.holds = []; lap = simulate(env, P, 40, 1e5, 0, false).L; }
       let route = null, fleet = Math.ceil((lap + 180) / HEADWAY);
+      const saved = TIMETABLES[n];   // [fleet, speed, wait per stop, phase, extra waits, stop count, loop length]: one simulation instead of a long search
+      if (saved && saved[5] === stops.length && Math.abs(saved[6] - g.L) < 2) {
+        const [fl, vc, h, p, extra] = saved, waits = new Float32Array(stops.length); for (const [i, d] of extra) waits[i] = d;
+        const r = simulate(env, P, vc, fl * HEADWAY, p, true, h, 0, waits);
+        if (r.S) { fleet = fl; route = { id, name: 'BUS ' + id, color, fleet: fl, phase: p, T: fl * HEADWAY, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr }; }
+      }
       if (!(fleet <= 50)) { console.warn('[NEW BUS] too long', colorName, fleet); continue; }
+      let used = null;
       for (let extra = 0; !route && extra < 4; extra++, fleet++) {
         const spec = { id, name: 'BUS ' + id, color, fleet }, base = baseFit(spec, env, [], P, 150); if (!base) continue;
         base.env = env; base.lit = true;
@@ -255,13 +263,16 @@ export async function buildNewCityLines(bus, ctx) {
         for (let p = 0; p < 240; p += 30) { phases.push([countClashes(stops, simulate(env, P, base.vc, base.T, p, false, base.h).arr || base.arr, p, registry), p]); await wait(); }
         phases.sort((a, b) => a[0] - b[0]);
         if (phases[0][0] <= 12) route = resolveFit(base, registry, phases[0][1]);
+        if (route) used = [route.fleet, route.vc, route.extraHold, route.phase, route.stopHolds, stops.length, g.L];
         if (!route) {   // no clash-free timing: run it at the best phase
           const p = phases[0][1], r = simulate(env, P, base.vc, base.T, p, true, base.h);
+          if (r.S) used = [fleet, base.vc, base.h, p, [], stops.length, g.L];
           if (r.S) route = { ...spec, phase: p, T: base.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
         }
         await wait();
       }
       if (!route) { console.warn('[NEW BUS] no timetable fits', colorName); continue; }
+      if (used) ctx.record?.(n, used);
       const names = [stops[0], stops.filter(s => !s.dir).pop() || stops[0]].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
       addShelters(registry, shelterList(route));
