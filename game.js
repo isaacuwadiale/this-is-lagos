@@ -3356,13 +3356,26 @@ function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps 
   u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
   u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3, ...sigLit(e.g || 0) });
 }
-function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,0,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
+function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,v.root.position.y-0.3,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
   const root=makeVehicleVisual(colorInt(v.color),1,v.vehicle_name||v.name);root.position.set(x,0.3,z);root.rotation.y=yaw||0;scene.add(root);
   const car={id:v.id,name:v.vehicle_name||v.name,root,carId:v.unit_id||null,color:v.color,pin:v.start_pin||null,catalogId:v.catalog_vehicle_id,specs:vehicleSpecs.get(v.catalog_vehicle_id),ownerId:window.tilGetUserId?.()||null,foreign:false};
   parkedVehicles.push(car); warmCarShaders(car); return car;
 }
-function saveParking(pv, x, z, yaw, release) {   // the car's position is saved at once, like the character's position (release = the driver is getting out)
+// Bridges are solid ground for parked cars too: the height is remembered on this device, else taken from the deck the car lines up with.
+const CAR_H = 'til-car-height:';
+function restCarsOnDecks() {
+  for (const v of parkedVehicles) {
+    if (v === activeVehicle || v.display || !v.root) continue;
+    const p = v.root.position; let h = null;
+    try { const m = JSON.parse(localStorage.getItem(CAR_H + v.id)); if (m && Math.hypot(m.x - p.x, m.z - p.z) < 2) h = m.h; } catch (_) {}
+    if (h === null) h = busDeckY(p.x, p.z, v.root.rotation.y);
+    if (Math.abs(h) > 0.5) p.y = 0.3 + h;
+  }
+}
+setInterval(restCarsOnDecks, 500);
+function saveParking(pv, x, z, yaw, release) {
+  if (pv?.id && pv.root) { try { localStorage.setItem(CAR_H + pv.id, JSON.stringify({ x, z, h: pv.root.position.y - 0.3 })); } catch (_) {} }   // the car's position is saved at once, like the character's position (release = the driver is getting out)
   if (!pv || pv.noSave || pv.display || !pv.id || String(pv.id).startsWith('owned-') || !window.tilSupabase || !window.tilGetUserId?.()) return;
   let label = null;
   try { label = `${navStreet(x, z)}, ${mapNearestDistrict(x, z)}`; } catch (_) {}
