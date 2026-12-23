@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
+import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
 import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
@@ -455,7 +455,9 @@ export function createBusSystem(ctx) {
   function startPlanning() {
     if (started) return; started = true;
     for (const spec of BUS_ROUTES) pending.push(spec);
-    const tick = () => {
+    let sliceFrom = 0;   // work at most 8 ms, then let the game draw
+    const build = async spec => { const it = routeSteps(spec, env); for (;;) { const q = it.next(); if (q.done) return q.value; if (performance.now() - sliceFrom > 8) { await new Promise(r => setTimeout(r, 12)); sliceFrom = performance.now(); } } };
+    const tick = async () => {
       let spec = pending.shift();
       if (!spec && !feedersDone) {   // v53: every stop location that no line reaches gets a short out-and-back feeder line (timetabled like every line)
         feedersDone = true;
@@ -469,17 +471,17 @@ export function createBusSystem(ctx) {
       try {
         let route = null;
         if (spec.feeder) {
-          for (const path of feederPaths(...spec.feeder)) { route = routeFromData({ ...spec, path }, env); if (route) break; }
+          for (const path of feederPaths(...spec.feeder)) { route = await build({ ...spec, path }); if (route) break; }
           if (!route) {   // end junctions cannot turn a bus round: one-way loops round the block, one per direction (each serves one shelter of the pair)
             let first = true;
             for (const rev of [false, true]) for (const cycle of feederCycles(...spec.feeder, rev)) {
               const sp = first ? spec : (() => { const id = feederNext++, col = busColour(id - 10); return { ...spec, id, name: 'BUS ' + id, colorName: col[0], color: col[1], color2: col[2] || col[1] }; })();
-              const rt = routeFromData({ ...sp, cycle }, env);
+              const rt = await build({ ...sp, cycle });
               if (rt) { if (first) { route = rt; first = false; } else finishRoute(rt, sp); break; }
             }
           }
         }
-        else route = routeFromData({ ...spec, hold: spec.hold }, env);
+        else route = await build({ ...spec, hold: spec.hold });
         if (route) finishRoute(route, spec); else console.warn('[BRT] ' + spec.name + ' does not match the current roads - skipped');
       } catch (e) { console.error('[BRT] could not build', spec.name, e); }
       setTimeout(tick, IS_MOBILE ? 40 : 12);

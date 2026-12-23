@@ -460,7 +460,8 @@ export function fitRouteShelter(spec, env, cyc, P, registry, phase, reserve = 10
 }
 
 // Rebuild a route from saved data (loop + cruise speed + hold): one simulation, no search. Returns null if the roads no longer match.
-export function routeFromData(spec, env) {
+export function routeFromData(spec, env) { const it = routeSteps(spec, env); for (;;) { const q = it.next(); if (q.done) return q.value; } }
+export function* routeSteps(spec, env) {   // the same work in small steps, so the game can draw in between
   const cyc = spec.path ? pathToCycle(spec.path) : spec.cycle;
   for (let k = 0; k < cyc.length; k++) { const a = cyc[k], b = cyc[(k + 1) % cyc.length], d = dirOf(a, b); if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) !== 1) return null; const [ax, g, c] = blk(a[0], a[1], d); if (!env.blockOpen(ax, g, c)) return null; }
   // the line as saved; only if its roads no longer work (a light that never opens) are its ends pulled back one junction at a time
@@ -469,7 +470,8 @@ export function routeFromData(spec, env) {
   else cuts.push([0, 0]);
   for (const [ca, cb] of cuts) {
     const cy = full ? pathToCycle(full.slice(ca, full.length - cb)) : cyc, P = prepare(env, cy); if (!P) continue;
-    const r = scheduleLine(env, P, spec.id, env.registry, spec.fleet);
+    yield;
+    const r = yield* scheduleSteps(env, P, spec.id, env.registry, spec.fleet);
     if (r) return { ...packRoute({ ...spec, fleet: r.fleet, phase: r.phase }, P, r.sim, cy, r.vc, 0, 0), T: r.T, H: r.H, trimmed: ca + cb };
   }
   return null;
@@ -498,21 +500,22 @@ export function* scheduleSteps(env, P, id, registry, target = 0) {
   const own = P.holds.some(h => h.ph), city = P.holds.some(h => !h.ph), g = own && city ? 120 : own ? 40 : 30;
   const base = (id * 37) % g;                                            // moving the start by whole light cycles changes nothing on the road
   const lap = vc => simulate(env, P, vc, 1e5, base, false);
-  const first = lap(CRUISE); if (!isFinite(first.L)) return null;
+  const first = lap(CRUISE); yield; if (!isFinite(first.L)) return null;
   const want = target || Math.max(1, Math.ceil(first.L / 240));           // about as many buses as before: more buses would crowd the road
   const { H, fleet, T } = lineInterval(first.L, want, g);
   // the lap must end no later than T, and as close to it as possible. Lights make the lap time move in steps,
   // and hurrying or easing off between lights changes little, so normal running speed is kept.
   let vc = CRUISE, slow = Infinity, sv = CRUISE, got = first.L;
   const attempt = (v, from, w) => { const t = simulate(env, P, v, 1e5, base, false, 0, 0, null, from, w).L; if (t <= T && t > got) { got = t; vc = v; slow = from; sv = w; } return t <= T; };
-  const near = () => T - got <= 5;
+  const near = () => T - got <= 20;
   // the lights can swallow a small change of speed, so any time still spare is used by driving slowly over the last part of the lap:
   // search for where that slow part has to begin
-  for (const w of [30, 22, 14, 10]) {
+  for (const w of [14, 10]) {
     if (near()) break;
     const v = CRUISE; let lo = 0, hi = P.L;
     for (let it = 0; it < 7 && !near(); it++) { const from = (lo + hi) / 2; if (attempt(v, from, w)) hi = from; else lo = from; yield; }
   }
+  yield;
   return finishSchedule(env, P, id, registry, g, base, [vc, slow, sv], H, fleet);
 }
 function finishSchedule(env, P, id, registry, g, base, [vc, slow, sv], H, fleet) {

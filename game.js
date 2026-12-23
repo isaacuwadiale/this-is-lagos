@@ -46,9 +46,9 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: IS_MOBILE ? 'default' : 'high-performance',
   stencil: false
 });
-const MIN_SCALE = IS_MOBILE ? 0.6 : 0.6;   // never below ~1.2 pixels per CSS pixel on a 2x phone
+const MIN_SCALE = IS_MOBILE ? 0.75 : Math.min(1, 1 / Math.min(devicePixelRatio || 1, 1.5));   // never blurry: computer at least 1 pixel per CSS pixel, 2x phone at least 1.5
 let renderScale = IS_MOBILE ? 0.8 : 1.0;   // 0.8 x 2 = 1.6 pixels per CSS pixel on a phone
-const MAX_DPR = IS_MOBILE ? Math.min(devicePixelRatio || 1, 2) : Math.min(devicePixelRatio || 1, 1.15);   // phones were drawn at 1 pixel per CSS pixel or less = blocky / dotted lines
+const MAX_DPR = IS_MOBILE ? Math.min(devicePixelRatio || 1, 2) : Math.min(devicePixelRatio || 1, 1.5);   // phones were drawn at 1 pixel per CSS pixel or less = blocky / dotted lines
 renderer.setPixelRatio(MAX_DPR * renderScale);
 renderer.setSize(innerWidth, innerHeight);
 renderer.localClippingEnabled = true;   // the car body is clipped open around the cabin so the interior shows in driver view
@@ -381,10 +381,10 @@ busLaneCtx.fillStyle = busLaneCtx.strokeStyle = '#f4f2df';                      
 busLaneCtx.lineJoin = 'round'; busLaneCtx.lineWidth = 7;                          // a little extra weight so the strokes read as thick as road paint
 busLaneCtx.strokeText('BUS', 128, 66); busLaneCtx.fillText('BUS', 128, 66);
 const busLaneTexture = new THREE.CanvasTexture(busLaneCanvas);
-busLaneTexture.generateMipmaps = false; busLaneTexture.minFilter = THREE.LinearFilter;
+mipmapped(busLaneTexture, 8);   // keeps the road lettering steady instead of shimmering
 if ('colorSpace' in busLaneTexture) busLaneTexture.colorSpace = THREE.SRGBColorSpace;
 // Same kind of material as the lane lines (flat white, same polygon offset); alphaTest instead of blending = it behaves like painted road.
-const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 keepVisible(poleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
 const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT / 2, 0);
 const armGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 6); armGeo.rotateZ(-Math.PI / 2); armGeo.translate(0.5, STREETLIGHT_HEIGHT - 0.7, 0);
@@ -5260,9 +5260,9 @@ function animate() {
     const fps = fpsFrames / fpsSampleTime;
     if (dbgEl) dbgEl.textContent = `fps ${fps.toFixed(0)}  scale ${renderScale.toFixed(2)}\ncalls ${renderer.info.render.calls}  tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k\ngeometries ${renderer.info.memory.geometries}  textures ${renderer.info.memory.textures}\nchunks ${loadedChunks.size}  jobs ${taskQueue.length}\nJS heap ${performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : 'n/a'}\nv0.76  avatar: ${avatarInfo}`;
     fpsSampleTime = 0; fpsFrames = 0;
-    if (fps < 26) { slowSamples++; fastSamples = 0; } else if (fps > 55) { fastSamples++; slowSamples = 0; } else slowSamples = fastSamples = 0;
+    if (fps < 26) { slowSamples++; fastSamples = 0; } else if (fps > 45) { fastSamples++; slowSamples = 0; } else slowSamples = fastSamples = 0;
     if (slowSamples >= 2 && renderScale > MIN_SCALE) { renderScale = Math.max(MIN_SCALE, renderScale - 0.1); applyResolution(); slowSamples = 0; }
-    else if (fastSamples >= 5 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
+    else if (fastSamples >= 3 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
   }
 
   worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)
