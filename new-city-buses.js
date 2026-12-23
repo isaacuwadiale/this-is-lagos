@@ -1,5 +1,6 @@
 // New-city bus lines. Same buses and timetable engine as the old city; only the road geometry differs.
 import { COVER, LINE_PATHS } from './new-city-lines-data.js';
+import { EXTRA_PATHS } from './extra-lines-data.js';
 import * as D from './expansion-data.js';
 import { shelterStops, approachLight } from './expansion-roads.js';
 import { HEADWAY, baseFit, resolveFit, simulate, countClashes, shelterList, addShelters, lightInfo, HOLD_BACK, BUS_LEN_HALF, quarter } from './bus-planner.js';
@@ -160,7 +161,7 @@ function laneOf(pts, hw) {   // right-hand lane of a road, with a smooth imagina
   out.push(seg[seg.length - 1].b);
   return out;
 }
-function offRoad(road, cache) {   // share of a path (new-city part) that is not on a built road piece
+export function offRoad(road, cache) {   // share of a path (new-city part) that is not on a built road piece
   let all = 0, off = 0;
   for (let i = 1; i < road.length; i++) {
     const a = road[i - 1], b = road[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 40));
@@ -178,7 +179,7 @@ function offRoad(road, cache) {   // share of a path (new-city part) that is not
   }
   return all ? off / all : 0;
 }
-function geometry(ctx, road, cache) {   // out on the right-hand lane, turn round, back on the other side
+export function geometry(ctx, road, cache) {   // out on the right-hand lane, turn round, back on the other side
   const dense = [];
   for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(dist(a, b) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); }
   dense.push(road[road.length - 1]);
@@ -190,7 +191,7 @@ function geometry(ctx, road, cache) {   // out on the right-hand lane, turn roun
   return { rs: { X, Z, N, ds }, L, dense };
 }
 
-async function shelters(ctx, dense, cache) {
+export async function shelters(ctx, dense, cache) {
   const out = [], keys = new Set();
   for (const [x, z] of dense) {
     if (Math.max(Math.abs(x), Math.abs(z)) <= D.OLD_HALF) { const s = ctx.oldStop(x, z); if (s) out.push(s); continue; }
@@ -204,7 +205,7 @@ async function shelters(ctx, dense, cache) {
   return out;
 }
 
-function stopsOnLoop({ rs: { X, Z, N, ds }, L }, list) {
+export function stopsOnLoop({ rs: { X, Z, N, ds }, L }, list) {
   const stops = [], grid = new Map();
   for (let k = 0; k < N; k++) { const key = Math.floor(X[k] / 100) + ',' + Math.floor(Z[k] / 100); let a = grid.get(key); if (!a) grid.set(key, a = []); a.push(k); }
   for (const q of list) for (const dir of [0, 1]) {
@@ -224,9 +225,10 @@ export async function buildNewCityLines(bus, ctx) {
   const ring = ctx.ringSignals ? ctx.ringSignals() : [], env = ctx.env || {};
   for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
-  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })));   // quick coverage lines first
+  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })), EXTRA_PATHS.map(p => ({ p, extra: true })));   // quick coverage lines first
   for (const [n, job] of jobs.entries()) {
     const [colorName, color] = colourFor(n);
+    if (job.extra && id < 2000) id = 2000;   // own number range: never collides with feeder numbers
     try {
       const raw = job.p || ctx.path(...job.ends.slice(0, 4)); if (!raw) { console.warn('[NEW BUS] no road', colorName); continue; }
       const road = cleanPath(raw); if (road.length < 2) continue;

@@ -3231,12 +3231,15 @@ function forEachSolidCar(x, z, rad, skip, fn) {   // parked, showroom and other 
     fn(v);
   }
 }
+const sameLevel = q => Math.abs((q.y || 0) - player.position.y) < 8;   // same deck / ground level as the player
+const trainBoxes = () => (EXP.trainBoxes || []).filter(sameLevel);
 // How deep a walking player standing at (x, z) would be inside something: > 0 = overlapping, <= 0 = clear.
 function walkerPenetration(x, z) {
   let pen = -Infinity;
   for (const b of staticRectsNear(x, z, WALKER_R + 2)) { const p = circleVsAabb(x, z, WALKER_R, b, SKIN); if (p > pen) pen = p; }
   forEachSolidCar(x, z, VEHICLE_HALF_L + 3, activeVehicle, v => { const p = circleVsObb(x, z, WALKER_R, carObb(v), SKIN); if (p > pen) pen = p; });
-  if (busSysRef && !ride) busSysRef.forEachBox(x, z, WALKER_R + 4, q => { const p = circleVsObb(x, z, WALKER_R, q, SKIN); if (p > pen) pen = p; });   // a bus is solid
+  if (busSysRef && !ride) busSysRef.forEachBox(x, z, WALKER_R + 4, q => { if (!sameLevel(q)) return; const p = circleVsObb(x, z, WALKER_R, q, SKIN); if (p > pen) pen = p; });   // a bus is solid
+  for (const q of trainBoxes()) { const p = circleVsObb(x, z, WALKER_R, q, SKIN); if (p > pen) pen = p; }   // a train is solid
   if (mp) for (const w of mp.walkers()) { const p = circleVsCircle(x, z, WALKER_R, w.x, w.z, w.r, SKIN); if (p > pen) pen = p; }
   if (Math.abs(x) > 5000 || Math.abs(z) > 5000 || player.position.y > 0.5 || Math.abs(Math.abs(x) - 1890) < 60 || Math.abs(Math.abs(z) - 1890) < 60) { const p = EXP.walkerPen(x, z, WALKER_R, player.position.y); if (p > pen) pen = p; }   // rivers, sea, bridges, flyovers, new-city buildings
   return pen;
@@ -3248,8 +3251,9 @@ function carBlockedObb(cx, cz, yaw, skip) {
   let hit = false;
   forEachSolidCar(cx, cz, reach * 2, skip, v => { if (!hit && obbVsObb(o, carObb(v), SKIN)) hit = true; });
   if (hit) return true;
-  if (busSysRef) busSysRef.forEachBox(cx, cz, reach, q => { if (!hit && obbVsObb(o, q, SKIN)) hit = true; });   // a bus is solid
+  if (busSysRef) busSysRef.forEachBox(cx, cz, reach, q => { if (!hit && sameLevel(q) && obbVsObb(o, q, SKIN)) hit = true; });   // a bus is solid
   if (hit) return true;
+  if (trainBoxes().some(q => obbVsObb(o, q, SKIN))) return true;
   if (mp) for (const w of mp.walkers()) if (obbVsCircle(o, w.x, w.z, w.r, SKIN)) return true;
   if (EXP.carBlocked(cx, cz, yaw, o.hw, o.hl, player.position.y)) return true;
   return false;
@@ -5421,6 +5425,7 @@ function animate() {
     player.position.y = EXP.heightAt(player.position.x, player.position.z, player.position.y);
     if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
   }
+  pushFromTrains();
   pushFromBuses();   // a bus that drives into a walker / a driven car shoves it clear at once (never the other way round: every screen shows the same bus)
 
   if (weather === 'Rain') {
@@ -5671,16 +5676,27 @@ function busInteract() {   // the E key: get off, board, or (false) fall through
   if (b) { boardBus(b); return true; }
   return false;
 }
+function pushFromTrains() {   // a train that runs into a walker / driven car shoves it clear
+  if (ride) return;
+  let x = player.position.x, z = player.position.z, hit = false;
+  for (const q of trainBoxes()) {
+    if (activeVehicle) { const mt = obbMtv({ x, z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y }, q, 0); if (mt) { x += mt.dx; z += mt.dz; hit = true; } }
+    else { const pp = pushCircleSideways(x, z, WALKER_R, q); if (pp) { x = pp.x; z = pp.z; hit = true; } }
+  }
+  if (!hit) return;
+  player.position.x = x; player.position.z = z;
+  if (activeVehicle) { vehicleSpeed *= 0.4; activeVehicle.root.position.set(x, 0.3 + player.position.y, z); }
+}
 function pushFromBuses() {
   if (ride || !busSysRef) return;
   if (activeVehicle) {
     const o = { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y };
     let hit = false;
-    busSysRef.forEachBox(o.x, o.z, 40, q => { const mt = obbMtv(o, q, 0); if (mt) { o.x += mt.dx; o.z += mt.dz; hit = true; } });
-    if (hit) { player.position.x = o.x; player.position.z = o.z; vehicleSpeed *= 0.4; activeVehicle.root.position.set(o.x, 0.3, o.z); }
+    busSysRef.forEachBox(o.x, o.z, 40, q => { if (!sameLevel(q)) return; const mt = obbMtv(o, q, 0); if (mt) { o.x += mt.dx; o.z += mt.dz; hit = true; } });
+    if (hit) { player.position.x = o.x; player.position.z = o.z; vehicleSpeed *= 0.4; activeVehicle.root.position.set(o.x, 0.3 + player.position.y, o.z); }
   } else {
     let x = player.position.x, z = player.position.z, hit = false;
-    busSysRef.forEachBox(x, z, 8, q => { const pp = pushCircleSideways(x, z, WALKER_R, q); if (pp) { x = pp.x; z = pp.z; hit = true; } });
+    busSysRef.forEachBox(x, z, 8, q => { if (!sameLevel(q)) return; const pp = pushCircleSideways(x, z, WALKER_R, q); if (pp) { x = pp.x; z = pp.z; hit = true; } });
     if (hit) { player.position.x = x; player.position.z = z; }
   }
 }

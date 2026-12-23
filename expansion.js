@@ -523,6 +523,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   }
 
   const trains = createTrains(scene);
+  EXP.trainBoxes = trains.boxes;
   // ------------------------------------------------------------ per frame
   let waterT = 0;
   let tramNow = performance.now() / 1000;

@@ -433,6 +433,8 @@ export function createBusSystem(ctx) {
   const selfUid = () => (ctx.selfUid && ctx.selfUid()) || '';
   const scanAt = new Map();                                              // numeric key -> when a plain-timetable bus may look ahead next
   const dyns = new Map();                                                 // numeric key -> dynamic state (delay / lane / rate) of a bus that is not on plain timetable
+  const cellKey = (x, z) => Math.floor(x / showDist) * 4096 + Math.floor(z / showDist);
+  const nearLine = (route, x, z) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (route.cells.has(cellKey(x + i * showDist, z + j * showDist))) return true; return false; };
   const dk = (route, m) => route.id * 100 + m;
   const pendingClear = []; let lastT = 0;
   let riderKey = null;                       // 'routeId:m' of the bus the local player is inside (always drawn)
@@ -493,6 +495,8 @@ export function createBusSystem(ctx) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let k = 0; k < route.N; k++) { const x = route.X[k], z = route.Z[k]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
     route.bounds = [x0, x1, z0, z1];
+    route.cells = new Set();                                              // map squares the line passes through (lines far away cost nothing per frame)
+    for (let k = 0; k < route.N; k += 16) route.cells.add(cellKey(route.X[k], route.Z[k]));
     routes.set(route.id, route);
   }
 
@@ -550,8 +554,7 @@ export function createBusSystem(ctx) {
     if (!routes.size) return;
     const t = now(), dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; const px = player.position.x, pz = player.position.z, cand = [];
     for (const route of routes.values()) {
-      const bb = route.bounds;
-      if (px < bb[0] - showDist || px > bb[1] + showDist || pz < bb[2] - showDist || pz > bb[3] + showDist) continue;
+      if (!nearLine(route, px, pz)) continue;
       for (let m = 0; m < route.fleet; m++) {
         const dy0 = dyns.get(dk(route, m)), st = stateAt(route, m, dy0 ? t - dy0.delay : t, scanSt); pointAt(route, st.s, tmpP);
         const dx = tmpP.x - px, dz = tmpP.z - pz, d2 = dx * dx + dz * dz;
@@ -575,6 +578,7 @@ export function createBusSystem(ctx) {
       const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, c.route) : 0, o.z); b.root.rotation.y = o.yaw;
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
+      b.box.y = b.root.position.y;                                       // deck height: a bus on a flyover does not touch what is under it
       stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
       if (b.fresh) { b.steerS = o.steer; b.fresh = false; }
