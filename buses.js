@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, HEADWAY, DWELL, compactRoute, sampleAt } from './bus-planner.js';
+import { routeFromData, feederPaths, feederCycles, stateAt, pointAt, lightOpen, HEADWAY, DWELL, compactRoute, sampleAt, moveWaits, laybyAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
 import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
@@ -379,7 +379,7 @@ function boardTexture(number, street) {   // electronic board: black, white glow
   c.fillStyle = '#05070a'; c.fillRect(0, 0, 512, 96);
   c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 2; c.strokeRect(3, 3, 506, 90);
   c.shadowColor = '#ffffff'; c.shadowBlur = 8; c.fillStyle = '#ffffff'; c.textBaseline = 'middle';
-  c.font = 'bold 66px system-ui, Arial, sans-serif'; c.textAlign = 'center'; c.fillText(String(number), 62, 52);
+  c.font = 'bold 42px system-ui, Arial, sans-serif'; c.textAlign = 'center'; c.fillText(String(number), 62, 52);
   c.shadowBlur = 0; c.fillRect(118, 14, 3, 68); c.shadowBlur = 8;
   let size = 44; c.textAlign = 'left';
   do { c.font = `bold ${size}px system-ui, Arial, sans-serif`; size -= 2; } while (c.measureText(street).width > 372 && size > 18);
@@ -423,6 +423,7 @@ function makeBusObject(scale) {
 }
 
 // ---------------------------------------------------------------- the system
+const LAYBY = 13;   // sideways distance from the bus lane to the waiting spot beside the road
 export function createBusSystem(ctx) {
   const { scene, now, player, isDark, IS_MOBILE, VEHICLE_SCALE } = ctx;
   const routes = new Map(), pending = [], pool = [], active = new Map();
@@ -490,6 +491,12 @@ export function createBusSystem(ctx) {
   const paintOf = c => { let m = paints.get(c); if (!m) paints.set(c, m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.2 })); return m; };
   function finishRoute(route, spec) {
     route.colorName = spec.colorName; route.color2 = spec.color2;
+    const spot = {}, a = {}, b = {};
+    moveWaits(route, s => {                                              // is there clear ground beside the road here?
+      pointAt(route, s + 12, a); pointAt(route, s - 12, b); pointAt(route, s, spot);
+      const l = Math.hypot(a.x - b.x, a.z - b.z) || 1, fx = (a.x - b.x) / l, fz = (a.z - b.z) / l;
+      return !ctx.clearAt || ctx.clearAt(spot.x - fz * LAYBY, spot.z + fx * LAYBY, fx, fz);
+    });
     compactRoute(route);                                                 // memory budget: keep only the points where something changes
     route.paint = paintOf(spec.color); route.paint2 = paintOf(spec.color2);
     route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
@@ -506,6 +513,10 @@ export function createBusSystem(ctx) {
   function pose(route, m, t, o) {
     const st = stateAt(route, m, t), s = st.s;
     pointAt(route, s + 12, tmpA); pointAt(route, s, tmpB); pointAt(route, s - 12, tmpC);
+    if (route.laybys && route.laybys.length) {
+      const l = Math.hypot(tmpA.x - tmpC.x, tmpA.z - tmpC.z) || 1, rx = -(tmpA.z - tmpC.z) / l, rz = (tmpA.x - tmpC.x) / l;
+      for (const [p, ds] of [[tmpA, 12], [tmpB, 0], [tmpC, -12]]) { const k = laybyAt(route, s + ds + 0) * LAYBY; p.x += rx * k; p.z += rz * k; }
+    }
     o.x = tmpB.x; o.z = tmpB.z;
     const fx = tmpA.x - tmpC.x, fz = tmpA.z - tmpC.z;
     o.yaw = Math.atan2(fx, fz);
@@ -658,11 +669,11 @@ export function createBusSystem(ctx) {
     for (const b of active.values()) {
       const ob = b.box; if (b.key === key || !ob || Math.abs(ob.x - nx) > 90 || Math.abs(ob.z - nz) > 90) continue;
       const orr = routes.get(ob.routeId), y = me.info && orr && ob.s != null ? mustYield(me.info, key, passInfo(orr, ob.s), ob.key) : null;
-      if (y === false) continue;                                                  // I have the right of way over this bus: drive on
+      if (y === false && ob.v > 0.5) continue;                                    // I have the right of way over a MOVING bus; a standing one is never driven through
       let yy = y;
       if (yy === null && orr && (me.newCity || orr.newCity)) {                    // new city: a bus on a CROSSING road - exactly one of the two waits, the other drives straight through
         const turn = Math.abs(Math.atan2(Math.sin(ob.yaw - me.yaw), Math.cos(ob.yaw - me.yaw)));
-        if (turn > 0.6) { if (ob.key > key) continue; yy = true; }
+        if (turn > 0.6) { if (ob.key > key && ob.v > 0.5) continue; yy = true; }
       }
       out.push({ ob, y: yy });
     }
@@ -680,8 +691,7 @@ export function createBusSystem(ctx) {
     const qWait = d ? d.busWait || 0 : 0, yWait = d ? d.yWait || 0 : 0;           // how long it has waited for a bus: a bus never waits for ever
     const hitKind = boxes => {                                                      // 0 free, 1 walker / car, 2 bus in the same lane (queue), 3 bus in a junction conflict
       for (const q of boxes) for (const e of others) {
-        if (e.y === true ? yWait > 4 : qWait > 25) continue;
-        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : 2;
+        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : e.ob.v < 0.5 ? 4 : 2;
       }
       return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
     };
@@ -692,7 +702,7 @@ export function createBusSystem(ctx) {
       for (let k = 0; k < BR.length - 1; k++) {
         if (BR[k] >= red) break;
         const kind = hitKind(pathBoxes(route, sFront + BR[k], sFront + BR[k + 1], lane, HW_U + 0.3));
-        if (kind) { r = { gap: BR[k], bus: kind >= 2, yield: kind === 3 }; break; }
+        if (kind) { r = { gap: BR[k], bus: kind >= 2, yield: kind === 3, still: kind === 1 || kind === 4 }; break; }
       }
       if (red < r.gap) r = { gap: red, bus: false, light: true };
       cache.set(lane, r); return r;
@@ -713,7 +723,7 @@ export function createBusSystem(ctx) {
     d.yWait = sc.yield && sc.gap < 14 ? (d.yWait || 0) + dt : Math.max(0, (d.yWait || 0) - dt * 0.5);
     const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
     stepDyn(d, dt, {
-      scan: lane => scan(lane), vt: st.vt || st.v, dwelling: st.flag === 1 || atJunction || sc.bus || sc.light,
+      scan: lane => scan(lane), vt: st.vt || st.v, dwelling: st.flag === 1 || st.flag === 4 || atJunction || sc.light,
       rearClear: () => { const r = pathBoxes(route, o.s - HL_U - 10, o.s - HL_U, 0, HW_U + 0.3); return !hitKind(r); },
       laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + 14, 0, HW_U + 0.3); return !hitKind(l); },
       frontDelay: front ? front.delay : null

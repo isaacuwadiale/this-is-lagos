@@ -8,18 +8,19 @@ export const D = {
   RELEASE_GAP: 7,        // clear distance required before releasing a full stop
   RELEASE_T: 0.7,        // clear duration required before pulling away
   LAT: 11,               // adjacent-lane offset in bus model units
-  LAT_PER_M: 0.30,       // lateral travel is coupled to forward wheel travel
+  LAT_PER_M: 0.24,       // lateral travel is coupled to forward wheel travel
   BRAKE: 2.8,            // controlled but decisive braking
   ACCEL: 0.55,           // smooth pull-away
   CATCHUP: 1.18,         // modest recovery speed after a delay
   FOLLOW_GAP: 120,
   CRAWL: 0.35,            // slow forward movement while steering out
   PASS: 0.52,             // careful speed while passing / returning
-  CLEAR_AHEAD: 20,
+  CLEAR_AHEAD: 70,
+  EARLY: 62,             // start moving over this far from a standing obstruction
   STOP_GAP: 3,
   SLOW_DIST: 30,
-  SEE: 46,
-  BREAKS: [0, 3, 6, 10, 16, 24, 34, 46]
+  SEE: 80,
+  BREAKS: [0, 3, 6, 10, 16, 24, 34, 46, 62, 80]
 };
 export const STATE = { run: 0, brake: 1, around: 2, ret: 3, push: 4, layby: 5, catchup: 6 };
 
@@ -70,6 +71,11 @@ export function stepDyn(d, dt, env) {
     if (d.freeT >= D.RELEASE_T) { d.hold = false; d.gapS = m.gap; }
   }
 
+  // a standing obstruction seen well ahead: change lane early, while still rolling, so the move is a normal drive
+  if (d.latGoal === 0 && m.gap < D.EARLY && m.still && !env.dwelling && d.rate > 0.4) {
+    const side = env.scan(D.LAT);
+    if (side.gap > D.CLEAR_AHEAD) { d.latGoal = D.LAT; d.lane = D.LAT; d.gapS = side.gap; d.hold = false; d.freeT = 0; }
+  }
   let rateT = 1;
   const blocked = d.hold;
   if (blocked) {
@@ -129,7 +135,8 @@ export function stepDyn(d, dt, env) {
   const ds = (env.vt || 0) * d.rate * dt;
   const before = d.lat;
   const fwd = Math.max(0, ds);
-  d.lat += clamp(d.latGoal - d.lat, -D.LAT_PER_M * fwd, D.LAT_PER_M * fwd);
+  const ease = clamp(0.25 + Math.min(Math.abs(d.latGoal - d.lat), Math.abs(d.lat - (d.latGoal ? 0 : D.LAT))) / 4, 0.25, 1);   // gentle start and finish
+  d.lat += clamp(d.latGoal - d.lat, -D.LAT_PER_M * ease * fwd, D.LAT_PER_M * ease * fwd);
   steerHeading(d, dt, d.lat - before, ds);
   return d;
 }

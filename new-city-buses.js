@@ -1,6 +1,7 @@
 // New-city bus lines. Same buses and timetable engine as the old city; only the road geometry differs.
 import { COVER, LINE_PATHS } from './new-city-lines-data.js';
 import { EXTRA_PATHS } from './extra-lines-data.js';
+import { FIXED, MORE_PATHS } from './flyover-fixes.js';
 import { TIMETABLES } from './new-city-timetables.js';
 import * as D from './expansion-data.js';
 import { shelterStops, approachLight } from './expansion-roads.js';
@@ -226,8 +227,9 @@ export async function buildNewCityLines(bus, ctx) {
   const ring = ctx.ringSignals ? ctx.ringSignals() : [], env = ctx.env || {};
   for (const r of bus.routes.values()) addShelters(registry, shelterList(r));
   let id = 500;
-  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })), EXTRA_PATHS.map(p => ({ p, extra: true })));   // quick coverage lines first
-  for (const [n, job] of jobs.entries()) {
+  const jobs = COVER.concat(LINES.map((l, i) => ({ ends: l, p: LINE_PATHS[i] })), EXTRA_PATHS.map(p => ({ p, extra: true })), MORE_PATHS.map(p => ({ p, extra: true })));   // quick coverage lines first
+  for (let [n, job] of jobs.entries()) {
+    if (n in FIXED) { if (!FIXED[n]) continue; job = { ...job, p: FIXED[n] }; }
     const [colorName, color] = colourFor(n);
     if (job.extra && id < 2000) id = 2000;   // own number range: never collides with feeder numbers
     try {

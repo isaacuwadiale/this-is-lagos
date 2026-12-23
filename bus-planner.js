@@ -482,6 +482,61 @@ export function routeFromData(spec, env) {
   return null;
 }
 
+// ---------------------------------------------------------------- never more than DWELL seconds at a shelter
+// Spare timetable time is spent before the stop instead: a slower approach, or (longer waits) parked off the road short of the shelter.
+// Departure times do not change. Works on the raw timetable, before compactRoute().
+export function moveWaits(r, isClear) {
+  const n = r.S.length, dt = r.dt, L = r.L, KEEP = Math.ceil(DWELL / dt), at = k => ((k % n) + n) % n;
+  const rel = (s, st) => { let p = (s - st) % L; if (p > L / 2) p -= L; if (p <= -L / 2) p += L; return p; };
+  const herm = (u, d, m) => { const k = Math.min(m, 3 * d); return (u * u * u - 2 * u * u + u) * k + (-2 * u * u * u + 3 * u * u) * d + (u * u * u - u * u) * 0; };
+  r.laybys = []; r.longWaits = 0;
+  r.stops.forEach((stop, i) => {
+    const st = stop.rel, standing = k => (r.F[at(k)] === 1 || r.F[at(k)] === 3) && r.V[at(k)] < 0.05 && Math.abs(rel(r.S[at(k)], st)) < 0.6;
+    let i0 = Math.round(r.arr[i] / dt), guard = 0;
+    while (!standing(i0) && guard++ < 6) i0++;
+    if (!standing(i0)) return;
+    while (standing(i0 - 1) && guard++ < n) i0--;
+    let i1 = i0; while (standing(i1) && i1 - i0 < n) i1++;
+    const extra = (i1 - i0 - KEEP) * dt, ie = i1 - KEEP; if (extra <= 0.4) return;
+    const free = d => !r.holds.some(h => { const p = rel(h.rel, st); return p > -d - 5 && p <= 0.5; }) && !(r.turns || []).some(t => { const p = rel(t.rE, st); return p > -d - 15 && p <= 0; })
+      && !r.stops.some(o => o !== stop && rel(o.rel, st) < 0 && rel(o.rel, st) > -d - 5);
+    const back = d => { let k = i0; while (i0 - k < 200 && rel(r.S[at(k)], st) > -d) { k--; if (r.F[at(k)] !== 0) return null; } return k; };
+    const write = (k, s, v, f, d) => { const j = at(k); r.S[j] = ((st + s) % L + L) % L; r.V[j] = v; r.F[j] = f; r.D[j] = d; };
+    const glide = (ka, kb, pa, pb, va, f) => { const m = kb - ka, T = m * dt; let last = pa; for (let k = 0; k < m; k++) { const p = pa + herm(k / m, pb - pa, va * T); write(ka + k, p, k ? (p - last) / dt : va, f, 0); last = p; } };
+    let done = false;
+    if (extra > 9) for (const gap of [75, 110, 150]) {          // park off the road, short of the shelter
+      const d = gap + 60; if (!free(d) || !isClear(st - gap)) continue;
+      const ia = back(d), iL = back(gap); if (ia === null || iL === null) continue;
+      const tIn = Math.max(iL - ia, Math.ceil(5 / dt)), tOut = Math.ceil((gap / 9) / dt), tWait = ie - ia - tIn - tOut; if (tWait < 2) continue;
+      glide(ia, ia + tIn, rel(r.S[at(ia)], st), -gap, r.V[at(ia)], 0);
+      for (let k = 0; k < tWait; k++) write(ia + tIn + k, -gap, 0, 4, 0);
+      glide(ie - tOut, ie, -gap, 0, 0, 0);
+      r.laybys.push((((st - gap) % L) + L) % L); done = true; break;
+    }
+    if (!done) {                                             // roll in more slowly, starting after the last stop line so no light is affected
+      let lim = -300; for (const h of r.holds) { const p = rel(h.rel, st); if (p <= 0.5 && p > lim) lim = Math.min(p, 0); }
+      let ia = i0; while (i0 - ia < 400 && r.F[at(ia - 1)] === 0 && rel(r.S[at(ia - 1)], st) > lim + 0.5 && rel(r.S[at(ia - 1)], st) <= 0.5) ia--;
+      const from = i0 - ia, to = ie - ia, ratio = from / to;
+      if (from >= 3 && (ratio >= 0.3 || (extra <= 9 && ratio >= 0.15))) {
+        const S0 = [], V0 = []; let prev = rel(r.S[at(ia)], st);
+        for (let k = 0; k <= from; k++) { const p = k === from ? 0 : rel(r.S[at(ia + k)], st); S0.push(p); V0.push(r.V[at(ia + k)]); }
+        for (let k = 0; k < to; k++) { const u = k * ratio, j = Math.floor(u), f = u - j; write(ia + k, S0[j] + (S0[j + 1] - S0[j]) * f, (V0[j] + (V0[j + 1] - V0[j]) * f) * ratio, 0, 0); }
+        done = true;
+      }
+    }
+    if (!done) { r.longWaits++; return; }
+    for (let k = 0; k < KEEP; k++) write(ie + k, 0, 0, 1, k * dt);
+    r.arr[i] = at(ie) * dt;
+  });
+  return r;
+}
+/** how far (0..1) a bus at loop position s is pulled off the road into one of its line's waiting spots */
+export function laybyAt(r, s) {
+  if (!r.laybys) return 0; const L = r.L;
+  for (const at of r.laybys) { let p = (s - at) % L; if (p > L / 2) p -= L; if (p <= -L / 2) p += L; if (p > -35 && p < 40) { const u = p <= 0 ? (p + 35) / 35 : 1 - p / 40; return u * u * (3 - 2 * u); } }
+  return 0;
+}
+
 // ---------------------------------------------------------------- compact storage (memory budget, see PERFORMANCE-BUDGET.md)
 // Only the samples where something changes are kept; everything between two kept samples is a straight line. Read back by binary search.
 function keyPoints(n, chans, tols) {

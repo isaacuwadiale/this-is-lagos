@@ -5568,7 +5568,20 @@ function busBlockedBy(o) {   // anything a bus must not drive into: the player (
   forEachSolidCar(o.x, o.z, o.hl + 12, activeVehicle, v => { if (!hit && same(v.root.position.y) && obbVsObb(o, carObb(v), 0)) hit = true; });
   return hit;
 }
+function busSpotClear(x, z, fx, fz) {   // room for a whole bus beside the road? (fixed data only, so every player gets the same answer)
+  for (let along = -20; along <= 20; along += 8) for (let side = -5; side <= 5; side += 5) {
+    const px = x + fx * along - fz * side, pz = z + fz * along + fx * side;
+    if (Math.abs(px) <= 5250 && Math.abs(pz) <= 5250) {
+      const h = infillAt(Math.floor(px / ROAD_SPACING), Math.floor(pz / ROAD_SPACING)); if (h && px > h.minX && px < h.maxX && pz > h.minZ && pz < h.maxZ) return false;
+      for (const b of detailGrid.get(Math.floor(px / CELL) + ',' + Math.floor(pz / CELL)) || []) if (px > b.minX && px < b.maxX && pz > b.minZ && pz < b.maxZ) return false;
+      const gx = Math.round(px / ROAD_SPACING) * ROAD_SPACING, gz = Math.round(pz / ROAD_SPACING) * ROAD_SPACING;
+      if (Math.abs(px - gx) < aveHalfG(gx) && Math.abs(pz - gz) < aveHalfG(gz)) return false;
+    } else if (EXPD.onRoad(px, pz, 0) || EXPD.decksAt(px, pz) || EXPD.seaDepth(px, pz) > 0 || EXPD.tramDist(px, pz) < EXPD.TRAM.HALF + 4 || EXPD.buildingAt(px, pz, 1)) return false;
+  }
+  return true;
+}
 const busSystem = createBusSystem({
+  clearAt: busSpotClear,
   scene, now: () => tilFrameT, player, IS_MOBILE, VEHICLE_SCALE,
   selfUid: () => String(mp?.uid?.() ?? window.tilGetUserId?.() ?? ''),
   blockedBy: o => busBlockedBy(o),   // is a walker / car in this box? (the bus brakes, goes round, pushes)

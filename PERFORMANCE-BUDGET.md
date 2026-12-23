@@ -13,6 +13,6 @@ This is a target that is NOT yet met (see Status). Do not merge a change that ra
 ## Status (headless Chromium, software graphics, 1280x720, about 140 s after start)
 | process | original upload | now |
 |---|---|---|
-| game tab | 471 MB | 321 MB |
+| game tab | 471 MB | 362 MB (was 321 MB before the flyover, shelter and overtaking changes) |
 | graphics | 417 MB | 220 MB |
 Real graphics cards will give different numbers.
