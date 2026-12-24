@@ -58,6 +58,22 @@ function steerHeading(d, dt, latStep, ds) {
   }
 }
 
+/** Moves the bus across the road ONLY by steering (never sideways). State: ry = rear axle offset from the lane line, yawOff = body
+ *  angle to the road, lat = offset of the bus centre, stW = front wheel angle. ds = distance rolled (negative = reversing);
+ *  wb = wheelbase, b = rear axle to bus centre. Nothing changes while ds is 0. Reversing keeps to straight back. */
+export function steerStep(d, ds, goal, wb, b) {
+  if (d.ry === undefined) { d.ry = d.lat; d.yawOff = 0; d.stW = 0; }
+  const n = Math.ceil(Math.abs(ds));
+  for (let i = 0; i < n; i++) {
+    const h = ds / n;
+    const curve = h > 0 ? (clamp(Math.atan((goal - d.ry) / 24), -0.42, 0.42) - d.yawOff) / 6 : d.yawOff / 12;
+    d.stW = clamp(Math.atan(curve * wb), -0.55, 0.55);
+    d.yawOff += h * Math.tan(d.stW) / wb;
+    d.ry += h * Math.sin(d.yawOff);
+  }
+  d.lat = d.ry + b * Math.sin(d.yawOff);
+}
+
 export const rateForGap = gap => gap <= D.STOP_GAP ? 0 : Math.min(1, Math.sqrt((gap - D.STOP_GAP) / D.SLOW_DIST));
 
 /**

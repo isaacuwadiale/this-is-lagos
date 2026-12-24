@@ -12,7 +12,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
-import { newDyn, STATE, D, drive, DRIVE } from './bus-dynamics.js';
+import { newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
@@ -429,6 +429,7 @@ export function createBusSystem(ctx) {
   const maxActive = IS_MOBILE ? 12 : 40, showDist = IS_MOBILE ? 800 : 1600;
   const BUS_SCALE = VEHICLE_SCALE * 1.2;                                  // buses are 20 % bigger than before so a character fits inside comfortably
   const HW_U = BUS_DIMENSIONS.width / 2 * BUS_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * BUS_SCALE;   // half width / half length of the BODY in world units
+  const WHEELBASE = 7.6 * BUS_LEN * BUS_SCALE, REAR_AXLE = 3.3 * BUS_LEN * BUS_SCALE;   // as the wheels are drawn
   const PAD_W = 0.5, PAD_L = 0.6;                                          // the imaginary solid boundary around a bus: nothing may cross this line
   const selfUid = () => (ctx.selfUid && ctx.selfUid()) || '';
   const scanAt = new Map();                                              // numeric key -> when a plain-timetable bus may look ahead next
@@ -532,6 +533,8 @@ export function createBusSystem(ctx) {
     o.x = tmpB.x; o.z = tmpB.z; o.yaw = Math.atan2(tmpA.x - tmpC.x, tmpA.z - tmpC.z); o.s = dy.s;
     const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
     o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // out in the next lane while overtaking
+    o.yaw += dy.yawOff || 0;                                              // the body points where the bus is driving
+    o.steer = Math.max(-0.55, Math.min(0.55, o.steer + (dy.stW || 0)));
     o.st = { s: due, v: dy.v || 0, accel: 0, flag: dy.wait5 > 0 ? 1 : dy.red ? 2 : 0, dwell: dy.wait5 > 0 ? DWELL - dy.wait5 : 0, tau: o.st.tau, dyn: dy };
     return o;
   }
@@ -677,13 +680,27 @@ export function createBusSystem(ctx) {
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const signed = (a, L) => { a = ((a % L) + L) % L; return a > L / 2 ? a - L : a; };
   const fwd = (a, L) => ((a % L) + L) % L;
+  // where the body will really be while it steers towards `goal`: distance it can roll before touching something (99 = all clear)
+  const ghost = {}, ghostBox = {}, ghostAt = {};
+  function sweptGap(route, d, goal, others) {
+    ghost.ry = d.ry === undefined ? d.lat : d.ry; ghost.yawOff = d.yawOff || 0; ghost.stW = d.stW || 0; ghost.lat = d.lat;
+    for (let run = 4; run <= 64; run += 4) {
+      steerStep(ghost, 4, goal, WHEELBASE, REAR_AXLE);
+      const s = d.s + run; pointAt(route, s + 12, ghostAt); const ax = ghostAt.x, az = ghostAt.z; pointAt(route, s - 12, ghostAt);
+      const yaw = Math.atan2(ax - ghostAt.x, az - ghostAt.z); pointAt(route, s, ghostAt);
+      ghostBox.x = ghostAt.x + ghost.lat * Math.cos(yaw); ghostBox.z = ghostAt.z - ghost.lat * Math.sin(yaw);
+      ghostBox.yaw = yaw + ghost.yawOff; ghostBox.hw = HW_U + 0.3; ghostBox.hl = HL_U + 0.6;
+      if (others.some(e => obbVsObb(ghostBox, e.ob, 0)) || (ctx.blockedBy && ctx.blockedBy(ghostBox))) return Math.max(0, run - 4) + DRIVE.KEEP;
+    }
+    return 99;
+  }
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
     const id = dk(route, m), L = route.L; let d = dyns.get(id);
     if (!d) { d = newDyn(selfUid()); Object.assign(d, { s: o.s, v: st.v, ns: -1, wait5: 0, gap: 99, scanAt: 0, go: null }); dyns.set(id, d); }
     if (!d.owner) {
       if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); d.ns = -1; }
-      else { d.s = fwd(d.s + d.v * dt + signed(d.tgtS - d.s, L) * Math.min(1, dt * 2), L); d.lat += clamp(d.tgtLat - d.lat, -8 * dt, 8 * dt); return; }
+      else { const step = d.v * dt + signed(d.tgtS - d.s, L) * Math.min(1, dt * 2); d.s = fwd(d.s + step, L); steerStep(d, step, d.tgtLat, WHEELBASE, REAR_AXLE); return; }
     }
     if (dt <= 0) return;
     if (d.ns < 0) { let best = Infinity; route.stops.forEach((q, i) => { const a = fwd(q.rel - d.s, L); if (a > 0.5 && a < best) { best = a; d.ns = i; } }); if (d.ns < 0) d.ns = 0; }
@@ -717,7 +734,7 @@ export function createBusSystem(ctx) {
         if (!d.latGoal && slow && r.gap < D.EARLY && toStop > 100 && clear(D.LAT)) { d.latGoal = D.LAT; r = look(D.LAT); }
         else if (d.latGoal && (clear(0) || toStop < 90) && clear(0)) { d.latGoal = 0; r = look(0); }
       }
-      if (Math.abs(d.lat - d.latGoal) > 0.5) r.gap = Math.min(r.gap, look(d.latGoal ? 0 : D.LAT).gap);   // half way over: watch both lanes
+      if (Math.abs(d.lat - d.latGoal) > 0.5 || Math.abs(d.yawOff || 0) > 0.02) r.gap = sweptGap(route, d, d.latGoal, others);   // turning: check where the body will really go
       d.gap = r.gap >= 80 ? 99 : r.gap;
       d.rear = !hit(pathBoxes(route, d.s - HL_U - 8, d.s - HL_U, d.lat, HW_U));
       const ob = r.who && r.who.ob;   // the bus right in front, not going my way
@@ -726,9 +743,13 @@ export function createBusSystem(ctx) {
     const lag = signed(st.s - d.s, L), v0 = d.v;
     d.jam = d.facing && d.v < 0.5 && d.wait5 <= 0 ? (d.jam || 0) + dt : 0;
     if (d.facing && d.jam > d.facing && d.rear && !(d.back > 0)) { d.back = 30; d.jam = 0; d.latGoal = D.LAT; d.scanAt = 0; }
+    if (d.back > 0 && !d.rear) d.back = 0;                                 // something came up behind: stop reversing, do not wait for it
+    // too close to steer out: reverse straight back to make room
+    d.tight = Math.abs(d.lat - d.latGoal) > 0.5 && d.v < 0.5 && d.gap <= DRIVE.KEEP + 0.5 && d.wait5 <= 0 && light > 1 && !(d.back > 0) ? (d.tight || 0) + dt : 0;
+    if (d.tight > 1 && d.rear) { d.back = 20; d.tight = 0; }
     const ds = drive(d, dt, { rearClear: d.rear, stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
     d.s = fwd(d.s + ds, L); if (d.gap < 99) d.gap -= ds;
-    d.lat += clamp(d.latGoal - d.lat, -0.3 * Math.abs(ds), 0.3 * Math.abs(ds));
+    steerStep(d, ds, d.latGoal, WHEELBASE, REAR_AXLE);
     if (d.wait5 <= 0 && toStop - ds <= 0.3) { d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
     d.red = light < 1 && d.v < 0.5; d.brk = d.v < v0 - 0.05 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
     d.rate = d.v / DRIVE.CRUISE; d.delay = lag / DRIVE.CRUISE; d.state = d.latGoal ? 'around' : d.v < 0.5 ? 'brake' : 'run';
