@@ -584,6 +584,7 @@ export function createBusSystem(ctx) {
         b = acquire(); b.key = key; b.route = c.route; active.set(key, b);
         b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1; b.fresh = true;
       }
+      if (b.fresh) makeRoom(c.route, c.m, key, t);
       let o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, c.route) : 0, o.z); b.root.rotation.y = o.yaw;
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
@@ -711,6 +712,26 @@ export function createBusSystem(ctx) {
       const before = obbMtv(was, other, 0); if (!before || after.depth > before.depth + 1e-4) return q;
     }
     return ctx.blockedBy && ctx.blockedBy(will) && !ctx.blockedBy(was) ? { still: true } : null;
+  }
+  // a bus never APPEARS on top of another one: if its timetable spot is taken, it starts further back on its own route, behind it
+  const spot = {}, taken = {};
+  function makeRoom(route, m, key, t) {
+    if (drivers.has(key) || dyns.has(dk(route, m))) return;
+    const st = stateAt(route, m, t, {}), STEP = 2 * HL_U + 8;
+    const free = s => {
+      bodyAt(route, s, 0, 0, spot); const y = route.newCity && ctx.deckY ? ctx.deckY(spot.x, spot.z, spot.yaw, route) : 0;
+      for (const b of active.values()) {
+        const q = b.box; if (!q || b.key === key || Math.abs((q.y || 0) - y) > 2.5) continue;
+        taken.x = q.x; taken.z = q.z; taken.yaw = q.yaw; taken.hw = HW_U; taken.hl = HL_U;
+        if (obbVsObb(spot, taken, 0.5)) return false;
+      }
+      return true;
+    };
+    if (free(st.s)) return;
+    for (let k = 1; k <= 24; k++) {
+      const s = fwd(st.s - k * STEP, route.L); if (!free(s)) continue;
+      dyns.set(dk(route, m), Object.assign(newDyn(selfUid()), { s, v: 0, ns: -1, wait5: 0, gap: 99, scanAt: 0, go: null })); return;
+    }
   }
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
