@@ -12,7 +12,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
-import { newDyn, stepDyn, stepRemote, isRest, STATE, D } from './bus-dynamics.js';
+import { newDyn, stepDyn, stepRemote, unstick, isRest, STATE, D } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
@@ -680,9 +680,12 @@ export function createBusSystem(ctx) {
     const sFront = o.s + HL_U, me = { info: passInfo(route, o.s), newCity: route.newCity, yaw: o.yaw };
     pointAt(route, sFront, tmpN); const nx = tmpN.x, nz = tmpN.z, others = othersFor(key, me, nx, nz);
     const qWait = d ? d.busWait || 0 : 0, yWait = d ? d.yWait || 0 : 0;           // how long it has waited for a bus: a bus never waits for ever
+    let blocker = null;
     const hitKind = boxes => {                                                      // 0 free, 1 walker / car, 2 bus in the same lane (queue), 3 bus in a junction conflict
+      blocker = null;
       for (const q of boxes) for (const e of others) {
-        if (obbVsObb(q, e.ob, 0)) return e.y === true ? 3 : e.ob.v < Math.max(15, (st.vt || 0) - 6) ? 4 : 2;           // 4 = standing, or slower than this bus wants to go: overtake it in the other lane
+        if (d && d.passLeft > 0 && e.ob.key === d.passKey) continue;             // breaking a deadlock: drive out past this one bus
+        if (obbVsObb(q, e.ob, 0)) return blocker = e, e.y === true ? 3 : e.ob.v < Math.max(15, (st.vt || 0) - 6) ? 4 : 2;           // 4 = standing, or slower than this bus wants to go: overtake it in the other lane
       }
       return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
     };
@@ -693,7 +696,7 @@ export function createBusSystem(ctx) {
       for (let k = 0; k < BR.length - 1; k++) {
         if (BR[k] >= red) break;
         const kind = hitKind(pathBoxes(route, sFront + BR[k], sFront + BR[k + 1], lane, HW_U + 0.3));
-        if (kind) { r = { gap: BR[k], bus: kind >= 2, yield: kind === 3, still: kind === 1 || kind === 4 }; break; }
+        if (kind) { r = { gap: BR[k], bus: kind >= 2, yield: kind === 3, still: kind === 1 || kind === 4, who: blocker }; break; }
       }
       if (red < r.gap) r = { gap: red, bus: false, light: true };
       cache.set(lane, r); return r;
@@ -710,6 +713,9 @@ export function createBusSystem(ctx) {
     const atJunction = route.holds.some(h => near(h.rel - 40, h.rel + h.clear)) || (route.turns || []).some(q => near(q.rE - 60, q.rE + 60));
     if (!d) { if (scan(0).gap >= D.SEE - 1) return; d = newDyn(selfUid()); d.busWait = 0; d.yWait = 0; dyns.set(id, d); }
     const sc = scan(d.latGoal);
+    const w = sc.gap < 14 && sc.who;
+    unstick(d, dt, w ? { key: w.ob.key, v: w.ob.v, first: w.y === false || (w.y == null && key < w.ob.key),
+      tangled: Math.abs(Math.atan2(Math.sin(w.ob.yaw - o.yaw), Math.cos(w.ob.yaw - o.yaw))) > 0.6 || pathBoxes(route, o.s - HL_U, o.s + HL_U, d.lat, HW_U).some(q => obbVsObb(q, w.ob, 0)) } : null);
     // a LATE bus must not replay a wait that has no reason now: a timetabled red light that is green at this moment, or standing time beyond DWELL
     if (d.delay > 0.3 && !d.hold && st.v < 0.5 && ((st.flag === 2 && red >= 99) || (st.flag === 1 && st.dwell >= DWELL) || st.flag === 3)) d.delay = Math.max(0, d.delay - dt * 8);
     d.busWait = sc.bus && !sc.yield && sc.gap < 14 ? (d.busWait || 0) + dt : (sc.bus ? d.busWait || 0 : Math.max(0, (d.busWait || 0) - dt * 0.5));

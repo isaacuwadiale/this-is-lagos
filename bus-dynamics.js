@@ -32,7 +32,16 @@ export function newDyn(uid = '') {
   };
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-export const isRest = d => !d.hold && !d.wait && d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal === 0 && d.rate > 0.99 && d.blockT === 0 && !d.pushing && !d.phase && Math.abs(d.yawOff || 0) < 0.01 && d.gapS > D.SEE - 2;
+// DEADLOCK BREAKER. Two buses standing in each other's way would wait for ever. block = the bus that stops me: { key, v, first, tangled }
+// (first = I have the right of way, tangled = crossing paths or bodies already overlapping; a normal queue is neither). After a short wait
+// the bus with the right of way drives out; if it does not, the other one goes a little later.
+export function unstick(d, dt, block) {
+  if (d.passLeft > 0) { d.passLeft -= dt; return; }
+  if (!block || !block.tangled || block.v > 0.5 || d.rate > 0.05) { d.stuck = 0; return; }
+  d.stuck = (d.stuck || 0) + dt;
+  if (d.stuck > (block.first ? 1.5 : 4)) { d.passKey = block.key; d.passLeft = 10; d.stuck = 0; }
+}
+export const isRest = d => !(d.passLeft > 0) && !d.hold && !d.wait && d.delay < 0.05 && Math.abs(d.lat) < 0.05 && d.latGoal === 0 && d.rate > 0.99 && d.blockT === 0 && !d.pushing && !d.phase && Math.abs(d.yawOff || 0) < 0.01 && d.gapS > D.SEE - 2;
 
 // Track heading from the actual forward/lateral distance travelled. The steering
 // angle is calculated from path curvature and the bus wheelbase, so the visible
