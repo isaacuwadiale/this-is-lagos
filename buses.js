@@ -738,19 +738,29 @@ export function createBusSystem(ctx) {
       d.gap = r.gap >= 80 ? 99 : r.gap;
       d.rear = !hit(pathBoxes(route, d.s - HL_U - 8, d.s - HL_U, d.lat, HW_U));
       const ob = r.who && r.who.ob;   // the bus right in front, not going my way
-      d.facing = !!ob && r.gap < 8 && ob.v < 0.5 && Math.abs(Math.atan2(Math.sin(ob.yaw - o.yaw), Math.cos(ob.yaw - o.yaw))) > 0.6 && (key > ob.key ? 3 : 7);
+      const mine = active.get(key); if (mine && mine.box) mine.box.on = ob && d.gap <= DRIVE.KEEP + 4 ? ob.key : null;
+      const mutual = !!ob && ob.on === key && d.gap <= DRIVE.KEEP + 4;           // two buses stopping each other, at any angle
+      d.behindStop = !!ob && ob.v < 0.5; d.ahead = ob || null;
+      if (d.pause > 0 && hit(pathBoxes(route, d.s - HL_U - 30, d.s - HL_U, d.lat, HW_U))) d.pause = 0;   // do not wait where it holds someone up
+      d.facing = !!ob && ob.v < 0.5 && (mutual || (r.gap < 8 && Math.abs(Math.atan2(Math.sin(ob.yaw - o.yaw), Math.cos(ob.yaw - o.yaw))) > 0.6)) && (key > ob.key ? 3 : 7);
     }
     const lag = signed(st.s - d.s, L), v0 = d.v;
-    d.jam = d.facing && d.v < 0.5 && d.wait5 <= 0 ? (d.jam || 0) + dt : 0;
-    if (d.facing && d.jam > d.facing && d.rear && !(d.back > 0)) { d.back = 30; d.jam = 0; d.latGoal = D.LAT; d.scanAt = 0; }
-    if (d.back > 0 && !d.rear) d.back = 0;                                 // something came up behind: stop reversing, do not wait for it
+    d.jam = d.facing && d.v < 0.5 && d.wait5 <= 0 && light > 1 && !(d.pause > 0) ? (d.jam || 0) + dt : 0;
+    if (d.facing && d.jam > d.facing && d.rear && !(d.back > 0)) { d.back = 30; d.jammed = true; d.jam = 0; d.latGoal = D.LAT; d.scanAt = 0; }
+    if (d.back > 0 && !d.rear) { d.back = 0; d.jammed = false; }                                 // something came up behind: stop reversing, do not wait for it
     // too close to steer out: reverse straight back to make room
-    d.tight = Math.abs(d.lat - d.latGoal) > 0.5 && d.v < 0.5 && d.gap <= DRIVE.KEEP + 0.5 && d.wait5 <= 0 && light > 1 && !(d.back > 0) ? (d.tight || 0) + dt : 0;
+    d.tight = Math.abs(d.lat - d.latGoal) > 0.5 && d.v < 0.5 && d.gap <= DRIVE.KEEP + 0.5 && d.wait5 <= 0 && light > 1 && !(d.back > 0) && !(d.pause > 0) ? (d.tight || 0) + dt : 0;
     if (d.tight > 1 && d.rear) { d.back = 20; d.tight = 0; }
     const ds = drive(d, dt, { rearClear: d.rear, stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
     d.s = fwd(d.s + ds, L); if (d.gap < 99) d.gap -= ds;
     steerStep(d, ds, d.latGoal, WHEELBASE, REAR_AXLE);
-    if (d.wait5 <= 0 && toStop - ds <= 0.3) { d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
+    if (d.wait5 <= 0 && toStop - ds <= 0.3) { pointAt(route, q.rel, tmpN); d.atX = tmpN.x; d.atZ = tmpN.z; d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
+    // queued behind a standing bus at its own shelter (within a bus length): let passengers on here, so the 5 s are not one after another
+    // any number in a row: the one ahead is already serving this same shelter, so the next one does too (up to 200 units back)
+    pointAt(route, q.rel, tmpN); const sx = tmpN.x, sz = tmpN.z, a = d.ahead;
+    const inLine = toStop < 2 * HL_U + 6 || (toStop < 200 && !!a && a.sx != null && Math.hypot(a.sx - sx, a.sz - sz) < 8);
+    if (d.wait5 <= 0 && d.v < 0.5 && d.behindStop && d.gap <= DRIVE.KEEP + 4 && toStop > 0.3 && inLine && light > 1 && !(d.back > 0) && !(d.pause > 0)) { d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; d.atX = sx; d.atZ = sz; }
+    const own = active.get(key); if (own && own.box) { own.box.sx = d.wait5 > 0 ? d.atX : null; own.box.sz = d.atZ; }   // tell the bus behind which shelter is being served
     d.red = light < 1 && d.v < 0.5; d.brk = d.v < v0 - 0.05 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
     d.rate = d.v / DRIVE.CRUISE; d.delay = lag / DRIVE.CRUISE; d.state = d.latGoal ? 'around' : d.v < 0.5 ? 'brake' : 'run';
   }

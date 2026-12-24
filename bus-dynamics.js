@@ -191,10 +191,10 @@ export function drive(d, dt, env) {
   if (d.wait5 > 0) { d.wait5 -= dt; d.v = 0; return 0; }
   if (d.back > 0) {   // reversing out of a jam: slowly, and only while the road behind is clear
     d.v = 0; if (!env.rearClear) return 0;
-    const b = Math.min(7 * dt, d.back); d.back -= b; if (d.back <= 0) d.pause = 4;
+    const b = Math.min(7 * dt, d.back); d.back -= b; if (d.back <= 0 && d.jammed) { d.pause = 15; d.jammed = false; }   // out of a standoff: wait 15 s, then go
     return -b;
   }
-  if (d.pause > 0) { d.pause -= dt; if (!d.latGoal) { d.v = 0; return 0; } }   // let the other bus through first
+  if (d.pause > 0) { d.pause -= dt; d.v = 0; return 0; }   // let the other bus through first
   const want = clamp(R.CRUISE * (1 + env.lag / 300), R.MIN, R.MAX);
   const free = Math.min(env.stop, env.light, env.gap - R.KEEP);
   d.v = Math.max(0, Math.min(d.v + R.ACC * dt, want, cap(free), Math.sqrt(R.TURN * R.TURN + 2 * R.BRAKE * env.turn)));
