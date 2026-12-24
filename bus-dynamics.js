@@ -165,3 +165,17 @@ export function stepRemote(d, dt, vt = 0) {
   d.brk = d.tgtRate < d.rate - 0.03 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
   return d;
 }
+
+// ---------------------------------------------------------------- live driving: the light and the traffic drive the bus
+export const DRIVE = { ACC: 16, BRAKE: 18, CRUISE: 40, MIN: 28, MAX: 50, TURN: 16, KEEP: 4 };
+/** one frame. env: stop (distance to the next stop point), turn (distance to the next corner, 0 = in it), light (distance to a
+ *  stop line that says stop, or Infinity), gap (free road ahead of the nose), lag (distance behind the timetable). Returns distance moved. */
+export function drive(d, dt, env) {
+  const R = DRIVE, cap = x => Math.sqrt(2 * R.BRAKE * Math.max(x, 0));
+  if (d.wait5 > 0) { d.wait5 -= dt; d.v = 0; return 0; }
+  const want = clamp(R.CRUISE * (1 + env.lag / 300), R.MIN, R.MAX);
+  const free = Math.min(env.stop, env.light, env.gap - R.KEEP);
+  d.v = Math.max(0, Math.min(d.v + R.ACC * dt, want, cap(free), Math.sqrt(R.TURN * R.TURN + 2 * R.BRAKE * env.turn)));
+  if (free > 0.5) d.v = Math.max(d.v, Math.min(3, free * 3));
+  return Math.max(0, Math.min(d.v * dt, free));                     // never past a red line, a stop, or into what is ahead
+}

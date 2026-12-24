@@ -32,7 +32,8 @@ export function shelterStops(s) {   // where the shelter pairs of a road segment
     // The old whole-segment bans (any bridge, any taper, any tram nearby) removed almost every highway shelter; now each 630-unit target is checked
     // on its own: level ground, full road width, clear of trams / decks / other roads. A target that fails slides along the road to the nearest legal spot.
     if (!tiny) {
-      const g0 = s.ax * s.dx + s.az * s.dz, lo = Math.max(cA, 10) + 24, hi = len - Math.max(cB, 10) - 24;
+      const g0 = s.ax * s.dx + s.az * s.dz;
+      let lo = Math.max(cA, 10) + 40, hi = len - Math.max(cB, 10) - 40;   // behind the stop line, so a bus reaches the shelter before the light
       const gateLo = gateA ? 140 : 0, gateHi = gateB ? len - 140 : len;   // keep the shelter off the narrowing gateway taper
       const legal = a => {
         if (a < Math.max(lo, gateLo + 22) || a > Math.min(hi, gateHi - 22)) return false;
@@ -45,6 +46,9 @@ export function shelterStops(s) {   // where the shelter pairs of a road segment
         }
         return true;
       };
+      for (const M of [40, 24]) {
+      lo = Math.max(cA, 10) + M; hi = len - Math.max(cB, 10) - M;
+      if (stops.length) break;   // a road too short for 40 keeps its shelter where it was
       if (hi > lo) for (let T = 315 + Math.ceil((g0 - 70 - 315) / 630) * 630; T < g0 + len + 70; T += 630) {
         const a0 = Math.max(lo, Math.min(hi, T - g0));
         let a = null;
@@ -52,6 +56,7 @@ export function shelterStops(s) {   // where the shelter pairs of a road segment
         if (a === null) continue;
         if (stops.some(z => Math.abs(z.shel - a) < 60)) continue;
         const z = { shel: a, s0: a - 17, s1: a + 17 }; stops.push(z);
+      }
       }
     }
     return stops;

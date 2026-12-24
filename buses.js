@@ -12,7 +12,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb } from './collision.js';
-import { newDyn, stepDyn, stepRemote, unstick, isRest, STATE, D } from './bus-dynamics.js';
+import { newDyn, STATE, D, drive, DRIVE } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
@@ -526,11 +526,13 @@ export function createBusSystem(ctx) {
     o.driven = false;
     const dy = dyns.get(dk(route, m));
     if (!dy) { pose(route, m, t, o); o.st.vt = o.st.v; return o; }
-    pose(route, m, t - dy.delay, o);                                      // a delayed bus is where the timetable was `delay` seconds ago ...
+    pose(route, m, t, o);                                                  // the timetable (only used as the target to keep to)
+    const due = o.s;
+    pointAt(route, dy.s + 12, tmpA); pointAt(route, dy.s, tmpB); pointAt(route, dy.s - 12, tmpC);
+    o.x = tmpB.x; o.z = tmpB.z; o.yaw = Math.atan2(tmpA.x - tmpC.x, tmpA.z - tmpC.z); o.s = dy.s;
     const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
-    o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // ... and may have steered out into the next lane ...
-    o.yaw += dy.yawOff || 0; o.steer = Math.max(-0.6, Math.min(0.6, o.steer + (dy.stW || 0)));   // ... pointing the way it is steering (a car never moves sideways)
-    o.st.vt = o.st.v; o.st.v *= dy.rate; o.st.dyn = dy;
+    o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // out in the next lane while overtaking
+    o.st = { s: due, v: dy.v || 0, accel: 0, flag: dy.wait5 > 0 ? 1 : dy.red ? 2 : 0, dwell: dy.wait5 > 0 ? DWELL - dy.wait5 : 0, tau: o.st.tau, dyn: dy };
     return o;
   }
   const smooth = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
@@ -579,11 +581,12 @@ export function createBusSystem(ctx) {
         b = acquire(); b.key = key; b.route = c.route; active.set(key, b);
         b.bodyMesh.material = c.route.paint; b.bodyHigh.material = c.route.paint2; b.root.visible = true; b.doorOpen = -1; b.fresh = true;
       }
-      const o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
+      let o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, c.route) : 0, o.z); b.root.rotation.y = o.yaw;
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       b.box.y = b.root.position.y;                                       // deck height: a bus on a flyover does not touch what is under it
-      stepBusDyn(c.route, c.m, key, o, st, dt, t);                      // brake / go round / push / recover (owner) or follow the owner's report
+      stepBusDyn(c.route, c.m, key, o, pose(c.route, c.m, t, {}).st, dt, t);   // drive it live, against the timetable position
+      o = poseOf(c.route, c.m, t, poseTmp); st = o.st;
       b.spin = o.s * 0.3125 / 0.5;                                     // wheel turns = distance / radius
       if (b.fresh) { b.steerS = o.steer; b.fresh = false; }
       b.steerS += (o.steer - b.steerS) * Math.min(1, dt * 7);          // the front wheels, the steering wheel and the driver all use this smoothed angle
@@ -660,7 +663,7 @@ export function createBusSystem(ctx) {
     for (const b of active.values()) {
       const ob = b.box; if (b.key === key || !ob || Math.abs(ob.x - nx) > 90 || Math.abs(ob.z - nz) > 90) continue;
       const orr = routes.get(ob.routeId), y = me.info && orr && ob.s != null ? mustYield(me.info, key, passInfo(orr, ob.s), ob.key) : null;
-      if (y === false && ob.v > 0.5) continue;                                    // I have the right of way over a MOVING bus; a standing one is never driven through
+      if (y === false && ob.v > 0.5 && Math.abs(Math.atan2(Math.sin(ob.yaw - me.yaw), Math.cos(ob.yaw - me.yaw))) > 0.5) continue;                                    // I have the right of way over a MOVING bus; a standing one is never driven through
       let yy = y;
       if (yy === null && orr && (me.newCity || orr.newCity)) {                    // new city: a bus on a CROSSING road - exactly one of the two waits, the other drives straight through
         const turn = Math.abs(Math.atan2(Math.sin(ob.yaw - me.yaw), Math.cos(ob.yaw - me.yaw)));
@@ -671,68 +674,64 @@ export function createBusSystem(ctx) {
     return out;
   };
   const tmpN = {};
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const signed = (a, L) => { a = ((a % L) + L) % L; return a > L / 2 ? a - L : a; };
+  const fwd = (a, L) => ((a % L) + L) % L;
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
-    const id = dk(route, m); let d = dyns.get(id);
-    if (d && !d.owner) { if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); } else { stepRemote(d, dt, st.vt || st.v); return; } }   // owner went quiet: take over
-    if (dt <= 0) return;
-    if (!d) { const at = scanAt.get(id) || 0; if (t < at) return; scanAt.set(id, t + 0.1 + (id % 7) * 0.01); }   // a bus on plain timetable looks ahead 10 times a second, not every frame
-    const sFront = o.s + HL_U, me = { info: passInfo(route, o.s), newCity: route.newCity, yaw: o.yaw };
-    pointAt(route, sFront, tmpN); const nx = tmpN.x, nz = tmpN.z, others = othersFor(key, me, nx, nz);
-    const qWait = d ? d.busWait || 0 : 0, yWait = d ? d.yWait || 0 : 0;           // how long it has waited for a bus: a bus never waits for ever
-    let blocker = null;
-    const hitKind = boxes => {                                                      // 0 free, 1 walker / car, 2 bus in the same lane (queue), 3 bus in a junction conflict
-      blocker = null;
-      for (const q of boxes) for (const e of others) {
-        if (d && d.passLeft > 0 && e.ob.key === d.passKey) continue;             // breaking a deadlock: drive out past this one bus
-        if (obbVsObb(q, e.ob, 0)) return blocker = e, e.y === true ? 3 : e.ob.v < Math.max(15, st.v - 3) ? 4 : 2;           // 4 = standing, or slower than this bus wants to go: overtake it in the other lane
-      }
-      return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
-    };
-    const BR = D.BREAKS, cache = new Map();
-    const scan = lane => {                                                          // the first thing in the way along the road ahead of the nose (nearest first, stops at the first hit)
-      let r = cache.get(lane); if (r) return r;
-      r = { gap: 99, bus: false };
-      for (let k = 0; k < BR.length - 1; k++) {
-        if (BR[k] >= red) break;
-        const kind = hitKind(pathBoxes(route, sFront + BR[k], sFront + BR[k + 1], lane, HW_U + 0.3));
-        if (kind) { r = { gap: BR[k], bus: kind >= 2, yield: kind === 3, still: kind === 1 || kind === 4, who: blocker }; break; }
-      }
-      if (red < r.gap) r = { gap: red, bus: false, light: true };
-      cache.set(lane, r); return r;
-    };
-    // every bus reads the real light ahead and stops at the line on red / amber (a slowed or late bus is not where the timetable timed the lights)
-    let red = 99;
-    for (const h of route.holds) {
-      let ahead = (((h.rel - o.s) % route.L) + route.L) % route.L; if (ahead > route.L - 2) ahead -= route.L;
-      if (ahead > D.SEE) continue;
-      if (ahead > st.v * st.v / 16 - 3 && !lightOpen(env, h, t, st.v)) red = Math.min(red, Math.max(0, ahead - st.v * 0.2) + D.STOP_GAP);
+    const id = dk(route, m), L = route.L; let d = dyns.get(id);
+    if (!d) { d = newDyn(selfUid()); Object.assign(d, { s: o.s, v: st.v, ns: -1, wait5: 0, gap: 99, scanAt: 0, go: null }); dyns.set(id, d); }
+    if (!d.owner) {
+      if (t - d.remoteAt > 3) { d.owner = true; d.uid = selfUid(); d.ns = -1; }
+      else { d.s = fwd(d.s + d.v * dt + signed(d.tgtS - d.s, L) * Math.min(1, dt * 2), L); d.lat += clamp(d.tgtLat - d.lat, -8 * dt, 8 * dt); return; }
     }
-    // no lane-swerving inside or right beside a junction, or behind another bus: buses drive straight through and queue in their lane
-    const near = (a, b) => { const q = (((o.s - a) % route.L) + route.L) % route.L; return q <= b - a; };
-    const atJunction = route.holds.some(h => near(h.rel - 40, h.rel + h.clear)) || (route.turns || []).some(q => near(q.rE - 40, q.rE + 40));
-    if (!d) { if (scan(0).gap >= D.SEE - 1) return; d = newDyn(selfUid()); d.busWait = 0; d.yWait = 0; dyns.set(id, d); }
-    const sc = scan(d.latGoal);
-    const w = sc.gap < 14 && sc.who;
-    unstick(d, dt, w ? { key: w.ob.key, v: w.ob.v, first: w.y === false || (w.y == null && key < w.ob.key),
-      tangled: Math.abs(Math.atan2(Math.sin(w.ob.yaw - o.yaw), Math.cos(w.ob.yaw - o.yaw))) > 0.6 || pathBoxes(route, o.s - HL_U, o.s + HL_U, d.lat, HW_U).some(q => obbVsObb(q, w.ob, 0)) } : null);
-    // a LATE bus must not replay a wait that has no reason now: a timetabled red light that is green at this moment, or standing time beyond DWELL
-    if (d.delay > 0.3 && !d.hold && st.v < 0.5 && ((st.flag === 2 && red >= 99) || (st.flag === 1 && st.dwell >= DWELL) || st.flag === 3)) d.delay = Math.max(0, d.delay - dt * 8);
-    d.busWait = sc.bus && !sc.yield && sc.gap < 14 ? (d.busWait || 0) + dt : (sc.bus ? d.busWait || 0 : Math.max(0, (d.busWait || 0) - dt * 0.5));
-    d.yWait = sc.yield && sc.gap < 14 ? (d.yWait || 0) + dt : Math.max(0, (d.yWait || 0) - dt * 0.5);
-    const front = dyns.get(dk(route, (m - 1 + route.fleet) % route.fleet));
-    stepDyn(d, dt, {
-      scan: lane => scan(lane), vt: st.vt || st.v, dwelling: st.flag === 1 || st.flag === 4 || atJunction || sc.light,
-      rearClear: () => { const r = pathBoxes(route, o.s - HL_U - 10, o.s - HL_U, 0, HW_U + 0.3); return !hitKind(r); },
-      laneClear: () => { const l = pathBoxes(route, o.s - HL_U - 2, o.s + HL_U + D.EARLY + 4, 0, HW_U + 0.3); return !hitKind(l); },
-      frontDelay: front ? front.delay : null
-    });
-    if (isRest(d)) { dyns.delete(id); pendingClear.push([route.id, m, 0, 0, 100, 0, 0]); }
+    if (dt <= 0) return;
+    if (d.ns < 0) { let best = Infinity; route.stops.forEach((q, i) => { const a = fwd(q.rel - d.s, L); if (a > 0.5 && a < best) { best = a; d.ns = i; } }); if (d.ns < 0) d.ns = 0; }
+    // where to stand for the next shelter. A shelter past the stop line (it could not be moved): the bus stops with its HEAD at the stop line
+    const q = route.stops[d.ns], past = route.holds.find(h => { const a = signed(q.rel - h.rel, L); return a > -0.5 && a < 30; });
+    const toStop = signed((past ? past.rel : q.rel) - d.s, L);                 // past.rel: head at the stop line
+    // the light: read live. Far enough away to brake -> look every frame; too close to stop -> finish crossing on the last answer
+    let light = Infinity;
+    for (let i = 0; i < route.holds.length; i++) {
+      const h = route.holds[i], a = signed(h.rel - d.s, L);
+      if (a < -1 || a > 110) continue;
+      const open = lightOpen(env, h, t, d.v), canStop = d.v * d.v / (2 * DRIVE.BRAKE) <= a + 1;
+      if (open) { if (d.go === i && a < 1) d.go = null; continue; }
+      if (canStop) light = Math.min(light, Math.max(0, a));
+    }
+    let turn = Infinity;
+    for (const c of route.turns || []) { const a = signed(c.rE - d.s, L); if (fwd(d.s - c.rE, L) <= fwd(c.rX - c.rE, L)) turn = 0; else if (a > 0 && a < turn) turn = a; }
+    // traffic: what is really in the lane ahead (looked at 10 times a second, shortened by what has been driven since)
+    const me = { info: passInfo(route, d.s), newCity: route.newCity, yaw: o.yaw };
+    if (t >= d.scanAt) {
+      d.scanAt = t + 0.1;
+      const front = d.s + HL_U; pointAt(route, front, tmpN);
+      const others = othersFor(key, me, tmpN.x, tmpN.z);
+      const hit = boxes => { for (const b of boxes) { for (const e of others) if (obbVsObb(b, e.ob, 0)) return e; if (ctx.blockedBy && ctx.blockedBy(b)) return { still: true }; } return null; };
+      const look = lane => { const BR = D.BREAKS; for (let k = 0; k < BR.length - 1; k++) { const w = hit(pathBoxes(route, front + BR[k], front + BR[k + 1], lane, HW_U + 0.3)); if (w) return { gap: BR[k], who: w }; } return { gap: 99, who: null }; };
+      const clear = lane => !hit(pathBoxes(route, d.s - HL_U - 40, d.s + HL_U + 62, lane, HW_U + 0.3));   // beside, behind and ahead
+      let r = look(d.latGoal);
+      const junction = route.holds.some(h => fwd(d.s - h.rel + 40, L) <= h.clear + 40) || turn < 40;
+      if (!junction && d.wait5 <= 0) {
+        const slow = r.who && (r.who.still || !r.who.ob || r.who.ob.v < d.v + 3 || r.who.ob.v < 15);
+        if (!d.latGoal && slow && r.gap < D.EARLY && toStop > 100 && clear(D.LAT)) { d.latGoal = D.LAT; r = look(D.LAT); }
+        else if (d.latGoal && (clear(0) || toStop < 90) && clear(0)) { d.latGoal = 0; r = look(0); }
+      }
+      if (Math.abs(d.lat - d.latGoal) > 0.5) r.gap = Math.min(r.gap, look(d.latGoal ? 0 : D.LAT).gap);   // half way over: watch both lanes
+      d.gap = r.gap >= 80 ? 99 : r.gap;
+    }
+    const lag = signed(st.s - d.s, L), v0 = d.v;
+    const ds = drive(d, dt, { stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
+    d.s = fwd(d.s + ds, L); if (d.gap < 99) d.gap -= ds;
+    d.lat += clamp(d.latGoal - d.lat, -0.3 * ds, 0.3 * ds);
+    if (d.wait5 <= 0 && toStop - ds <= 0.3) { d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
+    d.red = light < 1 && d.v < 0.5; d.brk = d.v < v0 - 0.05 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
+    d.rate = d.v / DRIVE.CRUISE; d.delay = lag / DRIVE.CRUISE; d.state = d.latGoal ? 'around' : d.v < 0.5 ? 'brake' : 'run';
   }
   /** this game's reports about buses it is steering (sent ~4 times a second to the players around) */
   function dynOut() {
-    const out = pendingClear.splice(0);
-    for (const [id, d] of dyns) if (d.owner) out.push([Math.floor(id / 100), id % 100, Math.round(d.delay * 10), Math.round(d.lat * 10), Math.round(d.rate * 100), STATE[d.state] || 0, d.pushing ? 1 : 0]);
+    const out = [];
+    for (const [id, d] of dyns) if (d.owner) out.push([Math.floor(id / 100), id % 100, Math.round(d.s * 10), Math.round(d.lat * 10), Math.round(d.v * 10), STATE[d.state] || 0, 0]);
     return out;
   }
   /** reports from another player's game: follow them (when two games steer the same bus the lower id wins, so everybody agrees) */
@@ -744,10 +743,9 @@ export function createBusSystem(ctx) {
       const route = routes.get(e[0]); if (!route) continue;
       const id = dk(route, e[1]), d0 = dyns.get(id);
       if (d0 && d0.owner && selfUid() && selfUid() < String(fromUid)) continue;
-      if (e[2] === 0 && e[3] === 0 && e[4] >= 100) { if (d0 && !d0.owner) dyns.delete(id); continue; }
-      const d = d0 || newDyn(fromUid); if (!d0) { d.delay = e[2] / 10; d.lat = e[3] / 10; d.rate = e[4] / 100; dyns.set(id, d); }
-      d.owner = false; d.uid = String(fromUid); d.remoteAt = now(); d.tgtDelay = e[2] / 10; d.tgtLat = e[3] / 10; d.tgtRate = e[4] / 100;
-      d.state = STATE_NAMES[e[5]] || 'run'; d.pushing = !!e[6];
+      const d = d0 || newDyn(fromUid); if (!d0) { Object.assign(d, { s: e[2] / 10, ns: -1, wait5: 0, gap: 99, scanAt: 0, lat: e[3] / 10 }); dyns.set(id, d); }
+      d.owner = false; d.uid = String(fromUid); d.remoteAt = now(); d.tgtS = e[2] / 10; d.tgtLat = e[3] / 10; d.v = e[4] / 10;
+      d.state = STATE_NAMES[e[5]] || 'run';
     }
   }
   /** for the HUD / debugging: how late is this bus, what is it doing */
