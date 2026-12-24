@@ -11,7 +11,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
-import { obbVsObb } from './collision.js';
+import { obbVsObb, obbMtv } from './collision.js';
 import { newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
@@ -689,10 +689,26 @@ export function createBusSystem(ctx) {
       const s = d.s + run; pointAt(route, s + 12, ghostAt); const ax = ghostAt.x, az = ghostAt.z; pointAt(route, s - 12, ghostAt);
       const yaw = Math.atan2(ax - ghostAt.x, az - ghostAt.z); pointAt(route, s, ghostAt);
       ghostBox.x = ghostAt.x + ghost.lat * Math.cos(yaw); ghostBox.z = ghostAt.z - ghost.lat * Math.sin(yaw);
-      ghostBox.yaw = yaw + ghost.yawOff; ghostBox.hw = HW_U + 0.3; ghostBox.hl = HL_U + 0.6;
+      ghostBox.yaw = yaw + ghost.yawOff; ghostBox.hw = HW_U; ghostBox.hl = HL_U + 0.6;
       if (others.some(e => obbVsObb(ghostBox, e.ob, 0)) || (ctx.blockedBy && ctx.blockedBy(ghostBox))) return Math.max(0, run - 4) + DRIVE.KEEP;
     }
     return 99;
+  }
+  // THE LAST CHECK before a bus moves, in any direction: its body may never enter another bus, a car or a player
+  const was = {}, will = {}, other = {}, at = {};
+  function bodyAt(route, s, lat, off, out) {
+    pointAt(route, s + 12, at); const ax = at.x, az = at.z; pointAt(route, s - 12, at);
+    const yaw = Math.atan2(ax - at.x, az - at.z); pointAt(route, s, at);
+    out.x = at.x + lat * Math.cos(yaw); out.z = at.z - lat * Math.sin(yaw); out.yaw = yaw + (off || 0); out.hw = HW_U; out.hl = HL_U; return out;
+  }
+  function wouldHit(key, y) {   // what the move from `was` to `will` would run into (moving apart is always allowed)
+    for (const b of active.values()) {
+      const q = b.box; if (!q || b.key === key || Math.abs((q.y || 0) - y) > 2.5 || Math.abs(q.x - will.x) > 50 || Math.abs(q.z - will.z) > 50) continue;
+      other.x = q.x; other.z = q.z; other.yaw = q.yaw; other.hw = HW_U; other.hl = HL_U;
+      const after = obbMtv(will, other, 0); if (!after) continue;
+      const before = obbMtv(was, other, 0); if (!before || after.depth > before.depth + 1e-4) return q;
+    }
+    return ctx.blockedBy && ctx.blockedBy(will) && !ctx.blockedBy(was) ? { still: true } : null;
   }
   function stepBusDyn(route, m, key, o, st, dt, t) {
     if (o.driven) return;
@@ -725,9 +741,10 @@ export function createBusSystem(ctx) {
       const front = d.s + HL_U; pointAt(route, front, tmpN);
       const others = othersFor(key, me, tmpN.x, tmpN.z);
       const hit = boxes => { for (const b of boxes) { for (const e of others) if (obbVsObb(b, e.ob, 0)) return e; if (ctx.blockedBy && ctx.blockedBy(b)) return { still: true }; } return null; };
-      const look = lane => { const BR = D.BREAKS; for (let k = 0; k < BR.length - 1; k++) { const w = hit(pathBoxes(route, front + BR[k], front + BR[k + 1], lane, HW_U + 0.3)); if (w) return { gap: BR[k], who: w }; } return { gap: 99, who: null }; };
-      const clear = lane => !hit(pathBoxes(route, d.s - HL_U - 40, d.s + HL_U + 62, lane, HW_U + 0.3));   // beside, behind and ahead
+      const look = lane => { const BR = D.BREAKS; for (let k = 0; k < BR.length - 1; k++) { const w = hit(pathBoxes(route, front + BR[k], front + BR[k + 1], lane, HW_U)); if (w) return { gap: BR[k], who: w }; } return { gap: 99, who: null }; };
+      const clear = lane => !hit(pathBoxes(route, d.s - HL_U - 40, d.s + HL_U + 62, lane, HW_U));   // beside, behind and ahead
       let r = look(d.latGoal);
+      if (d.hitT > t) r = { gap: 0, who: { ob: d.hitBox } };               // the last check stopped it: that is what is in the way
       const junction = route.holds.some(h => fwd(d.s - h.rel + 40, L) <= h.clear + 40) || turn < 40;
       if (!junction && d.wait5 <= 0) {
         const slow = r.who && (r.who.still || !r.who.ob || r.who.ob.v < d.v + 3 || r.who.ob.v < 15);
@@ -752,9 +769,20 @@ export function createBusSystem(ctx) {
     d.tight = Math.abs(d.lat - d.latGoal) > 0.5 && d.v < 0.5 && d.gap <= DRIVE.KEEP + 0.5 && d.wait5 <= 0 && light > 1 && !(d.back > 0) && !(d.pause > 0) ? (d.tight || 0) + dt : 0;
     if (d.tight > 1 && d.rear) { d.back = 20; d.tight = 0; }
     const ds = drive(d, dt, { rearClear: d.rear, stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
-    d.s = fwd(d.s + ds, L); if (d.gap < 99) d.gap -= ds;
-    steerStep(d, ds, d.latGoal, WHEELBASE, REAR_AXLE);
-    if (d.wait5 <= 0 && toStop - ds <= 0.3) { pointAt(route, q.rel, tmpN); d.atX = tmpN.x; d.atZ = tmpN.z; d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
+    let move = ds;
+    const s0 = d.s, ry0 = d.ry, off0 = d.yawOff, st0 = d.stW, lat0 = d.lat, mine2 = active.get(key);
+    d.s = fwd(d.s + move, L); steerStep(d, move, d.latGoal, WHEELBASE, REAR_AXLE);
+    if (move !== 0) {
+      bodyAt(route, s0, lat0, off0, was); bodyAt(route, d.s, d.lat, d.yawOff, will);
+      const hit = wouldHit(key, (mine2 && mine2.box && mine2.box.y) || 0);
+      if (hit) {   // stay exactly where it was
+        d.s = s0; d.ry = ry0; d.yawOff = off0; d.stW = st0; d.lat = lat0; d.v = 0;
+        if (move < 0) { d.back = 0; d.pause = 0; d.jammed = false; }
+        move = 0; d.gap = 0; d.hitT = t + 0.3; d.hitBox = hit.key ? hit : null;
+      } else if (mine2 && mine2.box) { mine2.box.x = will.x; mine2.box.z = will.z; mine2.box.yaw = will.yaw; }
+    }
+    if (d.gap < 99) d.gap -= move;
+    if (d.wait5 <= 0 && toStop - move <= 0.3) { pointAt(route, q.rel, tmpN); d.atX = tmpN.x; d.atZ = tmpN.z; d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
     // queued behind a standing bus at its own shelter (within a bus length): let passengers on here, so the 5 s are not one after another
     // any number in a row: the one ahead is already serving this same shelter, so the next one does too (up to 200 units back)
     pointAt(route, q.rel, tmpN); const sx = tmpN.x, sz = tmpN.z, a = d.ahead;
