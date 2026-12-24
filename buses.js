@@ -684,13 +684,15 @@ export function createBusSystem(ctx) {
   const ghost = {}, ghostBox = {}, ghostAt = {};
   function sweptGap(route, d, goal, others) {
     ghost.ry = d.ry === undefined ? d.lat : d.ry; ghost.yawOff = d.yawOff || 0; ghost.stW = d.stW || 0; ghost.lat = d.lat;
+    bodyAt(route, d.s, d.lat, d.yawOff, was); was.hw = HW_U; was.hl = HL_U + 0.6;
+    const nearer = (q) => { const a = obbMtv(ghostBox, q, 0); if (!a) return false; const b = obbMtv(was, q, 0); return !b || a.depth > b.depth + 1e-4; };
     for (let run = 4; run <= 64; run += 4) {
       steerStep(ghost, 4, goal, WHEELBASE, REAR_AXLE);
       const s = d.s + run; pointAt(route, s + 12, ghostAt); const ax = ghostAt.x, az = ghostAt.z; pointAt(route, s - 12, ghostAt);
       const yaw = Math.atan2(ax - ghostAt.x, az - ghostAt.z); pointAt(route, s, ghostAt);
       ghostBox.x = ghostAt.x + ghost.lat * Math.cos(yaw); ghostBox.z = ghostAt.z - ghost.lat * Math.sin(yaw);
       ghostBox.yaw = yaw + ghost.yawOff; ghostBox.hw = HW_U; ghostBox.hl = HL_U + 0.6;
-      if (others.some(e => obbVsObb(ghostBox, e.ob, 0)) || (ctx.blockedBy && ctx.blockedBy(ghostBox))) return Math.max(0, run - 4) + DRIVE.KEEP;
+      if (others.some(e => nearer(e.ob)) || (ctx.blockedBy && ctx.blockedBy(ghostBox))) return Math.max(0, run - 4) + DRIVE.KEEP;
     }
     return 99;
   }
@@ -724,12 +726,14 @@ export function createBusSystem(ctx) {
     const q = route.stops[d.ns], past = route.holds.find(h => { const a = signed(q.rel - h.rel, L); return a > -0.5 && a < 30; });
     const toStop = signed((past ? past.rel : q.rel) - d.s, L);                 // past.rel: head at the stop line
     // the light: read live. Far enough away to brake -> look every frame; too close to stop -> finish crossing on the last answer
-    let light = Infinity;
+    let light = Infinity, redAhead = false;
     for (let i = 0; i < route.holds.length; i++) {
       const h = route.holds[i], a = signed(h.rel - d.s, L);
       if (a < -1 || a > 110) continue;
       const open = lightOpen(env, h, t, d.v), canStop = d.v * d.v / (2 * DRIVE.BRAKE) <= a + 1;
+      if (canStop && d.full === i) light = Math.min(light, Math.max(0, a));   // no room on the far side: wait at the line
       if (open) { if (d.go === i && a < 1) d.go = null; continue; }
+      redAhead = true;
       if (canStop) light = Math.min(light, Math.max(0, a));
     }
     let turn = Infinity;
@@ -746,13 +750,20 @@ export function createBusSystem(ctx) {
       let r = look(d.latGoal);
       if (d.hitT > t) r = { gap: 0, who: { ob: d.hitBox } };               // the last check stopped it: that is what is in the way
       const junction = route.holds.some(h => fwd(d.s - h.rel + 40, L) <= h.clear + 40) || turn < 40;
-      if (!junction && d.wait5 <= 0) {
+      if (!junction && d.wait5 <= 0 && !(d.escT > t)) {
         const slow = r.who && (r.who.still || !r.who.ob || r.who.ob.v < d.v + 3 || r.who.ob.v < 15);
         if (!d.latGoal && slow && r.gap < D.EARLY && toStop > 100 && clear(D.LAT)) { d.latGoal = D.LAT; r = look(D.LAT); }
         else if (d.latGoal && (clear(0) || toStop < 90) && clear(0)) { d.latGoal = 0; r = look(0); }
       }
       if (Math.abs(d.lat - d.latGoal) > 0.5 || Math.abs(d.yawOff || 0) > 0.02) r.gap = sweptGap(route, d, d.latGoal, others);   // turning: check where the body will really go
       d.gap = r.gap >= 80 ? 99 : r.gap;
+      d.full = null;
+      for (let i = 0; i < route.holds.length; i++) {
+        const h = route.holds[i], a = signed(h.rel - d.s, L); if (a < -1 || a > 60) continue;
+        const exit = pathBoxes(route, d.s + a + h.clear - HL_U, d.s + a + h.clear + HL_U, 0, HW_U);
+        for (const b of active.values()) if (b.key !== key && b.box && b.box.v < 0.5 && exit.some(x => obbVsObb(x, b.box, 0))) { d.full = i; break; }
+        break;
+      }
       d.rear = !hit(pathBoxes(route, d.s - HL_U - 8, d.s - HL_U, d.lat, HW_U));
       const ob = r.who && r.who.ob;   // the bus right in front, not going my way
       const mine = active.get(key); if (mine && mine.box) mine.box.on = ob && d.gap <= DRIVE.KEEP + 4 ? ob.key : null;
@@ -768,6 +779,10 @@ export function createBusSystem(ctx) {
     // too close to steer out: reverse straight back to make room
     d.tight = Math.abs(d.lat - d.latGoal) > 0.5 && d.v < 0.5 && d.gap <= DRIVE.KEEP + 0.5 && d.wait5 <= 0 && light > 1 && !(d.back > 0) && !(d.pause > 0) ? (d.tight || 0) + dt : 0;
     if (d.tight > 1 && d.rear) { d.back = 20; d.tight = 0; }
+    // held up for more than 40 s (red lights and shelters do not count): reverse, then carry on in the other lane
+    if (d.from === undefined || signed(d.s - d.from, L) > 30) { d.from = d.s; d.waited = 0; }
+    if (d.v < 5 && d.wait5 <= 0 && !redAhead && !(d.pause > 0)) d.waited = (d.waited || 0) + dt;
+    if (d.waited > 40 && d.rear && !(d.back > 0)) { d.back = 40; d.jammed = false; d.pause = 0; d.latGoal = d.latGoal ? 0 : D.LAT; d.escT = t + 25; d.waited = 0; d.scanAt = 0; }
     const ds = drive(d, dt, { rearClear: d.rear, stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
     let move = ds;
     const s0 = d.s, ry0 = d.ry, off0 = d.yawOff, st0 = d.stW, lat0 = d.lat, mine2 = active.get(key);
