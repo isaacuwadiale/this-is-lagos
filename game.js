@@ -1838,25 +1838,16 @@ let tlStage = -1, tlTramKey = '';
 let tilFrameT = LT.nowSec();
 const tilClock = () => LT.nowSec();   // true Lagos time in seconds (device clock corrected by a time server, see lagos-time.js)
 // one group's slot: r = seconds into its own slot.  left phase 0-4, main green + right green after that, then amber.
-function tlGroup(r, greenEnd, rightGreenEnd, ambEnd) {   // -> [main, left, right]
-  const left = r < 3 ? 2 : r < 4 ? 1 : 0;
-  const main = r < 4 ? 0 : r < greenEnd ? 2 : r < ambEnd ? 1 : 0;
-  const right = r < 4 ? 0 : r < rightGreenEnd ? 2 : r < ambEnd ? 1 : 0;
-  return [main, left, right];
-}
+// same timing as the new city (expansion-data.js): 40 s per group - 8 s left, all red to 18, then straight and right
 const TL_RED3 = [0, 0, 0];
-// crossroads (30 s): group 0 slot 0-15 (4 s left, green to 12, amber 12-15), group 1 slot 15-30 the same.
-function tlCross(t) {
-  const a = t < 15, g = tlGroup(a ? t : t - 15, 12, 13, 15), stage = Math.floor((a ? t : t - 15) < 3 ? 0 : (a ? t : t - 15) < 4 ? 1 : (a ? t : t - 15) < 12 ? 2 : (a ? t : t - 15) < 13 ? 3 : 4) + (a ? 0 : 5);
+function tlCross(t) {   // group 0 first
+  const a = t < 40, r = a ? t : t - 40;
+  const g = [r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0, r < 8 ? 2 : r < 9 ? 1 : 0, r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0];
+  const stage = (r < 8 ? 0 : r < 9 ? 1 : r < 18 ? 2 : r < 31 ? 3 : r < 33 ? 4 : 5) + (a ? 0 : 7);
   return a ? [...g, ...TL_RED3, stage] : [...TL_RED3, ...g, stage];
 }
-// T-junction (30 s): the stem (group 1) goes first: 4 s left phase, green to 10, amber 10-13; then the through road (group 0): 4 s left phase (its turns into the stem), green to 27, amber 27-30.
-function tlTee(t) {
-  const a = t < 13, r = a ? t : t - 13, g = a ? tlGroup(r, 10, 11, 13) : tlGroup(r, 14, 15, 17);   // through road: green 17..27 (= r 4..14), amber 27..30 (= r 14..17)
-  const stage = (r < 3 ? 0 : r < 4 ? 1 : r < (a ? 10 : 14) ? 2 : r < (a ? 11 : 15) ? 3 : 4) + (a ? 0 : 5);
-  return a ? [...TL_RED3, ...g, stage] : [...g, ...TL_RED3, stage];
-}
-function tlStates(now = tilClock()) { return [tlCross(now % 30), tlTee(now % 30)]; }   // index = junction type (0 crossroads, 1 T)
+const tlTee = t => tlCross((t + 40) % 80);   // T-junction: the stem (group 1) goes first
+function tlStates(now = tilClock()) { return [tlCross(now % 80), tlTee(now % 80)]; }   // index = junction type (0 crossroads, 1 T)
 function tlColour(mesh, snap) {
   const meta = mesh.userData.tlMeta, turn = mesh.userData.tlTurn;
   for (let i = 0; i < meta.length; i++) {
@@ -1867,7 +1858,7 @@ function tlColour(mesh, snap) {
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 function updateTrafficLights() {
-  const snap = tlStates(), id = snap[0][6] * 10 + snap[1][6];
+  const snap = tlStates(), id = snap[0][6] * 100 + snap[1][6];
   let tk = ''; for (const m of tlLampMeshes) { const s = m.userData.tramCrs; if (s) for (const cr of s) if (EXP.tramActive(cr)) tk += cr.id + ','; }   // which tram crossings are live right now
   if (id === tlStage && tk === tlTramKey) return;
   tlStage = id; tlTramKey = tk;

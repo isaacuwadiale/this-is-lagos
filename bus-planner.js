@@ -156,13 +156,13 @@ function lightInfo(env, node) {   // traffic light at this junction? which group
 let LT = null;
 function ltab(env) {
   if (LT && LT.env === env) return LT;
-  const go = [[[], []], [[], []]], other = [[[], []], [[], []]];   // go[jType][grp] = [{S,R,L} per bin],  other[jType][grp][bin] = does the crossing group have green or an arrow?
-  for (let jt = 0; jt < 2; jt++) for (let g = 0; g < 2; g++) for (let k = 0; k < 120; k++) {
+  const own = [[[], []], [[], []]], go = [[[], []], [[], []]], other = [[[], []], [[], []]];   // go[jType][grp] = [{S,R,L} per bin],  other[jType][grp][bin] = does the crossing group have green or an arrow?
+  for (let jt = 0; jt < 2; jt++) for (let g = 0; g < 2; g++) for (let k = 0; k < 320; k++) {
     const st = env.tl(k * 0.25 + 0.01)[jt], o = 1 - g;   // st = [g0 main, g0 left bulb, g0 right bulb, g1 main, g1 left, g1 right, stage]; 2 = green
     const main = st[g * 3] === 2, left = st[g * 3 + 1] === 2, right = st[g * 3 + 2] === 2;
-    go[jt][g][k] = { S: main, R: right, L: left, U: left }; other[jt][g][k] = st[o * 3] === 2 || st[o * 3 + 1] === 2 || st[o * 3 + 2] === 2;
+    go[jt][g][k] = { S: main, R: right, L: left, U: left }; other[jt][g][k] = st[o * 3] === 2 || st[o * 3 + 1] === 2 || st[o * 3 + 2] === 2; own[jt][g][k] = main;
   }
-  return (LT = { env, go, other });
+  return (LT = { env, go, other, own });
 }
 // New-city lights carry their own timing: h.ph(seconds) -> [[main, left, right] per group], h.per = cycle, h.off = offset, h.grp = my group.
 const OWN = new Map();
@@ -174,19 +174,19 @@ function ownTab(h) {
 const ownBin = (h, t) => Math.floor((((t + h.off) % h.per) + h.per) % h.per * 4);
 function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?  straight: main green. right: right bulb green. left / U-turn: left bulb green only
   if (h.ph) return ownTab(h)[ownBin(h, t)][h.grp][h.turn === 'S' ? 0 : h.turn === 'R' ? 2 : 1] === 2;
-  const tm = ((t % 30) + 30) % 30; return ltab(env).go[h.jType][h.grp][Math.floor(tm * 4)][h.turn];
+  const tm = ((t % 80) + 80) % 80; return ltab(env).go[h.jType][h.grp][Math.floor(tm * 4)][h.turn];
 }
 // Permission is not enough: the bus must also be out of the junction before the crossing road gets a green or an arrow.
 function deadline(env, h, t) {   // the moment the crossing road gets a green or an arrow
   if (h.ph) { const tab = ownTab(h), n = tab.length, k0 = ownBin(h, t), tm = (((t + h.off) % h.per) + h.per) % h.per;
-    for (let k = 0; k < n; k++) if (tab[(k0 + k) % n][1 - h.grp].some(v => v === 2)) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
+    for (let k = 0; k < n; k++) if (tab[(k0 + k) % n][1 - h.grp].some(v => v === 2) || ((h.turn === 'L' || h.turn === 'U') && tab[(k0 + k) % n][h.grp][0] === 2)) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
     return t + h.per; }
-  const T = ltab(env).other[h.jType][h.grp], tm = ((t % 30) + 30) % 30, k0 = Math.floor(tm * 4);
-  for (let k = 0; k < 124; k++) if (T[(k0 + k) % 120]) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
-  return t + 31;
+  const T = ltab(env).other[h.jType][h.grp], O = h.turn === 'L' || h.turn === 'U' ? ltab(env).own[h.jType][h.grp] : null, tm = ((t % 80) + 80) % 80, k0 = Math.floor(tm * 4);
+  for (let k = 0; k < 324; k++) if (T[(k0 + k) % 320] || (O && O[(k0 + k) % 320])) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
+  return t + 81;
 }
 function canGo(env, h, t, tc) { return goAt(env, h, t) && deadline(env, h, t) - t >= tc; }
-const restTime = h => Math.max(Math.sqrt(2 * h.clear / ACC), h.turn === 'S' ? 0 : h.clear / (TURN_V * 0.75)) + 0.5;
+const restTime = h => Math.max(Math.sqrt(2 * h.clear / 16), h.turn === 'S' ? 0 : h.clear / TURN_V) + 0.5;   // 16 = live pull-away
 const passTime = (h, v) => h.clear / (h.turn === 'S' ? Math.max(v, 6) : Math.min(Math.max(v, 6), TURN_V)) + 0.3;
 
 /** live check for a bus that is running late (off its timetable): may it still cross this stop line now, at speed v? */
@@ -511,7 +511,7 @@ const CRUISE = 40;
 const gcd = (a, b) => b ? gcd(b, a % b) : a;
 export function scheduleLine(env, P, id, registry, target = 0) { const g = scheduleSteps(env, P, id, registry, target); for (;;) { const r = g.next(); if (r.done) return r.value; } }
 export function* scheduleSteps(env, P, id, registry, target = 0) {
-  const own = P.holds.some(h => h.ph), city = P.holds.some(h => !h.ph), g = own && city ? 120 : own ? 40 : 30;
+  const own = P.holds.some(h => h.ph), city = P.holds.some(h => !h.ph), g = 80;   // every light in both cities now runs on an 80 s cycle
   const base = (id * 37) % g;                                            // moving the start by whole light cycles changes nothing on the road
   const lap = vc => simulate(env, P, vc, 1e5, base, false);
   const first = lap(CRUISE); yield; if (!isFinite(first.L)) return null;

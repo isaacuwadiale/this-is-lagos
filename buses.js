@@ -719,11 +719,16 @@ export function createBusSystem(ctx) {
       }
       if (Math.abs(d.lat - d.latGoal) > 0.5) r.gap = Math.min(r.gap, look(d.latGoal ? 0 : D.LAT).gap);   // half way over: watch both lanes
       d.gap = r.gap >= 80 ? 99 : r.gap;
+      d.rear = !hit(pathBoxes(route, d.s - HL_U - 8, d.s - HL_U, d.lat, HW_U));
+      const ob = r.who && r.who.ob;   // the bus right in front, not going my way
+      d.facing = !!ob && r.gap < 8 && ob.v < 0.5 && Math.abs(Math.atan2(Math.sin(ob.yaw - o.yaw), Math.cos(ob.yaw - o.yaw))) > 0.6 && (key > ob.key ? 3 : 7);
     }
     const lag = signed(st.s - d.s, L), v0 = d.v;
-    const ds = drive(d, dt, { stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
+    d.jam = d.facing && d.v < 0.5 && d.wait5 <= 0 ? (d.jam || 0) + dt : 0;
+    if (d.facing && d.jam > d.facing && d.rear && !(d.back > 0)) { d.back = 30; d.jam = 0; d.latGoal = D.LAT; d.scanAt = 0; }
+    const ds = drive(d, dt, { rearClear: d.rear, stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
     d.s = fwd(d.s + ds, L); if (d.gap < 99) d.gap -= ds;
-    d.lat += clamp(d.latGoal - d.lat, -0.3 * ds, 0.3 * ds);
+    d.lat += clamp(d.latGoal - d.lat, -0.3 * Math.abs(ds), 0.3 * Math.abs(ds));
     if (d.wait5 <= 0 && toStop - ds <= 0.3) { d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
     d.red = light < 1 && d.v < 0.5; d.brk = d.v < v0 - 0.05 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
     d.rate = d.v / DRIVE.CRUISE; d.delay = lag / DRIVE.CRUISE; d.state = d.latGoal ? 'around' : d.v < 0.5 ? 'brake' : 'run';

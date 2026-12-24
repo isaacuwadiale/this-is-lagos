@@ -1188,8 +1188,9 @@ export const tramStationPoint = (L, k) => tramPoint(L, tramStations(L)[k]);
 
 // ---- new-city traffic lights: ONE timing for the lamps and the buses, on the shared Lagos clock. 40 s cycle (divides the 240 s bus headway),
 // two 20 s slots (one per road group): 4 s protected LEFT phase, then main green with the RIGHT bulb, then all red. Values: 0 red, 1 amber, 2 green.
-export const SIG_CYCLE = 40;
-const sigSlot = r => [r < 4 ? 0 : r < 15 ? 2 : r < 18 ? 1 : 0, r < 3 ? 2 : r < 4 ? 1 : 0, r < 4 ? 0 : r < 16 ? 2 : r < 18 ? 1 : 0];   // [main, left, right]
-export const sigPhase = t => { t = ((t % SIG_CYCLE) + SIG_CYCLE) % SIG_CYCLE; return t < 20 ? [sigSlot(t), [0, 0, 0]] : [[0, 0, 0], sigSlot(t - 20)]; };
+export const SIG_CYCLE = 80;
+// 40 s per road group: left 8 s green + 1 s amber, then everything red until 18 so turners clear before oncoming traffic; straight and right 18-31, amber, then red so the last bus clears.
+const sigSlot = r => [r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0, r < 8 ? 2 : r < 9 ? 1 : 0, r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0];   // [main, left, right]
+export const sigPhase = t => { t = ((t % SIG_CYCLE) + SIG_CYCLE) % SIG_CYCLE; return t < 40 ? [sigSlot(t), [0, 0, 0]] : [[0, 0, 0], sigSlot(t - 40)]; };
 export const sigOffset = (x, z) => Math.floor(hash(Math.round(x), Math.round(z), 17) * SIG_CYCLE * 4) / 4;
 export const sigGroup = (arms, a) => { let d = Math.abs(((a.ang - arms[0].ang) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d; return d < 0.5 ? 0 : 1; };
