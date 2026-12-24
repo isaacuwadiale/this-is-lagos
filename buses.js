@@ -729,7 +729,9 @@ export function createBusSystem(ctx) {
     };
     if (free(st.s)) return;
     for (let k = 1; k <= 24; k++) {
-      const s = fwd(st.s - k * STEP, route.L); if (!free(s)) continue;
+      const s = fwd(st.s - k * STEP, route.L);
+      if (route.holds.some(h => { const past = fwd(s - h.rel, route.L); return past > 0.5 && past < h.clear; })) continue;   // never past a stop line: it would drive on through a red
+      if (!free(s)) continue;
       dyns.set(dk(route, m), Object.assign(newDyn(selfUid()), { s, v: 0, ns: -1, wait5: 0, gap: 99, scanAt: 0, go: null })); return;
     }
   }
