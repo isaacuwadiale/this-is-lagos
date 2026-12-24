@@ -4,17 +4,17 @@
 // It never shoves an obstruction, slides sideways while stopped, or reverses into traffic.
 
 export const D = {
-  WAIT_AROUND: 1.6,      // pause before attempting a safe pass
+  WAIT_AROUND: 0.8,      // pause before attempting a safe pass
   RELEASE_GAP: 7,        // clear distance required before releasing a full stop
   RELEASE_T: 0.7,        // clear duration required before pulling away
   LAT: 11,               // adjacent-lane offset in bus model units
   LAT_PER_M: 0.24,       // lateral travel is coupled to forward wheel travel
   BRAKE: 2.8,            // controlled but decisive braking
   ACCEL: 0.55,           // smooth pull-away
-  CATCHUP: 1.3,          // recovery speed after a delay
+  CATCHUP: 1.5,          // recovery speed after a delay
   CRAWL: 0.35,            // slow forward movement while steering out
   PASS: 0.52,             // careful speed while passing / returning
-  CLEAR_AHEAD: 70,
+  CLEAR_AHEAD: 55,
   EARLY: 62,             // start moving over this far from a standing obstruction
   STOP_GAP: 3,
   SLOW_DIST: 30,

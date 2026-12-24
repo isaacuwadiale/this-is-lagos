@@ -263,7 +263,7 @@ function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = nul
     s = sn;
     if (sStop - s <= 0.25) {                                              // arrived at a stop
       s = sStop; rec(s, 0, 1, 0); if (ns < stops.length) arr.push(t); t += dt;
-      if (ns >= stops.length) return finish(store, S, V, F, D, n, t, T, L, vc, arr, holds.length ? holds[holds.length - 1].rel : 0);
+      if (ns >= stops.length) return finish(store, S, V, F, D, n, t, T, L, vc, arr);
       ds0 = dsFor(ns); ns++; dwellSteps = ds0 - 1;
       while (nh < holds.length && holds[nh].rel <= s + 0.3 && holds[nh].rel >= s - 0.3) { waitHold = holds[nh]; nh++; commit = 0; }
       continue;
@@ -273,16 +273,30 @@ function simulate(env, P, vc, T, phase, store, hold = 0, term = 0, holdArr = nul
   }
   return { L: Infinity };
 }
-function finish(store, S, V, F, D, n, t, T, L, vc, arr, lastLine) {
+function finish(store, S, V, F, D, n, t, T, L, vc, arr) {
   if (!store) return { L: t, arr };
   const total = Math.round(T / DT);
-  // v62: spare seconds are never spent standing at a shelter: the bus drives its last stretch (after the last dwell / light) more slowly
-  let a = n - 2; while (a > 0 && F[a - 1] === 0 && S[a - 1] > lastLine + 0.5) a--;
-  const from = n - 1 - a, to = total - 1 - a;
-  if (total > n && from > 1) {
-    const s0 = S.slice(a, n), v0 = V.slice(a, n), ratio = from / to;
-    for (let k = 0; k <= to; k++) { const u = k * ratio, j = Math.min(from - 1, Math.floor(u)), f = u - j; S[a + k] = s0[j] + (s0[j + 1] - s0[j]) * f; V[a + k] = (v0[j] + (v0[j + 1] - v0[j]) * f) * ratio; F[a + k] = 0; D[a + k] = 0; }
-  } else for (let k = n; k < total; k++) { S[k] = L; V[k] = 0; F[k] = 3; D[k] = 0; }
+  // spare seconds never become standing time: they are spread as slightly slower driving over a long last part of the lap
+  // (speed stays at about 2/3 or more). Recorded red-light waits in that part are dropped: the live bus obeys the real lights.
+  let spare = total - n, moving = 0, a = n - 1;
+  if (spare > 0) {
+    while (a > 0 && moving < 2 * spare) { a--; if (F[a] === 0) moving++; else if (F[a] === 2) spare++; }
+    if (moving) {
+      const s0 = S.slice(a, n), v0 = V.slice(a, n), f0 = F.slice(a, n), d0 = D.slice(a, n), k = (moving + spare) / moving, at = new Int32Array(n - a);
+      let out = a, acc = 0, done = 0;
+      for (let i = 0; i < n - a; i++) {
+        at[i] = out;
+        if (f0[i] === 2) continue;
+        let c = 1; if (f0[i] === 0) { acc += k; c = Math.round(acc) - done; done += c; }
+        for (let q = 0; q < c && out < total; q++, out++) {
+          S[out] = f0[i] === 0 ? s0[i] + (s0[Math.min(i + 1, n - a - 1)] - s0[i]) * q / c : s0[i];
+          V[out] = f0[i] === 0 ? v0[i] / k : v0[i]; F[out] = f0[i]; D[out] = d0[i];
+        }
+      }
+      for (; out < total; out++) { S[out] = L; V[out] = 0; F[out] = 1; D[out] = 0; }
+      for (let j = 0; j < arr.length; j++) { const i = Math.round(arr[j] / DT) - a; if (i > 0 && i < n - a) arr[j] = at[i] * DT; }
+    } else for (let q = n; q < total; q++) { S[q] = L; V[q] = 0; F[q] = 3; D[q] = 0; }
+  }
   return { L: t, S: S.subarray(0, total), V: V.subarray(0, total), F: F.subarray(0, total), D: D.subarray(0, total), vc, layover: T - t, arr };
 }
 

@@ -685,7 +685,7 @@ export function createBusSystem(ctx) {
       blocker = null;
       for (const q of boxes) for (const e of others) {
         if (d && d.passLeft > 0 && e.ob.key === d.passKey) continue;             // breaking a deadlock: drive out past this one bus
-        if (obbVsObb(q, e.ob, 0)) return blocker = e, e.y === true ? 3 : e.ob.v < Math.max(15, (st.vt || 0) - 6) ? 4 : 2;           // 4 = standing, or slower than this bus wants to go: overtake it in the other lane
+        if (obbVsObb(q, e.ob, 0)) return blocker = e, e.y === true ? 3 : e.ob.v < Math.max(15, st.v - 3) ? 4 : 2;           // 4 = standing, or slower than this bus wants to go: overtake it in the other lane
       }
       return ctx.blockedBy && boxes.some(q => ctx.blockedBy(q)) ? 1 : 0;
     };
@@ -701,16 +701,16 @@ export function createBusSystem(ctx) {
       if (red < r.gap) r = { gap: red, bus: false, light: true };
       cache.set(lane, r); return r;
     };
-    // a LATE bus is no longer where its timetable timed the lights for it, so it reads the real light ahead and stops at the line on red / amber
+    // every bus reads the real light ahead and stops at the line on red / amber (a slowed or late bus is not where the timetable timed the lights)
     let red = 99;
-    if (d && d.delay > 0.3) for (const h of route.holds) {
+    for (const h of route.holds) {
       let ahead = (((h.rel - o.s) % route.L) + route.L) % route.L; if (ahead > route.L - 2) ahead -= route.L;
       if (ahead > D.SEE) continue;
       if (ahead > st.v * st.v / 16 - 3 && !lightOpen(env, h, t, st.v)) red = Math.min(red, Math.max(0, ahead - st.v * 0.2) + D.STOP_GAP);
     }
     // no lane-swerving inside or right beside a junction, or behind another bus: buses drive straight through and queue in their lane
     const near = (a, b) => { const q = (((o.s - a) % route.L) + route.L) % route.L; return q <= b - a; };
-    const atJunction = route.holds.some(h => near(h.rel - 40, h.rel + h.clear)) || (route.turns || []).some(q => near(q.rE - 60, q.rE + 60));
+    const atJunction = route.holds.some(h => near(h.rel - 40, h.rel + h.clear)) || (route.turns || []).some(q => near(q.rE - 40, q.rE + 40));
     if (!d) { if (scan(0).gap >= D.SEE - 1) return; d = newDyn(selfUid()); d.busWait = 0; d.yWait = 0; dyns.set(id, d); }
     const sc = scan(d.latGoal);
     const w = sc.gap < 14 && sc.who;
