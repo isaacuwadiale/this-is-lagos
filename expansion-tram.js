@@ -107,7 +107,11 @@ export function buildTram(st, net) {
           const ddx = along ? 0 : 1, ddz = along ? 1 : 0, hl = (b - a) / 2 - 8;
           if (hl > 6) { orientedBox(S, cxp, czp, ddx, ddz, hl, 2.8, 13, 13.8, L.col ? [((L.col >> 16) & 255) / 255, ((L.col >> 8) & 255) / 255, (L.col & 255) / 255] : [0.3, 0.5, 0.8]);
             for (const e of [-hl + 1, 0, hl - 1]) { const px = cxp + ddx * e + (along ? -sd * nx * 2 : 0), pz = czp + ddz * e; S.box(px - 0.3, px + 0.3, 0.7, 13, pz - 0.3, pz + 0.3, [0.4, 0.42, 0.45]); colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: pz - 0.4, maxZ: pz + 0.4 }); }
-            orientedBox(S, cxp - (along ? sd * nx * 1.8 : 0) * 0 + (along ? sd * 2 : 0), czp + (along ? 0 : sd * 2), ddx, ddz, Math.min(hl, 6), 0.9, 0.7, 2.2, [0.45, 0.3, 0.18]); }
+            orientedBox(S, cxp - (along ? sd * nx * 1.8 : 0) * 0 + (along ? sd * 2 : 0), czp + (along ? 0 : sd * 2), ddx, ddz, Math.min(hl, 6), 0.9, 0.7, 2.2, [0.45, 0.3, 0.18]);
+            const bl = Math.min(hl, 6), bx = cxp + (along ? sd * 2 : 0), bz = czp + (along ? 0 : sd * 2), ex = along ? 0.9 : bl, ez = along ? bl : 0.9;
+            colliders.push({ minX: bx - ex, maxX: bx + ex, minZ: bz - ez, maxZ: bz + ez });
+            const rx = along ? 2.8 : hl, rz = along ? hl : 2.8;   // underside of the roof
+            S.quad([cxp - rx, 13, czp - rz], [cxp + rx, 13, czp - rz], [cxp + rx, 13, czp + rz], [cxp - rx, 13, czp + rz], [0, -1, 0], [0.55, 0.57, 0.6]); }
         }
       }
       // v57: zebra crossing at the station across each of the two lane pairs (old-city avenue / feeder): from the tram strip to the kerb on both sides of the road

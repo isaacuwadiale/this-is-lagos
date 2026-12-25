@@ -104,6 +104,16 @@ export function sinkMesh(mb) {
   mb.i.length = 0; for (const v of out) mb.i.push(v);
   for (let i = 0; i < P.length / 3; i++) if (!onDeck(i)) P[i * 3 + 1] -= depthAt(P[i * 3], P[i * 3 + 2]);
 }
+// true where a wall piece would stand across a ground road running at an angle to it
+function crossesRoad(a, b, ux, uz) {
+  const pts = [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b];
+  for (const e of D.edgesInBox(Math.min(a[0], b[0]) - 40, Math.min(a[1], b[1]) - 40, Math.max(a[0], b[0]) + 40, Math.max(a[1], b[1]) + 40)) {
+    const dx = e.bx - e.ax, dz = e.bz - e.az, l = Math.hypot(dx, dz) || 1, info = D.lineInfo(e.t, e.i ?? e.idx);
+    if (Math.abs(ux * dz - uz * dx) / l < 0.25) continue;
+    for (const p of pts) { const q = ((p[0] - e.ax) * dx + (p[1] - e.az) * dz) / (l * l); if (e.pieces.some(c => q >= c.t0 && q <= c.t1) && Math.abs((p[0] - e.ax) * dz - (p[1] - e.az) * dx) / l < info.hw + 0.5) return true; }
+  }
+  return false;
+}
 // retaining walls with a low parapet along both sides of every sunk stretch, open where another road joins
 export function walls(mb, cx, cz) {
   const WALL = [0.55, 0.56, 0.57], CAP = [0.8, 0.8, 0.78];
@@ -114,7 +124,7 @@ export function walls(mb, cx, cz) {
     const ux = (s.bx - s.ax) / s.len, uz = (s.bz - s.az) / s.len;
     for (const sd of [-1, 1]) {
       const o = s.hw + 1, a = [s.ax - uz * sd * o, s.az + ux * sd * o], b = [s.bx - uz * sd * o, s.bz + ux * sd * o];
-      if (onRoadway((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.5)) continue;
+      if (onRoadway((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.5) || crossesRoad(a, b, ux, uz)) continue;
       const hint = [uz * sd, 0, -ux * sd];
       mb.quad([a[0], -s.da - 0.6, a[1]], [b[0], -s.db - 0.6, b[1]], [b[0], 1.2, b[1]], [a[0], 1.2, a[1]], hint, WALL);
       mb.quad([a[0], -s.da - 0.6, a[1]], [b[0], -s.db - 0.6, b[1]], [b[0], 1.2, b[1]], [a[0], 1.2, a[1]], [-hint[0], 0, -hint[2]], WALL);

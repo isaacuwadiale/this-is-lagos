@@ -1771,7 +1771,8 @@ for (const d of districtDefs) {
   for (const q of furnitureAlong(gi * S, a, a + S, rAxis).stops) blocked.push([q - SHELTER_LEN / 2 - 2.5, q + SHELTER_LEN / 2 + 2.5]);
   const free = freeSpot(alongZ ? gz : gx, a + aveHalfG(a) + CORNER_PAD + 2, a + S - aveHalfG(a + S) - CORNER_PAD - 2, blocked, 1.7);
   if (free !== null) { if (alongZ) gz = free; else gx = free; }
-  registerSign(d[0], gx, gz, DISTRICT_POLE_OFFSET * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x');
+  const legs = aveHalfG(alongZ ? ax : az) + TREE_LINE;   // both legs on the tree line, whatever the road width
+  registerSign(d[0], gx, gz, legs * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x', { legs });
 }
 for (const e of deadEnds) {           // "DEAD END" board beside the entrance side of the road, facing the traffic that arrives
   const S = ROAD_SPACING, off = aveHalfG(e.g) + 3.2, back0 = e.q - e.dir * 9, c = Math.floor(e.q / S);
@@ -2318,7 +2319,7 @@ function buildChunkContent(cx, cz) {
       if (s.type === 'gateway') {
         const g = new THREE.Group();
         g.position.set(s.x, 0, s.z); g.rotation.y = yaw;
-        for (const sx of [-1, 1]) { const pole = new THREE.Mesh(districtPoleGeo, districtPoleMat); pole.position.set(sx * DISTRICT_POLE_OFFSET, DISTRICT_POLE_HEIGHT / 2, 0); g.add(pole); }
+        for (const sx of [-1, 1]) { const pole = new THREE.Mesh(districtPoleGeo, districtPoleMat); pole.position.set(sx * (s.legs || DISTRICT_POLE_OFFSET), DISTRICT_POLE_HEIGHT / 2, 0); g.add(pole); }
         const board = new THREE.Mesh(UNIT_PLANE_XY, faceMat);
         board.scale.set(s.width, DISTRICT_BOARD_H, 1); board.position.set(0, s.y, 0);
         g.add(board); group.add(g);
@@ -3353,6 +3354,11 @@ function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps 
   u.setTopSpeed?.(vehPerf(car).topKmh);
   u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
   u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3, ...sigLit(e.g || 0) });
+}
+function tiltCar(v) {   // pitch a car to the slope under its front and back wheels
+  const r = v.root, p = r.position, y = p.y - 0.3, hx = Math.sin(r.rotation.y) * 2.4, hz = Math.cos(r.rotation.y) * 2.4;
+  const dy = EXP.heightAt(p.x + hx, p.z + hz, y) - EXP.heightAt(p.x - hx, p.z - hz, y);
+  r.rotation.order = 'YXZ'; r.rotation.x = Math.abs(dy) < 1.8 ? -Math.atan2(dy, 4.8) : 0;
 }
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,v.root.position.y-0.3,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
@@ -5471,6 +5477,7 @@ function animate() {
   busSystem.update();
   updateTrafficLights();
   updateCamera();
+  if (EXP.heightAt) { forEachSolidCar(player.position.x, player.position.z, 300, activeVehicle, tiltCar); if (activeVehicle) tiltCar(activeVehicle); }
   if (!contextLost) renderer.render(scene, camera);
 }
 

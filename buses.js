@@ -587,6 +587,10 @@ export function createBusSystem(ctx) {
       if (b.fresh) makeRoom(c.route, c.m, key, t);
       let o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, c.route) : 0, o.z); b.root.rotation.y = o.yaw;
+      if (c.route.newCity && ctx.deckY) {                                 // nose up / down with the road
+        const hx = Math.sin(o.yaw) * 6, hz = Math.cos(o.yaw) * 6, dy = ctx.deckY(o.x + hx, o.z + hz, o.yaw, c.route) - ctx.deckY(o.x - hx, o.z - hz, o.yaw, c.route);
+        b.root.rotation.order = 'YXZ'; b.root.rotation.x = Math.abs(dy) < 4 ? -Math.atan2(dy, 12) : 0;
+      }
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       b.box.y = b.root.position.y;                                       // deck height: a bus on a flyover does not touch what is under it
       stepBusDyn(c.route, c.m, key, o, pose(c.route, c.m, t, {}).st, dt, t);   // drive it live, against the timetable position
