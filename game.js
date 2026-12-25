@@ -5532,21 +5532,35 @@ function drawCabMap(c, W, H, p) {
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
 const busThrough = new WeakMap(), gtTmp = {};
-function goesThrough(route, sp) {
+// A bus route only needs to use the part of a deck that it actually travels over.
+// Requiring it to cover the complete flyover incorrectly leaves buses at ground level
+// when a route joins or leaves the elevated road part-way along the span.
+function deckRouteRanges(route, sp) {
   let m = busThrough.get(route); if (!m) busThrough.set(route, m = new Map());
-  let ok = m.get(sp.id); if (ok !== undefined) return ok;
-  ok = false; let lo = 1e9, hi = -1e9; const n = route.N, a = (sp.g0 || 0) + 30, b = sp.len - (sp.g1 || 0) - 30, w = (sp.info?.hw ?? 12) + 2;
-  for (let k = 0; k < n * 2 && !ok; k++) {
-    sampleAt(route, k % n, gtTmp); const rx = gtTmp.x - sp.px, rz = gtTmp.z - sp.pz, s = rx * sp.dx + rz * sp.dz;
-    if (s < 0 || s > sp.len || Math.abs(rz * sp.dx - rx * sp.dz) > w) { lo = 1e9; hi = -1e9; continue; }
-    lo = Math.min(lo, s); hi = Math.max(hi, s); ok = lo <= a && hi >= b;
+  if (m.has(sp.id)) return m.get(sp.id);
+  const n = route.N, w = Math.min((sp.info?.hw ?? 12) + 5, 22), ranges = [];
+  let start = -1, last = -1, startS = 0, lastS = 0;
+  for (let k = 0; k <= n; k++) {
+    sampleAt(route, k % n, gtTmp);
+    const rx = gtTmp.x - sp.px, rz = gtTmp.z - sp.pz;
+    const along = rx * sp.dx + rz * sp.dz, across = rz * sp.dx - rx * sp.dz;
+    const inside = along >= 0 && along <= sp.len && Math.abs(across) <= w;
+    if (inside) { if (start < 0 || k - last > 2) { if (start >= 0 && last - start >= 5) ranges.push([Math.min(startS, lastS), Math.max(startS, lastS)]); startS = along; start = k; } last = k; lastS = along; }
+    else if (start >= 0) { if (last - start >= 5) ranges.push([Math.min(startS, lastS), Math.max(startS, lastS)]); start = -1; last = -1; }
   }
-  m.set(sp.id, ok); return ok;
+  if (start >= 0 && last - start >= 5) ranges.push([Math.min(startS, lastS), Math.max(startS, lastS)]);
+  m.set(sp.id, ranges); return ranges;
+}
+function goesThrough(route, sp, s) {
+  return deckRouteRanges(route, sp).some(r => s >= r[0] - 10 && s <= r[1] + 10);
 }
 function busDeckY(x, z, yaw, route) {
   let h = 0; const sn = Math.sin(yaw), cs = Math.cos(yaw);
-  for (const d of EXPD.decksAt(x, z) || []) if (!d.sp.tram && Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.99 && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 2 && d.y > h && (!route || goesThrough(route, d.sp))) h = d.y;
-  return h || 0 - UNDER.depthAt(x, z);
+  for (const d of EXPD.decksAt(x, z) || []) {
+    const aligned = Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.97;
+    if (!d.sp.tram && aligned && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 3 && d.y > h && (!route || goesThrough(route, d.sp, d.s))) h = d.y;
+  }
+  return h || -UNDER.depthAt(x, z);
 }
 function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars - at the bus's own height (a car parked under a bridge is no obstacle on the bridge)
   const by = busDeckY(o.x, o.z, o.yaw), same = y => Math.abs((y || 0) - by) < 2.5;
