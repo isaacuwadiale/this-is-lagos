@@ -1,3 +1,4 @@
+import { lampUniforms, lampPaint } from './night-lamps.js';
 // This Is Lagos - EXPANSION (7 extra city-sized blocks around the original city).
 // Streams exactly like the old city: a chunk is built only when you are near it and freed when you leave. Nothing is downloaded, nothing is kept for the whole map.
 import * as THREE from 'three';
@@ -26,6 +27,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const vcStd = (o = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, ...o });
   const roadMat = vcStd({ roughness: 0.85 }); roadMat.polygonOffset = true; roadMat.polygonOffsetFactor = -1; roadMat.polygonOffsetUnits = -1;
   const paintMat = new THREE.MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }); paintMat.userData.lat = true; keepVisibleLat(paintMat);   // painted lines never get thinner than ~1.6 screen pixels
+  lampPaint(paintMat);
   const groundMat = vcStd({ roughness: 0.95 }); groundMat.polygonOffset = true; groundMat.polygonOffsetFactor = 2; groundMat.polygonOffsetUnits = 2;
   const patchMat = vcStd({ roughness: 0.95 }); patchMat.polygonOffset = true; patchMat.polygonOffsetFactor = 1; patchMat.polygonOffsetUnits = 1;
   const solidMat = vcStd({ roughness: 0.82 });
@@ -34,6 +36,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     for (let i = 0; i < im.data.length; i += 4) { const v = 90 + Math.random() * 165; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
     g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; })();
   for (const m of [groundMat, patchMat, solidMat]) m.onBeforeCompile = sh => {
+    lampUniforms(sh);
     sh.uniforms.grain = { value: grain };
     sh.vertexShader = 'varying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vW = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = 'uniform sampler2D grain; varying vec3 vW;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec2 gp = vec2(vW.x + vW.y, vW.z + vW.y); diffuseColor.rgb *= 0.55 + 0.45 * texture2D(grain, gp / 9.0).r + 0.3 * texture2D(grain, gp / 173.0).r;');
@@ -565,7 +568,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   EXP.tramActive = cr => !!cr && crossingActive(cr, tramNow);
   EXP.setNight = (n) => {   // n 0 (day) .. 1 (night)
     for (const m of facadeMats) m.emissiveIntensity = 0.95 * n;
-    paintMat.color.setScalar(1 - 0.92 * n); lampHeadMat.color.setRGB(0.81 + 0.19 * n, 0.79 + 0.12 * n, 0.69 - 0.1 * n);
+    lampHeadMat.color.setRGB(0.81 + 0.19 * n, 0.79 + 0.12 * n, 0.69 - 0.1 * n);
     waterMat.color.setScalar(1 - 0.9 * n); seaMat.color.setRGB(0.29 - 0.27 * n, 0.56 - 0.52 * n, 0.66 - 0.6 * n);
   };
 

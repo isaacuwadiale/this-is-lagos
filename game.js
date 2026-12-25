@@ -1,3 +1,4 @@
+import { setLamps, lampPaint } from './night-lamps.js';   // first: patches the shaders before anything compiles
 import { DOOR_LIGHTS } from './expansion-lots.js';
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
@@ -606,7 +607,11 @@ function makeTowerTexture(pi) {
       g.fillStyle = cssHex(p.wall, 0.7); g.fillRect(x0, y0 + c * 0.6, c, c * 0.03); g.fillRect(x0, y0, c * 0.025, c * 0.6);
     }
   }
-  return facadeTexture(cv);
+  const ev = document.createElement('canvas'); ev.width = ev.height = S;
+  const e = ev.getContext('2d'), L = rngFrom(pi * 613 + 29);
+  e.fillStyle = '#000'; e.fillRect(0, 0, S, S); e.fillStyle = '#ffd690';
+  for (let fy = 0; fy < n; fy++) for (let bx = 0; bx < n; bx++) if (L() < 0.6) e.fillRect(bx * c + c * 0.22, fy * c + c * 0.2, c * 0.56, c * 0.36);
+  const t = facadeTexture(cv); t.userData.emi = facadeTexture(ev); return t;
 }
 // Ground-floor lobby strip: tall glazed panels under a fascia band (one storey high, 4 bays across).
 function makeLobbyTexture(pi) {
@@ -640,6 +645,8 @@ function facadeMats(pi, tint) {
     side: newMat({ map: towerTexCache.get(pi), color: col, roughness: p.glassy ? 0.24 : 0.82, metalness: p.glassy ? 0.18 : 0 }),
     lobby: newMat({ map: lobbyTexCache.get(pi), color: col, roughness: 0.3, metalness: 0.1 })
   };
+  Object.assign(m.side, { emissiveMap: towerTexCache.get(pi).userData.emi });
+  m.side.emissive.set(0xffffff); m.side.emissiveIntensity = 0;
   facadeMatCache.set(key, m);
   return m;
 }
@@ -3772,7 +3779,7 @@ const SKY_NIGHT = new THREE.Color(0x101d37), SKY_DAY = new THREE.Color(0x9fc9d4)
 function updateStreetLighting(level) {
   lampGlow.emissiveIntensity = 0.12 + level * 3.4;
   slPoolMat.opacity = level * 0.85;
-  slPoolMat.visible = level > 0.01;
+  slPoolMat.visible = false;   // no painted glow on the road: the lamps light surfaces for real
   if (level <= 0.01) { for (const L of slRealLights) L.intensity = 0; return; }
   const ax = Math.round(player.position.x / 210) * 210, az = Math.round(player.position.z / 210) * 210, cand = [];
   const headOff = 24 + POLE_LINE - AVE_ARM * 0.9;   // lamp heads hang over the kerb side of the walkway
@@ -3791,40 +3798,45 @@ function darkness(ms = LT.nowMs()) {
   return u + (v - u) * Math.max(0, Math.min(1, (m - a) / (b - a)));
 }
 const NIGHT_BLACK = new THREE.Color(0x010103);
-let skyLight = null, paintBase = null;
-// lamp pools for building doors and the new-city street lamps (one draw call each, cheap on phones)
-let glow = null, glowAt = 0, glowSpots = [];
+let skyLight = null;
+// every fixed lamp near this part of the city: building doors, new-city lamps and old-city street poles
+let doorMesh = null, lampAt = 0;
 function updateNightSpots(n) {
-  if (!glow) {
+  if (!doorMesh) {
     if (n <= 0.01) return;
-    const pool = new THREE.InstancedMesh(UNIT_PLANE_XZ, slPoolMat, 700), lamp = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.5, 0.8), new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false }), 300);
-    pool.frustumCulled = lamp.frustumCulled = false; scene.add(pool, lamp); glow = { pool, lamp };
+    doorMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.5, 0.8), new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false }), 500);
+    doorMesh.frustumCulled = false; scene.add(doorMesh);
   }
-  glow.pool.visible = glow.lamp.visible = n > 0.01;
-  if (n <= 0.01) { glowSpots = []; return; }
-  if (performance.now() - glowAt < 1500) return;
-  glowAt = performance.now(); glowSpots = [];
-  const px = player.position.x, pz = player.position.z, m = new THREE.Matrix4(), near = (x, z) => Math.abs(x - px) < 450 && Math.abs(z - pz) < 450;
+  doorMesh.visible = n > 0.01;
+  const px = player.position.x, pz = player.position.z;
+  if (n <= 0.01 || performance.now() - lampAt < 1500) { setLamps(null, n, px, pz); return; }
+  lampAt = performance.now();
+  const spots = [], m = new THREE.Matrix4(), near = (x, z) => Math.abs(x - px) < 750 && Math.abs(z - pz) < 750;
   const doors = [], bi = Math.floor(px / ROAD_SPACING), bj = Math.floor(pz / ROAD_SPACING);
-  for (let i = bi - 2; i <= bi + 2; i++) for (let j = bj - 2; j <= bj + 2; j++) for (const r of doorRectsInBlock(i, j)) {
+  for (let i = bi - 3; i <= bi + 3; i++) for (let j = bj - 3; j <= bj + 3; j++) for (const r of doorRectsInBlock(i, j)) {
     const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX);
     doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side, yaw: 0 } : { x: face, z: along, dx: -r.side, dz: 0, yaw: Math.PI / 2 });
   }
-  for (const d of DOOR_LIGHTS.values()) if (near(d.x, d.z)) doors.push(d);
-  let np = 0, nl = 0;
-  const pool = (x, z, size) => { if (np >= 700) return; const y = EXP.heightAt ? EXP.heightAt(x, z, 0) : 0; m.makeScale(size, 1, size).setPosition(x, y + 0.45, z); glow.pool.setMatrixAt(np++, m); };
+  for (const d of DOOR_LIGHTS.values()) doors.push(d);
+  let nl = 0;
   for (const d of doors) {
-    if (!near(d.x, d.z) || nl >= 300) continue;
-    m.makeRotationY(d.yaw).setPosition(d.x + d.dx * 0.8, 11.6, d.z + d.dz * 0.8); glow.lamp.setMatrixAt(nl++, m);
-    pool(d.x + d.dx * 7, d.z + d.dz * 7, 30); glowSpots.push({ x: d.x + d.dx * 4, z: d.z + d.dz * 4, y: 10 });
+    if (!near(d.x, d.z) || nl >= 500) continue;
+    m.makeRotationY(d.yaw).setPosition(d.x + d.dx * 0.8, 11.6, d.z + d.dz * 0.8); doorMesh.setMatrixAt(nl++, m);
+    spots.push({ x: d.x + d.dx * 5, z: d.z + d.dz * 5, r: 34 });
   }
+  doorMesh.count = nl; doorMesh.instanceMatrix.needsUpdate = true;
   for (const mesh of EXP.lampHeads || []) {
     if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
     const e = mesh.instanceMatrix.array;
-    for (let i = 0; i < mesh.count; i++) { const x = e[i * 16 + 12], y = e[i * 16 + 13], z = e[i * 16 + 14]; if (near(x, z)) { pool(x, z, 46); glowSpots.push({ x, z, y: y - 1 }); } }
+    for (let i = 0; i < mesh.count; i++) if (near(e[i * 16 + 12], e[i * 16 + 14])) spots.push({ x: e[i * 16 + 12], z: e[i * 16 + 14], r: 62 });
   }
-  glow.pool.count = np; glow.lamp.count = nl;
-  glow.pool.instanceMatrix.needsUpdate = glow.lamp.instanceMatrix.needsUpdate = true;
+  const headOff = 24 + POLE_LINE - AVE_ARM * 0.9, ax = Math.round(px / 210) * 210, az = Math.round(pz / 210) * 210;
+  for (let k = -3; k <= 3; k++) {
+    const gx = ax + k * 210, gz = az + k * 210;
+    for (const q of furnitureAlong(gx, pz - 700, pz + 700, 'x').poles) for (const sd of [-1, 1]) spots.push({ x: gx + sd * headOff, z: q, r: 62 });
+    for (const q of furnitureAlong(gz, px - 700, px + 700, 'z').poles) for (const sd of [-1, 1]) spots.push({ x: q, z: gz + sd * headOff, r: 62 });
+  }
+  setLamps(spots, n, px, pz);
 }
 function setDay() {
   const ms = LT.nowMs(), n = darkness(ms), day = 1 - n, elev = LT.sunElevation(ms);
@@ -3837,13 +3849,13 @@ function setDay() {
   sun.intensity = 0.02 + 2.4 * day;
   sun.color.setHex(day > 0.3 ? 0xffe7c2 : 0x9bb8ed);
   renderer.toneMappingExposure = 0.95 + 0.15 * day;
-  paintBase ||= new Map();                                             // road paint is unlit: dim it by hand
-  for (const mt of basicCache.values()) if (mt.polygonOffset) { if (!paintBase.has(mt)) paintBase.set(mt, mt.color.clone()); mt.color.copy(paintBase.get(mt)).multiplyScalar(1 - 0.92 * n); }
-  busLaneMarkMat.color.setScalar(1 - 0.92 * n);
+  for (const mt of basicCache.values()) if (mt.polygonOffset) lampPaint(mt);   // unlit road paint
+  lampPaint(busLaneMarkMat);
   if (worldTimeEl) worldTimeEl.textContent = LT.dayPart(ms);
   updateStreetLighting(level);
+  for (const f of facadeMatCache.values()) f.side.emissiveIntensity = 0.9 * n;
   EXP.setNight(n);
-  updateNightSpots(level);
+  updateNightSpots(n);
 }
 
 // ============================================================================
