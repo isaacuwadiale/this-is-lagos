@@ -3786,7 +3786,6 @@ function updateStreetLighting(level) {
   const add = (x, z) => cand.push({ x, z, d: (x - player.position.x) ** 2 + (z - player.position.z) ** 2 });
   for (const q of furnitureAlong(ax, player.position.z - 320, player.position.z + 320, 'x').poles) for (const sd of [-1, 1]) add(ax + sd * headOff, q);
   for (const q of furnitureAlong(az, player.position.x - 320, player.position.x + 320, 'z').poles) for (const sd of [-1, 1]) add(q, az + sd * headOff);
-  for (const q of glowSpots) cand.push({ ...q, d: (q.x - player.position.x) ** 2 + (q.z - player.position.z) ** 2 });
   cand.sort((a, b) => a.d - b.d);
   slRealLights.forEach((L, i) => { if (!cand[i]) { L.intensity = 0; return; } L.position.set(cand[i].x, cand[i].y || STREETLIGHT_HEIGHT - 1, cand[i].z); L.intensity = L.userData.peak * level; });
 }
