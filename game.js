@@ -1,3 +1,4 @@
+import { DOOR_LIGHTS } from './expansion-lots.js';
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -2162,7 +2163,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(busSignDiscs, busSignDiscGeo, busSignDiscMat, group);
   batch(busSignFaces, UNIT_PLANE_XY, busSignFaceMat, group, false, 3);
   batch(busLaneMarks, UNIT_PLANE_XZ, busLaneMarkMat, group, false, 3);
-  if (!IS_MOBILE) batch(pools, UNIT_PLANE_XZ, slPoolMat, group, false, 2);   // additive overdraw: desktop only
+  batch(pools, UNIT_PLANE_XZ, slPoolMat, group, false, 2);   // additive overdraw: desktop only
 }
 
 
@@ -3778,22 +3779,71 @@ function updateStreetLighting(level) {
   const add = (x, z) => cand.push({ x, z, d: (x - player.position.x) ** 2 + (z - player.position.z) ** 2 });
   for (const q of furnitureAlong(ax, player.position.z - 320, player.position.z + 320, 'x').poles) for (const sd of [-1, 1]) add(ax + sd * headOff, q);
   for (const q of furnitureAlong(az, player.position.x - 320, player.position.x + 320, 'z').poles) for (const sd of [-1, 1]) add(q, az + sd * headOff);
+  for (const q of glowSpots) cand.push({ ...q, d: (q.x - player.position.x) ** 2 + (q.z - player.position.z) ** 2 });
   cand.sort((a, b) => a.d - b.d);
-  slRealLights.forEach((L, i) => { if (!cand[i]) { L.intensity = 0; return; } L.position.set(cand[i].x, STREETLIGHT_HEIGHT - 1, cand[i].z); L.intensity = L.userData.peak * level; });
+  slRealLights.forEach((L, i) => { if (!cand[i]) { L.intensity = 0; return; } L.position.set(cand[i].x, cand[i].y || STREETLIGHT_HEIGHT - 1, cand[i].z); L.intensity = L.userData.peak * level; });
 }
 const worldTimeEl = document.querySelector('#worldTime');
+// darkness by the Lagos clock: [minute of day, how dark 0..1]
+const NIGHT_PLAN = [[0, 1], [300, 1], [330, 0.5], [360, 0.25], [390, 0], [1080, 0], [1110, 0.25], [1140, 0.5], [1200, 1], [1440, 1]];
+function darkness(ms = LT.nowMs()) {
+  const m = LT.lagosMinutesOfDay(ms), k = Math.max(1, NIGHT_PLAN.findIndex(p => p[0] >= m)), [a, u] = NIGHT_PLAN[k - 1], [b, v] = NIGHT_PLAN[k];
+  return u + (v - u) * Math.max(0, Math.min(1, (m - a) / (b - a)));
+}
+const NIGHT_BLACK = new THREE.Color(0x010103);
+let skyLight = null, paintBase = null;
+// lamp pools for building doors and the new-city street lamps (one draw call each, cheap on phones)
+let glow = null, glowAt = 0, glowSpots = [];
+function updateNightSpots(n) {
+  if (!glow) {
+    if (n <= 0.01) return;
+    const pool = new THREE.InstancedMesh(UNIT_PLANE_XZ, slPoolMat, 700), lamp = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.5, 0.8), new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false }), 300);
+    pool.frustumCulled = lamp.frustumCulled = false; scene.add(pool, lamp); glow = { pool, lamp };
+  }
+  glow.pool.visible = glow.lamp.visible = n > 0.01;
+  if (n <= 0.01) { glowSpots = []; return; }
+  if (performance.now() - glowAt < 1500) return;
+  glowAt = performance.now(); glowSpots = [];
+  const px = player.position.x, pz = player.position.z, m = new THREE.Matrix4(), near = (x, z) => Math.abs(x - px) < 450 && Math.abs(z - pz) < 450;
+  const doors = [], bi = Math.floor(px / ROAD_SPACING), bj = Math.floor(pz / ROAD_SPACING);
+  for (let i = bi - 2; i <= bi + 2; i++) for (let j = bj - 2; j <= bj + 2; j++) for (const r of doorRectsInBlock(i, j)) {
+    const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX);
+    doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side, yaw: 0 } : { x: face, z: along, dx: -r.side, dz: 0, yaw: Math.PI / 2 });
+  }
+  for (const d of DOOR_LIGHTS.values()) if (near(d.x, d.z)) doors.push(d);
+  let np = 0, nl = 0;
+  const pool = (x, z, size) => { if (np >= 700) return; const y = EXP.heightAt ? EXP.heightAt(x, z, 0) : 0; m.makeScale(size, 1, size).setPosition(x, y + 0.45, z); glow.pool.setMatrixAt(np++, m); };
+  for (const d of doors) {
+    if (!near(d.x, d.z) || nl >= 300) continue;
+    m.makeRotationY(d.yaw).setPosition(d.x + d.dx * 0.8, 11.6, d.z + d.dz * 0.8); glow.lamp.setMatrixAt(nl++, m);
+    pool(d.x + d.dx * 7, d.z + d.dz * 7, 30); glowSpots.push({ x: d.x + d.dx * 4, z: d.z + d.dz * 4, y: 10 });
+  }
+  for (const mesh of EXP.lampHeads || []) {
+    if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
+    const e = mesh.instanceMatrix.array;
+    for (let i = 0; i < mesh.count; i++) { const x = e[i * 16 + 12], y = e[i * 16 + 13], z = e[i * 16 + 14]; if (near(x, z)) { pool(x, z, 46); glowSpots.push({ x, z, y: y - 1 }); } }
+  }
+  glow.pool.count = np; glow.lamp.count = nl;
+  glow.pool.instanceMatrix.needsUpdate = glow.lamp.instanceMatrix.needsUpdate = true;
+}
 function setDay() {
-  const ms = LT.nowMs(), daylight = LT.daylight(ms), night = 1 - daylight, elev = LT.sunElevation(ms);   // the real sun over Lagos: night only when it is night in Nigeria
-  const level = Math.max(0, Math.min(1, (night - 0.45) / 0.35));
-  SKY.lerpColors(SKY_NIGHT, SKY_DAY, daylight);
-  if (elev < 12 && daylight < 0.4) SKY.lerp(SKY_DUSK, 0.3);   // low sun (dawn / dusk / night)
+  const ms = LT.nowMs(), n = darkness(ms), day = 1 - n, elev = LT.sunElevation(ms);
+  const level = Math.min(1, n * 2);                                    // lamps reach full strength when it is half dark
+  SKY.lerpColors(NIGHT_BLACK, SKY_DAY, day);
+  if (elev < 12 && n > 0 && n < 0.8) SKY.lerp(SKY_DUSK, 0.3 * day);
   scene.fog.color.copy(SKY);
-  sun.intensity = 0.25 + daylight * 2.3;
-  sun.color.setHex(daylight > 0.3 ? 0xffe7c2 : 0x9bb8ed);
-  renderer.toneMappingExposure = 0.55 + daylight * 0.55 + level * 0.2;
+  skyLight ||= scene.children.find(o => o.isHemisphereLight);
+  skyLight.intensity = 0.03 + 1.97 * day;
+  sun.intensity = 0.02 + 2.4 * day;
+  sun.color.setHex(day > 0.3 ? 0xffe7c2 : 0x9bb8ed);
+  renderer.toneMappingExposure = 0.95 + 0.15 * day;
+  paintBase ||= new Map();                                             // road paint is unlit: dim it by hand
+  for (const mt of basicCache.values()) if (mt.polygonOffset) { if (!paintBase.has(mt)) paintBase.set(mt, mt.color.clone()); mt.color.copy(paintBase.get(mt)).multiplyScalar(1 - 0.92 * n); }
+  busLaneMarkMat.color.setScalar(1 - 0.92 * n);
   if (worldTimeEl) worldTimeEl.textContent = LT.dayPart(ms);
   updateStreetLighting(level);
-  EXP.setNight(level);
+  EXP.setNight(n);
+  updateNightSpots(level);
 }
 
 // ============================================================================
@@ -5636,7 +5686,7 @@ const busSystem = createBusSystem({
   blockedBy: o => busBlockedBy(o),   // is a walker / car in this box? (the bus brakes, goes round, pushes)
   drawCabMap: (c, W, H, p) => drawCabMap(c, W, H, p),   // the driver's centre screen: city map, heading up
   makeDriverModel: () => makeBusDriverModel(), freeDriverModel: m => freeBusDriverModel(m),   // the bus driver is the player's own character model in a uniform
-  isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
+  isDark: () => darkness() > 0.2,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6, hAt: aveHalfG,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop

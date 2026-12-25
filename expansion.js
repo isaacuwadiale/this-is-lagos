@@ -501,7 +501,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
     const I = st.inst;
-    inst(BOXB, poleMat, I.pole, group); inst(BOXB, poleMat, I.arm, group); inst(BOXB, lampHeadMat, I.head, group); inst(BOXB, poleMat, I.beam, group); inst(BOXB, wireMat, I.wire, group); inst(BOXB, headBodyMat, I.hanger, group);
+    inst(BOXB, poleMat, I.pole, group); inst(BOXB, poleMat, I.arm, group); { const hm = inst(BOXB, lampHeadMat, I.head, group); if (hm) (EXP.lampHeads ||= new Set()).add(hm); } inst(BOXB, poleMat, I.beam, group); inst(BOXB, wireMat, I.wire, group); inst(BOXB, headBodyMat, I.hanger, group);
     inst(BOXB, headBodyMat, I.sigHead, group);
     for (let i = 0; i < I.sigLamp.length; i++) { const r = I.sigLamp[i], q = r.q; if (r.fixed) continue; if (r.grp === -1) { const c = q === 2 ? GRN_ON : q === 0 ? RED_OFF : YEL_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } else { const c = q === 0 ? RED_ON : q === 1 ? YEL_OFF : GRN_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } }
     st.lampMesh = inst(lampDiscGeo, lampMat, I.sigLamp, group, true);
@@ -565,8 +565,8 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   EXP.tramActive = cr => !!cr && crossingActive(cr, tramNow);
   EXP.setNight = (n) => {   // n 0 (day) .. 1 (night)
     for (const m of facadeMats) m.emissiveIntensity = 0.95 * n;
-    paintMat.color.setScalar(1 - 0.55 * n); lampHeadMat.color.setRGB(0.81 + 0.19 * n, 0.79 + 0.12 * n, 0.69 - 0.1 * n);
-    waterMat.color.setScalar(1 - 0.35 * n); seaMat.color.setRGB(0.29 - 0.12 * n, 0.56 - 0.2 * n, 0.66 - 0.22 * n);
+    paintMat.color.setScalar(1 - 0.92 * n); lampHeadMat.color.setRGB(0.81 + 0.19 * n, 0.79 + 0.12 * n, 0.69 - 0.1 * n);
+    waterMat.color.setScalar(1 - 0.9 * n); seaMat.color.setRGB(0.29 - 0.27 * n, 0.56 - 0.52 * n, 0.66 - 0.6 * n);
   };
 
   // ------------------------------------------------------------ height, collision
