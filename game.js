@@ -2956,7 +2956,9 @@ function setCameraZoom(distance) {
 function changeZoom(factor) {
   setCameraZoom(cameraDistance * factor);
 }
-const PASSENGER_EYE_H = 2.0;   // eye height of the character above the player origin (the character is 2.35 tall, feet at -0.2; the head sphere is at 2.02)
+// Default first person view on board a bus: just behind the driver, looking over the dash screen at the road.
+// x / z are in the bus's own frame (x + is left, z + is forward), y is above the passenger's feet; world units.
+const BUS_EYE = { x: -0.457, z: 9.809, y: 4.87, yaw: 0.05, pitch: 0.11 };
 const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC', 'IN-CAR VIEW'];
 // 1 = first person (on foot) / DRIVER VIEW (in a car, through the driver's eyes); 3 = IN-CAR VIEW (cabin camera watching the driver and wheel)
 function camLabel(m = cameraMode) { return m === 1 && activeVehicle ? 'DRIVER VIEW' : modes[m]; }
@@ -3624,7 +3626,7 @@ function updateDealerWindow() {
 const camAdj = {}, camHold = { x: 0, y: 0, z: 0 };   // offsets per view (camera-local metres), buttons currently held
 const camKeysDown = {};
 let camAdjLast = performance.now(), camAdjModeKey = null, camAdjHideTimer = 0;
-const camAdjKey = () => cameraMode + (activeVehicle ? 'v' : '');
+const camAdjKey = () => cameraMode + (activeVehicle ? 'v' : ride ? 'b' : '');   // the bus keeps its own adjustments
 const camAdjUnit = () => cameraMode === 0 ? cameraDistance * 0.06 : cameraMode === 2 ? 1.6 : (activeVehicle ? 0.4 : 0.24);   // world units per second while held (5x slower than before)
 (() => {
   const st = document.createElement('style');
@@ -3734,8 +3736,8 @@ function updateCamera() {
       const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, eye = activeVehicle.root.userData.eye || [0.4, 1.30, -0.06], lx = eye[0] * V, ly = eye[1] * V, lz = eye[2] * V;
       camera.position.set(px + c * lx + sn * lz, py + 0.3 + ly, pz - sn * lx + c * lz);
       camera.rotation.set(-(lookPitch - 0.12), lookAngle + Math.PI * 2, 0);
-    } else if (ride) {   // PASSENGER'S EYES inside a bus: the camera sits where the character's eyes are (head height above the bus floor)
-      camera.position.set(px, py + PASSENGER_EYE_H, pz);
+    } else if (ride) {   // PASSENGER'S EYES inside a bus: the camera follows the character about, at the height set in BUS_EYE
+      camera.position.set(px, py + BUS_EYE.y, pz);
       camera.rotation.set(-lookPitch, lookAngle, 0);
     } else {
     camera.position.set(px, py + 1.68, pz);
@@ -5641,14 +5643,13 @@ function boardBus(b) {
   if (ride || activeVehicle || !b) return;
   const bp = busSystem.getBusPose(b.routeId, b.m, {});
   if (!bp || !bp.atStop || bp.doorOpen < 0.2) { toast('The bus doors are closed. Board while they are open at a stop.'); return; }
-  const dx = player.position.x - bp.x, dz = player.position.z - bp.z, l = dx * Math.sin(bp.yaw) + dz * Math.cos(bp.yaw);
-  const doorZ = (Math.abs(l / BUS_SC - BUS_DOOR_Z[0]) <= Math.abs(l / BUS_SC - BUS_DOOR_Z[1]) ? BUS_DOOR_Z[0] : BUS_DOOR_Z[1]) * BUS_SC;
-  ride = { routeId: b.routeId, m: b.m, lx: RIDE_BOX.x0 + 0.3, lz: doorZ, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
+  ride = { routeId: b.routeId, m: b.m, lx: BUS_EYE.x, lz: BUS_EYE.z, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
   busSystem.setRider(b.routeId, b.m);
   player.position.y = RIDE_Y + bp.y;
   if (typeof navOnBoard === 'function') navOnBoard(b);
   ride.prevCam = cameraMode; setCameraMode(1);          // eye camera inside the bus
-  lookAngle = bp.yaw + Math.PI; lookPitch = 0.03; ride.rel = 0;   // default view: facing the way the bus drives, level, so the city ahead is seen clearly (drag to look around)
+  lookAngle = bp.yaw + Math.PI + BUS_EYE.yaw; lookPitch = BUS_EYE.pitch; ride.rel = 0;   // default view (drag to look around)
+  delete camAdj['1b'];   // every boarding starts from exactly the default view
   toast('You boarded BUS ' + b.routeId + '. Walk about freely · camera button changes view · press E to exit at a stop.');
   updateBusUi();
 }
