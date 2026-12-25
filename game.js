@@ -399,7 +399,7 @@ slPoolMat.visible = false;
 const slRealLights = [];
 {
   const physical = parseInt(THREE.REVISION, 10) >= 155;
-  for (let i = 0; i < (IS_MOBILE ? 0 : 6); i++) {   // point lights multiply per-pixel cost: desktop only
+  for (let i = 0; i < 0; i++) {   // no lights that follow the player: only the fixed lamp and door pools
     const L = new THREE.PointLight(0xffd28a, 0, 170, physical ? 1 : 1.5);
     L.userData.peak = physical ? 120 : 2.2;
     scene.add(L); slRealLights.push(L);
