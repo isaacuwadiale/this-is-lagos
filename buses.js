@@ -918,31 +918,34 @@ export function createBusSystem(ctx) {
     for (let s = a; s < b; s += step) { pointAt(r, s, q); out.push([q.x, q.z]); }
     pointAt(r, b, q); out.push([q.x, q.z]); return out;
   }
-  // live arrival of a delayed bus at stop j, from where it really is: driving, the other stops and each red light on the way (cached 3 s)
+  // live arrival of any bus being driven at stop j, from where it really is (early, on time or late): driving, turns, stops and red lights
   const etaCache = new Map();
   function eta(routeId, m, j) {
-    const r = routes.get(routeId), d = r && dyns.get(dk(r, m)); if (!d) return null;
+    const r = routes.get(routeId), d = r && dyns.get(dk(r, m)); if (!d) return null;   // not driven live: exactly on the timetable
     const t = now(), key = routeId + ':' + m + ':' + j, c = etaCache.get(key);
-    if (c && t - c.at < 3) return c.val;
-    const L = r.L, n = r.stops.length, st = stateAt(r, m, t, {});
-    const dist = fwd(r.stops[j].rel - d.s, L), lag = signed(st.s - d.s, L);
-    let u = ((r.arr[j] - st.tau) % r.T + r.T) % r.T; if (dist < lag && u > r.T / 2) u -= r.T;
-    const sched = t + u; let val = null;
-    if (d.wait5 > 0 && d.ns >= 0 && (d.ns - 1 + n) % n === j) val = { time: t, late: Math.max(0, t - sched) };
-    else if (lag / DRIVE.CRUISE > 3) {
-      const ev = [];
-      for (const h of r.holds) { const a = fwd(h.rel - d.s, L); if (a < dist) ev.push({ a, h }); }
-      r.stops.forEach((q, i) => { const a = fwd(q.rel - d.s, L); if (i !== j && a > 0.5 && a < dist) ev.push({ a }); });
+    if (c && t - c.at < 1) return c.val;
+    const L = r.L, n = r.stops.length, st = stateAt(r, m, t, {}), q = r.stops[j];
+    const past = r.holds.find(h => { const a = signed(q.rel - h.rel, L); return a > -0.5 && a < 30; });   // the same stopping point the bus aims for
+    const dist = fwd((past ? past.rel : q.rel) - d.s, L), lag = signed(st.s - d.s, L);
+    let u = ((r.arr[j] - st.tau) % r.T + r.T) % r.T;
+    if (dist < lag && u > r.T / 2) u -= r.T; else if (dist + lag > L && u < r.T / 2) u += r.T;
+    let time = t;
+    if (!(d.wait5 > 0 && d.ns >= 0 && (d.ns - 1 + n) % n === j)) {
+      const v = Math.max(DRIVE.MIN, Math.min(DRIVE.MAX, DRIVE.CRUISE * (1 + lag / 300))), ev = [];
+      for (const h of r.holds) { const a = fwd(h.rel - d.s, L); if (a < dist && d.v * d.v / (2 * DRIVE.BRAKE) <= a + 1) ev.push({ a, h }); }
+      r.stops.forEach((x, i) => { const a = fwd(x.rel - d.s, L); if (i !== j && a > 0.5 && a < dist) ev.push({ a }); });
       ev.sort((x, y) => x.a - y.a);
       let T = t + Math.max(0, d.wait5), s = 0;
       for (const e of ev) {
-        T += (e.a - s) / DRIVE.CRUISE; s = e.a;
+        T += (e.a - s) / v; s = e.a;
         if (!e.h) T += DWELL + 2.5;
-        else if (!lightOpen(env, e.h, T, DRIVE.CRUISE)) { for (let w = 0; w < 480 && !lightOpen(env, e.h, T, 0); w++) T += 0.5; T += 2.5; }
+        else if (!lightOpen(env, e.h, T, v)) { for (let w = 0; w < 480 && !lightOpen(env, e.h, T, 0); w++) T += 0.5; T += 2.5; }
       }
-      const time = Math.max(sched, T + (dist - s) / DRIVE.CRUISE);
-      val = { time, late: time - sched };
+      let slow = 0;                                                        // road ahead that is taken at turning speed
+      for (const x of r.turns || []) { const a = fwd(x.rE - d.s, L); if (a < dist) slow += Math.min(dist - a, fwd(x.rX - x.rE, L)); }
+      time = T + (dist - s) / v + slow * (1 / DRIVE.TURN - 1 / v) + Math.min(1, dist / 40);
     }
+    const val = { time, late: time - (t + u) };
     etaCache.set(key, { at: t, val }); return val;
   }
   /** where bus m of a route is in its lap: { at: stop it stands at (or null), next: the stop it heads for, inSec: seconds until it gets there } */

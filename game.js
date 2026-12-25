@@ -4366,7 +4366,7 @@ function navTransitPlan(fx, fz, dest, onboard) {
 }
 const trLine = (plan, l) => plan.lines[l.li];
 const trStopName = (plan, l, k) => brtStopName(plan.lines[l.li].stops[k].ref);
-const trLate = s => s >= 5 ? ` · ${Math.round(s)} s late` : '';
+const trLate = s => s >= 5 ? ` · ${Math.round(s)} s late` : s <= -5 ? ` · ${Math.round(-s)} s early` : '';
 const trLive = (id, m, j) => busSystem.eta(id, m, j);
 function trRefresh(plan, cur, riding, walkLeft) {
   return TR.liveRetime(transitNet, plan, { cur, now: LT.nowSec(), riding, walkLeft, live: trLive });
@@ -5564,7 +5564,7 @@ function drawCabMap(c, W, H, p) {
     const nm = brtStopName(nx.next); c.font = '600 15px system-ui, sans-serif'; c.fillStyle = '#9eeeff';
     let t = 'Next: ' + nm; while (c.measureText(t).width > W - 150 && t.length > 8) t = t.slice(0, -2); c.fillText(t + (t.length < ('Next: ' + nm).length ? '…' : ''), 18, 33);
     c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s · ' + LT.fmt12(LT.nowMs() + nx.inSec * 1000, true), W - 70, 14);
-    if (nx.late >= 5) { c.fillStyle = '#ffb020'; c.font = 'bold 13px system-ui, sans-serif'; c.fillText(Math.round(nx.late) + ' s late', W - 70, 33); }
+    if (Math.abs(nx.late) >= 5) { c.fillStyle = '#ffb020'; c.font = 'bold 13px system-ui, sans-serif'; c.fillText(Math.round(Math.abs(nx.late)) + (nx.late > 0 ? ' s late' : ' s early'), W - 70, 33); }
   }
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
