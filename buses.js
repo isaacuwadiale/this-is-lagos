@@ -918,12 +918,46 @@ export function createBusSystem(ctx) {
     for (let s = a; s < b; s += step) { pointAt(r, s, q); out.push([q.x, q.z]); }
     pointAt(r, b, q); out.push([q.x, q.z]); return out;
   }
+  // live arrival of a delayed bus at stop j, from where it really is: driving, the other stops and each red light on the way (cached 3 s)
+  const etaCache = new Map();
+  function eta(routeId, m, j) {
+    const r = routes.get(routeId), d = r && dyns.get(dk(r, m)); if (!d) return null;
+    const t = now(), key = routeId + ':' + m + ':' + j, c = etaCache.get(key);
+    if (c && t - c.at < 3) return c.val;
+    const L = r.L, n = r.stops.length, st = stateAt(r, m, t, {});
+    const dist = fwd(r.stops[j].rel - d.s, L), lag = signed(st.s - d.s, L);
+    let u = ((r.arr[j] - st.tau) % r.T + r.T) % r.T; if (dist < lag && u > r.T / 2) u -= r.T;
+    const sched = t + u; let val = null;
+    if (d.wait5 > 0 && d.ns >= 0 && (d.ns - 1 + n) % n === j) val = { time: t, late: Math.max(0, t - sched) };
+    else if (lag / DRIVE.CRUISE > 3) {
+      const ev = [];
+      for (const h of r.holds) { const a = fwd(h.rel - d.s, L); if (a < dist) ev.push({ a, h }); }
+      r.stops.forEach((q, i) => { const a = fwd(q.rel - d.s, L); if (i !== j && a > 0.5 && a < dist) ev.push({ a }); });
+      ev.sort((x, y) => x.a - y.a);
+      let T = t + Math.max(0, d.wait5), s = 0;
+      for (const e of ev) {
+        T += (e.a - s) / DRIVE.CRUISE; s = e.a;
+        if (!e.h) T += DWELL + 2.5;
+        else if (!lightOpen(env, e.h, T, DRIVE.CRUISE)) { for (let w = 0; w < 480 && !lightOpen(env, e.h, T, 0); w++) T += 0.5; T += 2.5; }
+      }
+      const time = Math.max(sched, T + (dist - s) / DRIVE.CRUISE);
+      val = { time, late: time - sched };
+    }
+    etaCache.set(key, { at: t, val }); return val;
+  }
   /** where bus m of a route is in its lap: { at: stop it stands at (or null), next: the stop it heads for, inSec: seconds until it gets there } */
   function nextStop(routeId, m) {
     const r = routes.get(routeId); if (!r) return null;
     const dy = dyns.get(dk(r, m)), st = stateAt(r, m, now() - (dy ? dy.delay : 0)), tau = st.tau, arr = r.arr, n = r.stops.length;
     let k = 0; while (k < n && arr[k] <= tau + 0.05) k++;               // first stop the bus has not reached yet (k = n: heading back to stop 0)
     const standing = st.flag === 1 && st.v < 0.5;
+    if (dy) {                                                           // a live bus: its real next stop and light-aware time
+      let ns = dy.owner ? dy.ns : -1;
+      if (!(ns >= 0)) { let best = Infinity; r.stops.forEach((q, i) => { const a = fwd(q.rel - dy.s, r.L); if (a > 0.5 && a < best) { best = a; ns = i; } }); }
+      const here = dy.wait5 > 0, v = eta(routeId, m, ns), t = now();
+      const sec = v ? v.time - t : ((arr[ns] - tau) % r.T + r.T) % r.T;
+      return { at: here ? r.stops[(ns - 1 + n) % n] : null, atIndex: here ? (ns - 1 + n) % n : -1, next: r.stops[ns], nextIndex: ns, inSec: Math.max(0, sec), late: v ? v.late : 0 };
+    }
     return { at: standing ? r.stops[(k - 1 + n) % n] : null, atIndex: standing ? (k - 1 + n) % n : -1, next: r.stops[k % n], nextIndex: k % n, inSec: (k < n ? arr[k] : r.T) - tau };
   }
   /** mark the bus the local player is inside (null = none): it stays drawn and its roof is hidden on this screen only */
@@ -939,7 +973,7 @@ export function createBusSystem(ctx) {
 
   return {
     start: startPlanning, registry: env.registry, addRoute: finishRoute, update, getBus, stopPosition, routes,
-    forEachBox, getBusPose, boardable, nextStop, transitLines, routePath, setRider, setRiderOutside, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * BUS_SCALE, SCALE: BUS_SCALE, dynOut, dynIn, dynState,
+    forEachBox, getBusPose, boardable, nextStop, eta, transitLines, routePath, setRider, setRiderOutside, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * BUS_SCALE, SCALE: BUS_SCALE, dynOut, dynIn, dynState,
     get ready() { return routes.size > 0; },
     get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
     describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: r.H / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },

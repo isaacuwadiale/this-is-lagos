@@ -4255,7 +4255,7 @@ function navStart() {
 }
 function navEnd() {
   navMapTurn = 0; navMapTurnRefresh();
-  nav.active = false; nav.route = nav.line = nav.dest = nav.tr = null; nav.arrived = false;
+  trHideOffer(); nav.active = false; nav.route = nav.line = nav.dest = nav.tr = null; nav.arrived = false;
   navBannerEl.classList.remove('on'); cityMapPanel.classList.remove('navigating');
   if (nav.mini) { nav.mini = false; cityMapPanel.classList.remove('mini'); setCityMapOpen(false); }
   mapDirty = true;
@@ -4366,13 +4366,43 @@ function navTransitPlan(fx, fz, dest, onboard) {
 }
 const trLine = (plan, l) => plan.lines[l.li];
 const trStopName = (plan, l, k) => brtStopName(plan.lines[l.li].stops[k].ref);
+const trLate = s => s >= 5 ? ` · ${Math.round(s)} s late` : '';
+const trLive = (id, m, j) => busSystem.eta(id, m, j);
+function trRefresh(plan, cur, riding, walkLeft) {
+  return TR.liveRetime(transitNet, plan, { cur, now: LT.nowSec(), riding, walkLeft, live: trLive });
+}
+// small button, shown for 6 s after a missed connection
+let trOfferEl = null, trOfferTimer = 0;
+function trHideOffer() { clearTimeout(trOfferTimer); if (trOfferEl) trOfferEl.style.display = 'none'; }
+function trOffer(T, alt, save) {
+  if (!trOfferEl) { trOfferEl = document.createElement('button'); trOfferEl.style.cssText = 'position:fixed;left:50%;top:calc(110px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:9999;padding:8px 14px;border:1px solid #fff;border-radius:18px;background:#0b66d9;color:#fff;font:600 13px system-ui,sans-serif;white-space:nowrap'; document.body.appendChild(trOfferEl); }
+  trHideOffer();
+  trOfferEl.textContent = `Faster route: arrive ${LT.fmt12(alt.tEnd * 1000)} (save ${navFmtDur(save)}) · Switch`;
+  trOfferEl.onclick = () => { trHideOffer(); if (!nav.active || nav.tr !== T) return; T.plan = alt; T.cur = 0; T.riding = !!ride; nav.uiT = 1; T.liveAt = 0; mapDirty = true; };
+  trOfferEl.style.display = 'block'; trOfferTimer = setTimeout(trHideOffer, 6000);
+}
+function trLiveUpdate(T, leg, px, pz) {
+  const res = trRefresh(T.plan, T.cur, !!ride, leg.kind === 'walk' ? Math.abs(px - leg.bx) + Math.abs(pz - leg.bz) : 0);
+  T.plan = res.plan;
+  if (!res.missed) return;
+  let onboard;
+  if (ride) { const ns = busSystem.nextStop(ride.routeId, ride.m), li = T.plan.lines.findIndex(x => x.id === ride.routeId); if (ns && li >= 0) { const n = T.plan.lines[li].stops.length; onboard = { li, i: (ns.nextIndex - 1 + n) % n, m: ride.m }; } }
+  const alt = navTransitPlan(px, pz, nav.dest, onboard);
+  if (alt && alt.tEnd < res.plan.tEnd - 30) trOffer(T, alt, res.plan.tEnd - alt.tEnd);
+}
+setInterval(() => {   // the route preview follows delays too
+  const p = nav.plan;
+  if (nav.active || !p || p.mode !== 'bus' || !p.transit || !transitNet) return;
+  p.transit = trRefresh(p.transit, 0, !!ride, p.transit.legs[0].len).plan;
+  mapEl('mapDirInfo').innerHTML = transitSheetHtml(p.transit);
+}, 3000);
 const trChip = (line, t) => `<span style="display:inline-block;min-width:26px;text-align:center;padding:1px 6px;border-radius:7px;background:${busHex(line.color)};color:#fff;font-weight:800;border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25);text-shadow:0 1px 1px rgba(0,0,0,.5)">${line.id}</span>`;
 function transitSheetHtml(p) {
   const rows = [];
   for (const l of p.legs) {
     if (l.kind === 'walk') { rows.push(`🚶 Walk ${navFmtDist(l.len)} · ${navFmtDur(l.len / TR.WALK_SPEED)}`); continue; }
     const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * line.H) * 1000)).join(', ');
-    rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
+    rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> (${LT.fmtIn(Math.max(0, l.t0 - LT.nowSec()))})${trLate(l.late)} ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
   }
   const sum = TR.summary(p);
   return `<b>Arrive ${LT.fmt12(p.tEnd * 1000)}</b> · ${navFmtDur(sum.duration)} · ${sum.transfers ? sum.transfers + ' change' + (sum.transfers > 1 ? 's' : '') : 'no change'}` +
@@ -4407,7 +4437,12 @@ function navOnAlight(was) {         // called by alightBus()
   navTransitReplan('You got off at a different stop');
 }
 function updateTransitNav(dt) {
-  const T = nav.tr, P = T.plan, legs = P.legs, now = LT.nowSec(), px = player.position.x, pz = player.position.z, dest = nav.dest;
+  const T = nav.tr;
+  if (!(LT.nowSec() - T.liveAt < 3)) {   // every 3 s: new bus times for the whole trip
+    T.liveAt = LT.nowSec();
+    trLiveUpdate(T, T.plan.legs[Math.min(T.cur, T.plan.legs.length - 1)], player.position.x, player.position.z);
+  }
+  const P = T.plan, legs = P.legs, now = LT.nowSec(), px = player.position.x, pz = player.position.z, dest = nav.dest;
   T.cool = Math.max(0, T.cool - dt);
   const doneArrive = () => { nav.arrived = true; nav.arriveT = 4; navQ('navIcon').textContent = '🏁'; navQ('navMain').textContent = 'You have arrived'; navQ('navSub').textContent = dest.name; nav.line = null; };
   if (!ride && Math.hypot(px - dest.x, pz - dest.z) < NAV_ARRIVE_R) { doneArrive(); return; }
@@ -4417,7 +4452,6 @@ function updateTransitNav(dt) {
   // the next bus we still need to catch, and whether it has gone
   if (!ride) {
     const nb = legs.findIndex((l, k) => k >= T.cur && l.kind === 'bus' && !l.onboard);
-    if (nb >= 0 && now > legs[nb].t0 + 5 && T.cool <= 0) { navTransitReplan('You missed BUS ' + trLine(P, legs[nb]).id); return; }
     if (leg.kind === 'walk' && T.cool <= 0) {                                       // wandered away from the walking line
       let bd = Infinity; const pts = leg.pts;
       for (let k = 0; k < pts.length - 1; k++) { const ax = pts[k][0], az = pts[k][1], dx = pts[k + 1][0] - ax, dz = pts[k + 1][1] - az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)); bd = Math.min(bd, Math.hypot(px - ax - dx * t, pz - az - dz * t)); }
@@ -4427,21 +4461,21 @@ function updateTransitNav(dt) {
   if ((nav.uiT += dt) < 0.2) return;
   nav.uiT = 0;
   const line = leg.kind === 'bus' ? trLine(P, leg) : null, nextBus = legs.slice(T.cur + (leg.kind === 'bus' ? 1 : 0)).find(l => l.kind === 'bus');
-  const rest = nextBus ? ` · then BUS ${trLine(P, nextBus).id} ${LT.fmt12(nextBus.t0 * 1000)}` : '';
+  const rest = nextBus ? ` · then BUS ${trLine(P, nextBus).id} ${LT.fmt12(nextBus.t0 * 1000)}${trLate(nextBus.late)}` : '';
   let icon, main, sub;
   const arrive = 'Arrive ' + LT.fmt12(P.tEnd * 1000);
   if (leg.kind === 'walk') {
     const toBus = legs.slice(T.cur).find(l => l.kind === 'bus'), d = Math.hypot(px - leg.bx, pz - leg.bz);
     icon = '🚶'; main = toBus ? `Walk to ${trStopName(P, toBus, toBus.i)} for BUS ${trLine(P, toBus).id}` : 'Walk to ' + dest.name;
-    sub = (toBus ? `BUS ${trLine(P, toBus).id} arrives ${LT.fmt12(toBus.t0 * 1000, true)} (${LT.fmtIn(toBus.t0 - now)}) · ` : '') + `${navFmtDist(d)} · ${arrive}`;
+    sub = (toBus ? `BUS ${trLine(P, toBus).id} arrives ${LT.fmt12(toBus.t0 * 1000, true)} (${LT.fmtIn(toBus.t0 - now)})${trLate(toBus.late)} · ` : '') + `${navFmtDist(d)} · ${arrive}`;
   } else if (!ride) {
     const g = busSystem.boardable(px, pz), wait = leg.t0 - now;
     icon = '🚏'; main = g && g.routeId === line.id ? `Board BUS ${line.id} now` : `Wait for BUS ${line.id} at ${trStopName(P, leg, leg.i)}`;
-    sub = `arrives ${LT.fmt12(leg.t0 * 1000, true)} (${LT.fmtIn(wait)}) · get off at ${trStopName(P, leg, leg.j)} ${LT.fmt12(leg.t1 * 1000)} · ${arrive}`;
+    sub = `arrives ${LT.fmt12(leg.t0 * 1000, true)} (${LT.fmtIn(wait)})${trLate(leg.late)} · get off at ${trStopName(P, leg, leg.j)} ${LT.fmt12(leg.t1 * 1000)} · ${arrive}`;
   } else {
     const ns = busSystem.nextStop(ride.routeId, ride.m), here = ns && ns.atIndex === leg.j, left = Math.max(0, leg.t1 - now);
     icon = '🚌'; main = here ? `Get off now at ${trStopName(P, leg, leg.j)}` : `Stay on BUS ${line.id} · get off at ${trStopName(P, leg, leg.j)}`;
-    sub = `${left > 3 ? LT.fmtIn(left) + ' (' + LT.fmt12(leg.t1 * 1000) + ')' : 'now'}${rest} · ${arrive}`;
+    sub = `${left > 3 ? LT.fmtIn(left) + ' (' + LT.fmt12(leg.t1 * 1000) + ')' : 'now'}${trLate(leg.late)}${rest} · ${arrive}`;
   }
   navQ('navIcon').textContent = icon; navQ('navMain').textContent = main; navQ('navSub').textContent = sub;
   nav.line = null; mapDirty = true;
@@ -5529,7 +5563,8 @@ function drawCabMap(c, W, H, p) {
   if (nx) {
     const nm = brtStopName(nx.next); c.font = '600 15px system-ui, sans-serif'; c.fillStyle = '#9eeeff';
     let t = 'Next: ' + nm; while (c.measureText(t).width > W - 150 && t.length > 8) t = t.slice(0, -2); c.fillText(t + (t.length < ('Next: ' + nm).length ? '…' : ''), 18, 33);
-    c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s', W - 70, 14);
+    c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s · ' + LT.fmt12(LT.nowMs() + nx.inSec * 1000, true), W - 70, 14);
+    if (nx.late >= 5) { c.fillStyle = '#ffb020'; c.font = 'bold 13px system-ui, sans-serif'; c.fillText(Math.round(nx.late) + ' s late', W - 70, 33); }
   }
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
@@ -5753,7 +5788,7 @@ function updateBusUi() {
     const bp = busSystem.getBusPose(ride.routeId, ride.m, {}), ns = busSystem.nextStop(ride.routeId, ride.m);
     title = `BUS ${ride.routeId} → ${busToward(ride.routeId, ride.m)}`;
     if (bp && bp.atStop) { info = `At ${ns && ns.at ? brtStopName(ns.at) : 'the stop'} · doors open ${Math.max(0, Math.ceil(bp.secondsOfDoors))} s`; enabled = bp.doorOpen >= 0.2; label = `E — EXIT (${Math.max(1, Math.ceil(bp.secondsOfDoors))})`; }
-    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})` : 'Riding'; enabled = false; label = 'EXIT AT STOP'; }
+    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})${trLate(ns.late)}` : 'Riding'; enabled = false; label = 'EXIT AT STOP'; }
   } else if (!activeVehicle) {
     const b = busSystem.boardable(player.position.x, player.position.z);
     if (b) { route = b.route; title = `BUS ${b.routeId} → ${busToward(b.routeId, b.m)}`; info = `Doors open: ${Math.max(0, Math.ceil(b.secondsOfDoors))} s left · bus ${b.m + 1} of ${b.route.fleet}`; label = `E — ENTER (${Math.max(1, Math.ceil(b.secondsOfDoors))})`; }

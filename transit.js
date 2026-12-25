@@ -184,6 +184,25 @@ export function retime(net, p, walkLenOf, tStart = p.t0) {
   return { ...p, legs, tEnd: t, shifted };
 }
 
+/** Live re-time of a running plan: same bus lines, real bus positions. live(lineId, m, stop) -> { time, late } or null (on timetable) */
+export function liveRetime(net, p, o) {
+  const { cur, now, walkLeft, riding, live } = o, legs = p.legs.slice(); let t = now, missed = null;
+  for (let k = cur; k < legs.length; k++) {
+    const l = legs[k];
+    if (l.kind === 'walk') { const t1 = t + (k === cur ? walkLeft : l.len) / WALK_SPEED; legs[k] = { ...l, t0: t, t1 }; t = t1; continue; }
+    const line = net.lines[l.li], onboard = l.onboard || (riding && k === cur);
+    const at = (m, i, from) => { const v = live && live(line.id, m, i); return v && v.time >= from ? v : { time: nextArrivalOfBus(line, i, m, from), late: 0 }; };
+    if (onboard) { const a = at(l.m, l.j, now - 2); legs[k] = { ...l, t1: a.time, late: a.late }; t = a.time; continue; }
+    const ready = k === cur ? now - 4 : t;
+    let best = null, m = l.m;
+    for (let n = 0; n < line.fleet; n++) { const a = at(n, l.i, ready); if (!best || a.time < best.time) { best = a; m = n; } }
+    const b = at(m, l.j, best.time + 1);
+    if (m !== l.m && l.t0 < ready && !missed) missed = { id: line.id };
+    legs[k] = { ...l, m, t0: best.time, t1: b.time, late: best.late }; t = b.time;
+  }
+  return { plan: { ...p, legs, tEnd: t }, missed };
+}
+
 /** the plan's headline numbers for the UI */
 export function summary(p) {
   const buses = p.legs.filter(l => l.kind === 'bus');
