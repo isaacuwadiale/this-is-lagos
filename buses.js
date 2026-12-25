@@ -638,6 +638,15 @@ export function createBusSystem(ctx) {
     }
     return out;
   }
+  // ---- OVERTAKING only in lanes that go the same way. route.lanes = same-direction lanes along a new-city line; old-city lines have 2 everywhere.
+  // Returns the fewest lanes between `back` behind and `ahead` in front of s. The bus drives in the kerb lane, so lane k towards the middle is at laneOut(k).
+  function lanesAlong(route, s, back, ahead) {
+    if (!route.lanes) return 2;
+    let n = 9;
+    for (let q = s - back; q <= s + ahead; q += 8) n = Math.min(n, route.lanes[Math.floor(fwd(q + route.s0, route.L) / route.ds) % route.N]);
+    return n;
+  }
+  const laneOut = k => k > 0 ? D.LAT + (k - 1) * 12 : 0;
   // ---- RIGHT OF WAY at junctions (the "imaginary lane guide"): every bus knows the junction it is in or about to enter and the movement it makes there
   // (straight / right / left / U-turn). When two buses' paths meet in the same junction, ONE of them has the right of way and drives on, the other stops at the
   // line and waits - so two buses can never block each other in the middle of a crossing. Everybody computes the same answer (it depends only on the
@@ -770,13 +779,18 @@ export function createBusSystem(ctx) {
       const hit = boxes => { for (const b of boxes) { for (const e of others) if (obbVsObb(b, e.ob, 0)) return e; if (ctx.blockedBy && ctx.blockedBy(b)) return { still: true }; } return null; };
       const look = lane => { const BR = D.BREAKS; for (let k = 0; k < BR.length - 1; k++) { const w = hit(pathBoxes(route, front + BR[k], front + BR[k + 1], lane, HW_U)); if (w) return { gap: BR[k], who: w }; } return { gap: 99, who: null }; };
       const clear = lane => !hit(pathBoxes(route, d.s - HL_U - 40, d.s + HL_U + 62, lane, HW_U));   // beside, behind and ahead
+      const keep = laneOut(lanesAlong(route, d.s, 30, 90) - 1);             // the road gets narrower ahead: move back before it does
+      if (d.latGoal > keep) d.latGoal = keep;
       let r = look(d.latGoal);
       if (d.hitT > t) r = { gap: 0, who: { ob: d.hitBox } };               // the last check stopped it: that is what is in the way
       const junction = route.holds.some(h => fwd(d.s - h.rel + 40, L) <= h.clear + 40) || turn < 40;
       if (!junction && d.wait5 <= 0 && !(d.escT > t)) {
         const slow = r.who && (r.who.still || !r.who.ob || r.who.ob.v < d.v + 3 || r.who.ob.v < 15);
-        if (!d.latGoal && slow && r.gap < D.EARLY && toStop > 100 && clear(D.LAT)) { d.latGoal = D.LAT; r = look(D.LAT); }
-        else if (d.latGoal && (clear(0) || toStop < 90) && clear(0)) { d.latGoal = 0; r = look(0); }
+        if (d.latGoal && clear(0)) { d.latGoal = 0; r = look(0); }
+        else if (slow && r.gap < D.EARLY && toStop > 100) {                   // go round, using any free lane that goes the same way (nearest first)
+          const n = lanesAlong(route, d.s, 30, 160);
+          for (let k = 1; k < n; k++) { const g = laneOut(k); if (g !== d.latGoal && clear(g)) { d.latGoal = g; r = look(g); break; } }
+        }
       }
       if (Math.abs(d.lat - d.latGoal) > 0.5 || Math.abs(d.yawOff || 0) > 0.02) r.gap = sweptGap(route, d, d.latGoal, others);   // turning: check where the body will really go
       d.gap = r.gap >= 80 ? 99 : r.gap;
@@ -797,7 +811,7 @@ export function createBusSystem(ctx) {
     }
     const lag = signed(st.s - d.s, L), v0 = d.v;
     d.jam = d.facing && d.v < 0.5 && d.wait5 <= 0 && light > 1 && !(d.pause > 0) ? (d.jam || 0) + dt : 0;
-    if (d.facing && d.jam > d.facing && d.rear && !(d.back > 0)) { d.back = 30; d.jammed = true; d.jam = 0; d.latGoal = D.LAT; d.scanAt = 0; }
+    if (d.facing && d.jam > d.facing && d.rear && !(d.back > 0)) { d.back = 30; d.jammed = true; d.jam = 0; d.latGoal = laneOut(Math.min(1, lanesAlong(route, d.s, 30, 160) - 1)); d.scanAt = 0; }
     if (d.back > 0 && !d.rear) { d.back = 0; d.jammed = false; }                                 // something came up behind: stop reversing, do not wait for it
     // too close to steer out: reverse straight back to make room
     d.tight = Math.abs(d.lat - d.latGoal) > 0.5 && d.v < 0.5 && d.gap <= DRIVE.KEEP + 0.5 && d.wait5 <= 0 && light > 1 && !(d.back > 0) && !(d.pause > 0) ? (d.tight || 0) + dt : 0;
@@ -805,7 +819,7 @@ export function createBusSystem(ctx) {
     // held up for more than 40 s (red lights and shelters do not count): reverse, then carry on in the other lane
     if (d.from === undefined || signed(d.s - d.from, L) > 30) { d.from = d.s; d.waited = 0; }
     if (d.v < 5 && d.wait5 <= 0 && !redAhead && !(d.pause > 0)) d.waited = (d.waited || 0) + dt;
-    if (d.waited > 40 && d.rear && !(d.back > 0)) { d.back = 40; d.jammed = false; d.pause = 0; d.latGoal = d.latGoal ? 0 : D.LAT; d.escT = t + 25; d.waited = 0; d.scanAt = 0; }
+    if (d.waited > 40 && d.rear && !(d.back > 0)) { d.back = 40; d.jammed = false; d.pause = 0; d.latGoal = d.latGoal ? 0 : laneOut(Math.min(1, lanesAlong(route, d.s, 30, 160) - 1)); d.escT = t + 25; d.waited = 0; d.scanAt = 0; }
     const ds = drive(d, dt, { rearClear: d.rear, stop: Math.max(0, toStop), turn, light, gap: d.gap, lag });
     let move = ds;
     const s0 = d.s, ry0 = d.ry, off0 = d.yawOff, st0 = d.stW, lat0 = d.lat, mine2 = active.get(key);

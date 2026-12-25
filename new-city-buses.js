@@ -168,26 +168,26 @@ function lightsFor(ctx, rs, L, s0, cache, ring) {
   return out;
 }
 
-function laneOf(pts, hw) {   // right-hand lane of a road, with a smooth imaginary lane through every junction turn
+function laneOf(pts, hw, lanes) {   // points are [x, z, same-direction lanes of the stretch ending there]; right-hand lane of a road, with a smooth imaginary lane through every junction turn
   const seg = [];
   for (let i = 1; i < pts.length; i++) {
     const [ax, az] = pts[i - 1], [bx, bz] = pts[i], len = Math.hypot(bx - ax, bz - az); if (len < 1) continue;
-    const dx = (bx - ax) / len, dz = (bz - az) / len, off = hw[i - 1] - 6;
-    seg.push({ dx, dz, len, a: [ax - dz * off, az + dx * off], b: [bx - dz * off, bz + dx * off] });
+    const dx = (bx - ax) / len, dz = (bz - az) / len, off = hw[i - 1] - 6, n = lanes[i - 1];
+    seg.push({ dx, dz, len, n, a: [ax - dz * off, az + dx * off], b: [bx - dz * off, bz + dx * off] });
   }
-  const out = [seg[0].a];
+  const out = [[...seg[0].a, seg[0].n]];
   for (let i = 1; i < seg.length; i++) {
-    const p = seg[i - 1], q = seg[i], cross = p.dx * q.dz - p.dz * q.dx;
-    if (p.dx * q.dx + p.dz * q.dz < -0.5 && Math.abs(cross) < 0.5) { out.push(p.b, q.a); continue; }   // turning round at the end of a spur
+    const p = seg[i - 1], q = seg[i], cross = p.dx * q.dz - p.dz * q.dx, both = Math.min(p.n, q.n);
+    if (p.dx * q.dx + p.dz * q.dz < -0.5 && Math.abs(cross) < 0.5) { out.push([...p.b, p.n], [...q.a, both]); continue; }   // turning round at the end of a spur
     if (Math.abs(cross) < 0.15) {   // straight on: a change of road width is taken as a long gentle taper, not a sideways jerk
       const t = Math.min(40, p.len * 0.45, q.len * 0.45);
-      out.push([p.b[0] - p.dx * t, p.b[1] - p.dz * t], [q.a[0] + q.dx * t, q.a[1] + q.dz * t]); continue;
+      out.push([p.b[0] - p.dx * t, p.b[1] - p.dz * t, p.n], [q.a[0] + q.dx * t, q.a[1] + q.dz * t, both]); continue;
     }
     const u = ((q.a[0] - p.b[0]) * q.dz - (q.a[1] - p.b[1]) * q.dx) / cross, c = [p.b[0] + p.dx * u, p.b[1] + p.dz * u];   // where the two lanes meet
     const r = Math.max(1, Math.min(60, p.len * 0.4, q.len * 0.4)), s = [c[0] - p.dx * r, c[1] - p.dz * r], e = [c[0] + q.dx * r, c[1] + q.dz * r];
-    for (let k = 0; k <= 8; k++) { const f = k / 8, g = 1 - f; out.push([g * g * s[0] + 2 * g * f * c[0] + f * f * e[0], g * g * s[1] + 2 * g * f * c[1] + f * f * e[1]]); }
+    for (let k = 0; k <= 8; k++) { const f = k / 8, g = 1 - f; out.push([g * g * s[0] + 2 * g * f * c[0] + f * f * e[0], g * g * s[1] + 2 * g * f * c[1] + f * f * e[1], k ? both : p.n]); }
   }
-  out.push(seg[seg.length - 1].b);
+  out.push([...seg[seg.length - 1].b, seg[seg.length - 1].n]);
   return out;
 }
 export function offRoad(road, cache) {   // share of a path (new-city part) that is not on a built road piece
@@ -213,11 +213,13 @@ export function geometry(ctx, road, cache) {   // out on the right-hand lane, tu
   for (let i = 1; i < road.length; i++) { const a = road[i - 1], b = road[i], n = Math.ceil(dist(a, b) / 20); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); }
   dense.push(road[road.length - 1]);
   const hw = road.slice(1).map((p, i) => roadHalfAt(ctx, cache, road[i], p));
-  const loop = laneOf(road, hw).concat(laneOf(road.slice().reverse(), hw.slice().reverse())); loop.push(loop[0]);
+  // lanes each way: new-city roads have 12 per lane (plus a highway median); old-city avenues always have 2 (the tram strip is not a lane)
+  const lanes = hw.map((h, i) => Math.max(Math.abs(road[i][0] + road[i + 1][0]), Math.abs(road[i][1] + road[i + 1][1])) / 2 <= D.OLD_HALF ? 2 : Math.max(1, Math.floor(h / 12)));
+  const loop = laneOf(road, hw, lanes).concat(laneOf(road.slice().reverse(), hw.slice().reverse(), lanes.slice().reverse())); loop.push(loop[0]);
   const cum = [0]; for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i][0] - loop[i - 1][0], loop[i][1] - loop[i - 1][1]));
-  const L = cum[cum.length - 1], N = Math.round(L / 4), ds = L / N, X = new Float32Array(N), Z = new Float32Array(N);
-  for (let k = 0, p = 0; k < N; k++) { const s = k * ds; while (p < cum.length - 2 && cum[p + 1] < s) p++; const f = (s - cum[p]) / (cum[p + 1] - cum[p] || 1); X[k] = loop[p][0] + (loop[p + 1][0] - loop[p][0]) * f; Z[k] = loop[p][1] + (loop[p + 1][1] - loop[p][1]) * f; }
-  return { rs: { X, Z, N, ds }, L, dense };
+  const L = cum[cum.length - 1], N = Math.round(L / 4), ds = L / N, X = new Float32Array(N), Z = new Float32Array(N), LN = new Uint8Array(N);
+  for (let k = 0, p = 0; k < N; k++) { const s = k * ds; while (p < cum.length - 2 && cum[p + 1] < s) p++; const f = (s - cum[p]) / (cum[p + 1] - cum[p] || 1); X[k] = loop[p][0] + (loop[p + 1][0] - loop[p][0]) * f; Z[k] = loop[p][1] + (loop[p + 1][1] - loop[p][1]) * f; LN[k] = loop[p + 1][2]; }
+  return { rs: { X, Z, N, ds }, L, dense, lanes: LN };
 }
 
 export async function shelters(ctx, dense, cache) {
@@ -292,7 +294,7 @@ export async function buildNewCityLines(bus, ctx) {
       if (!s) { console.warn('[NEW BUS] a light never opens', colorName); P.holds = []; s = await timetable(); }
       if (!s) { console.warn('[NEW BUS] no timetable fits', colorName); continue; }
       if (s.fleet > 60) { console.warn('[NEW BUS] too long', colorName, s.fleet); continue; }
-      const r = s.sim, route = { id, name: 'BUS ' + id, color, fleet: s.fleet, H: s.H, phase: s.phase, T: s.T, L: g.L, ...g.rs, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
+      const r = s.sim, route = { id, name: 'BUS ' + id, color, fleet: s.fleet, H: s.H, phase: s.phase, T: s.T, L: g.L, ...g.rs, lanes: g.lanes, s0, stops, holds: P.holds, turns, passes: [], ind, dt: 0.4, S: quarter(r.S, Float32Array), V: quarter(r.V, Float32Array), F: quarter(r.F, Uint8Array), D: quarter(r.D, Float32Array), arr: r.arr };
       const names = [stops[0], stops.filter(s => !s.dir).pop() || stops[0]].map(s => { const k = Math.floor(((s.rel + s0) % g.L) / ds) % N; return ctx.streetAt(X[k], Z[k]); });
       Object.assign(route, { newCity: true, turnRel: g.L / 2 - s0, farStop: -1, ends: names });
       await pace();
