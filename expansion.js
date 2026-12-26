@@ -295,6 +295,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     job(() => { for (const lot of D.lotsInChunk(cx, cz)) emitLot(st, lot); });
     job(() => finish(st, entry, group));
   };
+  EXP.loaded = () => states.values();   // buildings and doors of the chunks in memory
   EXP.unloadChunk = ch => { const k = key(ch.cx, ch.cz); states.delete(k); collGrid.delete(k); };
 
   // ------------------------------------------------------------ ground: flat patches, carved river valleys

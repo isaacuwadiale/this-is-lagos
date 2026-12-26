@@ -52,7 +52,6 @@ function plant(st, x, z, R, kind) {
 }
 function groundPatch(st, x0, x1, z0, z1, col, y = -0.16) { st.G.quad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [0, 1, 0], col); }
 // The entrance: door + canopy on the face towards the road, a short path, and 4 PAINTED CAR BAYS (perpendicular, 8.4 x 16) in front of it.
-export const DOOR_LIGHTS = new Map();   // new-city doors, lit at night
 function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy) {
   const zf = fz < 0 ? lot.z0 : lot.z1, dir = -fz;                       // dir points from the road edge into the lot
   const exc = Math.max(lot.x0 + 19, Math.min(lot.x1 - 19, ex));
@@ -73,7 +72,7 @@ function entrance(st, lot, R, fz, ex, zFace, doorCol = [0.1, 0.16, 0.22], canopy
   // door and canopy on the building face
   const out = fz;   // direction from the building face towards the road
   if (doorCol !== null) {
-  DOOR_LIGHTS.set(Math.round(exc) + ',' + Math.round(zFace), { x: exc, z: zFace, dx: 0, dz: out, yaw: 0 });
+  (st.doors ||= []).push({ x: exc, z: zFace, dx: 0, dz: out });   // lit at night
   st.S.box(exc - DOOR_HW, exc + DOOR_HW, 0, DOOR_H, zFace - 0.2 + (out > 0 ? 0 : -0.4), zFace + 0.2 + (out > 0 ? 0.4 : 0), doorCol);
   const cc = canopy || tint(hsl(R(), 0.5, 0.45), 1);
   st.S.box(exc - 6, exc + 6, DOOR_H + 0.4, DOOR_H + 1.1, Math.min(zFace, zFace + out * 5), Math.max(zFace, zFace + out * 5), cc);

@@ -1,5 +1,4 @@
 import { setLamps, lampPaint } from './night-lamps.js';   // first: patches the shaders before anything compiles
-import { DOOR_LIGHTS } from './expansion-lots.js';
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -693,6 +692,7 @@ function designBuilding(x, z, w, d, kind, seedIn, faceForce) {
 
 // Adds one building to a chunk: textured meshes (podium + tiers) straight into the group, small details into the shared box batch.
 function emitBuilding(s, group, entry, boxes) {
+  (group.userData.specs ||= []).push(s);   // so its walls and door get bulbs while it is on screen
   const B = (w, h, d, color, x, y, z) => boxes.push({ x, y: y + h / 2, z, sx: w, sy: h, sz: d, color });
   const p = FACADE_PRESETS[s.preset], mats = facadeMats(s.preset, s.tint), roof = mat(s.roofColor, 0.9);
   const solid = (w, h, d, x, y, z, material, lobby, vRep) => {
@@ -3806,48 +3806,63 @@ function darkness(ms = LT.nowMs()) {
 }
 const NIGHT_BLACK = new THREE.Color(0x010103);
 let skyLight = null;
-// every fixed lamp near this part of the city: building doors, new-city lamps and old-city street poles
-let doorMesh = null, lampAt = 0;
+// One bulb, one spot: light comes only from bulbs that are drawn (street heads, door bulbs, wall bulbs).
+let bulbs = null, lampAt = 0;
+const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 function updateNightSpots(n) {
-  if (!doorMesh) {
+  if (!bulbs) {
     if (n <= 0.01) return;
-    doorMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.5, 0.8), new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false }), 500);
-    doorMesh.frustumCulled = false; scene.add(doorMesh);
+    const make = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 5000); m.frustumCulled = false; scene.add(m); return m; };
+    bulbs = [
+      make(new THREE.BoxGeometry(0.4, 0.4, 1.3).translate(0, 0.5, -0.5), new THREE.MeshStandardMaterial({ color: 0x55585c })),   // holder on the wall
+      make(new THREE.SphereGeometry(0.55, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false })),            // bulb
+      make(new THREE.CylinderGeometry(0.4, 2.2, 1, 10, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))   // beam
+    ];
   }
-  doorMesh.visible = n > 0.01;
+  for (const m of bulbs) m.visible = n > 0.01;
   const px = player.position.x, pz = player.position.z;
   if (n <= 0.01 || performance.now() - lampAt < 1500) { setLamps(null, n, px, pz); return; }
   lampAt = performance.now();
-  const spots = [], m = new THREE.Matrix4(), near = (x, z) => Math.abs(x - px) < 750 && Math.abs(z - pz) < 750;
-  const doors = [], bi = Math.floor(px / ROAD_SPACING), bj = Math.floor(pz / ROAD_SPACING);
-  for (let i = bi - 3; i <= bi + 3; i++) for (let j = bj - 3; j <= bj + 3; j++) for (const r of doorRectsInBlock(i, j)) {
-    const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX);
-    doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side, yaw: 0 } : { x: face, z: along, dx: -r.side, dz: 0, yaw: Math.PI / 2 });
-  }
-  for (const d of DOOR_LIGHTS.values()) doors.push(d);
-  let nl = 0;
-  for (const d of doors) {
-    if (!near(d.x, d.z) || nl >= 500) continue;
-    m.makeRotationY(d.yaw).setPosition(d.x + d.dx * 0.8, 11.6, d.z + d.dz * 0.8); doorMesh.setMatrixAt(nl++, m);
-    spots.push({ x: d.x + d.dx * 5, z: d.z + d.dz * 5, r: 18 });
-  }
-  doorMesh.count = nl; doorMesh.instanceMatrix.needsUpdate = true;
-  for (const mesh of EXP.lampHeads || []) {
+  const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
+  const head = (x, z, ux, uz, top) => spots.push({ x, z, ux, uz, w: top ? 8 : 4, l: top ? 3 : 1.6 });
+  const specs = new Set();   // every building on screen
+  scene.traverse(o => {   // old-city street lamps: exactly the heads that are on screen
+    if (o.userData.specs && shown(o)) for (const b of o.userData.specs) specs.add(b);
+    if (!o.isInstancedMesh || (o.geometry !== headGeo && o.geometry !== topHeadGeo) || !shown(o)) return;
+    const e = o.instanceMatrix.array;
+    for (let i = 0; i < o.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, o.geometry === topHeadGeo); }
+  });
+  for (const mesh of EXP.lampHeads || []) {   // new-city street lamps
     if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
+    if (!shown(mesh)) continue;
     const e = mesh.instanceMatrix.array;
-    for (let i = 0; i < mesh.count; i++) {
-      const x = e[i * 16 + 12], y = e[i * 16 + 13], z = e[i * 16 + 14], l = Math.hypot(e[i * 16], e[i * 16 + 2]) || 1;
-      if (!near(x, z)) continue;
-      const w = Math.round((y - 36.7) * 1000);   // only a top head's height encodes a road width
-      spots.push(w >= 6 && w <= 80 ? { x, z, ux: e[i * 16] / l, uz: e[i * 16 + 2] / l, w, len: 60 } : { x, z, r: 36 });   // a top head's height carries its road width
+    for (let i = 0; i < mesh.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, e[k + 13] > 34); }
+  }
+  const live = EXP.loaded ? EXP.loaded() : [], rects = [], doors = [];
+  for (const b of specs) if (near(b.minX, b.minZ, 330)) rects.push(b);
+  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 1 && Math.abs(r.minZ - c.minZ) < 1) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
+  const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
+  for (const b of specs) addDoor(doorCorridorOfBuilding(b));
+  for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
+  for (const st of live) { doors.push(...(st.doors || [])); }
+  const m = new THREE.Matrix4(); let count = 0;
+  const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
+    if (count >= 5000 || !near(x, z, 330)) return;
+    const bx = x + dx * 1.3, bz = z + dz * 1.3, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
+    m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m);
+    m.makeScale(1, y - 0.5, 1).setPosition(bx + dx * 0.9, gy + y, bz + dz * 0.9); bulbs[2].setMatrixAt(count++, m);
+    spots.push({ x: x + dx * 3, z: z + dz * 3, ux: dx, uz: dz, w: 2.8, l: 2.4 });
+  };
+  for (const d of doors) bulb(d.x, d.z, d.dx, d.dz, 11);
+  for (const r of rects) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const len = dx ? r.maxZ - r.minZ : r.maxX - r.minX, num = Math.max(3, Math.ceil(len / 30));
+    for (let i = 0; i < num; i++) {
+      const t = (i + 0.5) / num, x = dx ? (dx > 0 ? r.maxX : r.minX) : r.minX + len * t, z = dz ? (dz > 0 ? r.maxZ : r.minZ) : r.minZ + len * t;
+      if (rects.some(o => o !== r && x + dx > o.minX && x + dx < o.maxX && z + dz > o.minZ && z + dz < o.maxZ)) continue;   // that wall is inside another block
+      bulb(x, z, dx, dz, 10);
     }
   }
-  const headOff = 24 + POLE_LINE - AVE_ARM * 0.9, ax = Math.round(px / 210) * 210, az = Math.round(pz / 210) * 210;
-  for (let k = -3; k <= 3; k++) {
-    const gx = ax + k * 210, gz = az + k * 210;
-    for (const q of furnitureAlong(gx, pz - 700, pz + 700, 'x').poles) for (const sd of [-1, 1]) spots.push({ x: gx + sd * headOff, z: q, r: 36 }, { x: gx + sd * (stripG(gx) + AVE_HALF / 2), z: q, ux: 1, uz: 0, w: AVE_HALF / 2, len: 60 });
-    for (const q of furnitureAlong(gz, px - 700, px + 700, 'z').poles) for (const sd of [-1, 1]) spots.push({ x: q, z: gz + sd * headOff, r: 36 }, { x: q, z: gz + sd * (stripG(gz) + AVE_HALF / 2), ux: 0, uz: 1, w: AVE_HALF / 2, len: 60 });
-  }
+  for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
   setLamps(spots, n, px, pz);
 }
 function setDay() {
