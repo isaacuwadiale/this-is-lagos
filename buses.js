@@ -1,3 +1,4 @@
+import { lampObject } from './night-lamps.js';
 // THIS IS LAGOS - BRT buses (v0.90-BRT-STEP1). Body length is now 80 % of the original (BUS_LEN): 10.27 m instead of 12.84 m.
 // A BRT bus is 2.6 x the length of the Mercedes-Benz GLE coupe (12.84 m) and about 3.4 m tall, with the same lamp rig as the Mercedes:
 // headlights (on at night), tail lights, brake lights, left / right indicators and hazards. Its doors open only while it stands at a stop.
@@ -587,6 +588,7 @@ export function createBusSystem(ctx) {
       if (b.fresh) makeRoom(c.route, c.m, key, t);
       let o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
       b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, c.route) : 0, o.z); b.root.rotation.y = o.yaw;
+      if (!b.lit) { b.lit = true; lampObject(b.root); }
       if (c.route.newCity && ctx.deckY) {                                 // nose up / down with the road
         const hx = Math.sin(o.yaw) * 6, hz = Math.cos(o.yaw) * 6, dy = ctx.deckY(o.x + hx, o.z + hz, o.yaw, c.route) - ctx.deckY(o.x - hx, o.z - hz, o.yaw, c.route);
         b.root.rotation.order = 'YXZ'; b.root.rotation.x = Math.abs(dy) < 4 ? -Math.atan2(dy, 12) : 0;

@@ -1,4 +1,5 @@
-import { setLamps, lampPaint } from './night-lamps.js';   // first: patches the shaders before anything compiles
+import { onRoad } from './expansion-data.js';
+import { setLamps, lampPaint, lampObject } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -3811,17 +3812,18 @@ let bulbs = null, lampAt = 0;
 const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 function updateNightSpots(n) {
   if (!bulbs) {
-    if (n <= 0.01) return;
     const make = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 5000); m.frustumCulled = false; scene.add(m); return m; };
     bulbs = [
-      make(new THREE.BoxGeometry(0.4, 0.4, 1.3).translate(0, 0.5, -0.5), new THREE.MeshStandardMaterial({ color: 0x55585c })),   // holder on the wall
-      make(new THREE.SphereGeometry(0.55, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false })),            // bulb
-      make(new THREE.CylinderGeometry(0.4, 2.2, 1, 10, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))   // beam
+      make(new THREE.BoxGeometry(0.6, 0.6, 2.4).translate(0, 1.1, -1.0), new THREE.MeshBasicMaterial({ color: 0x0b0b0c })),       // black bracket
+      make(new THREE.SphereGeometry(0.95, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false })),             // bulb
+      make(new THREE.CylinderGeometry(0.4, 3, 1, 10, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
+      make(new THREE.ConeGeometry(1.7, 1.3, 12, 1, true).translate(0, 1.0, 0), new THREE.MeshBasicMaterial({ color: 0x0b0b0c, side: THREE.DoubleSide }))   // black shade
     ];
   }
-  for (const m of bulbs) m.visible = n > 0.01;
+  bulbs[2].visible = n > 0.01;   // fixtures stay on the walls all day; they only shine at night
+  bulbs[1].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * n);
   const px = player.position.x, pz = player.position.z;
-  if (n <= 0.01 || performance.now() - lampAt < 1500) { setLamps(null, n, px, pz); return; }
+  if (performance.now() - lampAt < 1500) { setLamps(null, n, px, pz); return; }
   lampAt = performance.now();
   const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
   const head = (x, z, ux, uz, top) => spots.push({ x, z, ux, uz, w: top ? 8 : 4, l: top ? 3 : 1.6 });
@@ -3839,31 +3841,80 @@ function updateNightSpots(n) {
     for (let i = 0; i < mesh.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, e[k + 13] > 34); }
   }
   const live = EXP.loaded ? EXP.loaded() : [], rects = [], doors = [];
-  for (const b of specs) if (near(b.minX, b.minZ, 330)) rects.push(b);
-  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 1 && Math.abs(r.minZ - c.minZ) < 1) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
+  for (const b of specs) if (near(b.x, b.z, 380)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
+  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
   const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
-  for (const b of specs) addDoor(doorCorridorOfBuilding(b));
+  for (const b of specs) { const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
   for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
   for (const st of live) { doors.push(...(st.doors || [])); }
   const m = new THREE.Matrix4(); let count = 0;
   const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
     if (count >= 5000 || !near(x, z, 330)) return;
-    const bx = x + dx * 1.3, bz = z + dz * 1.3, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
-    m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m);
-    m.makeScale(1, y - 0.5, 1).setPosition(bx + dx * 0.9, gy + y, bz + dz * 0.9); bulbs[2].setMatrixAt(count++, m);
+    const bx = x + dx * 2.1, bz = z + dz * 2.1, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
+    m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m); bulbs[3].setMatrixAt(count, m);
+    m.makeScale(1, y - 0.5, 1).setPosition(bx, gy + y, bz); bulbs[2].setMatrixAt(count++, m);
     spots.push({ x: x + dx * 3, z: z + dz * 3, ux: dx, uz: dz, w: 2.8, l: 2.4 });
   };
-  for (const d of doors) bulb(d.x, d.z, d.dx, d.dz, 11);
+  for (const d of doors) bulb(d.x, d.z, d.dx, d.dz, 12.8);
   for (const r of rects) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const len = dx ? r.maxZ - r.minZ : r.maxX - r.minX, num = Math.max(3, Math.ceil(len / 30));
     for (let i = 0; i < num; i++) {
       const t = (i + 0.5) / num, x = dx ? (dx > 0 ? r.maxX : r.minX) : r.minX + len * t, z = dz ? (dz > 0 ? r.maxZ : r.minZ) : r.minZ + len * t;
       if (rects.some(o => o !== r && x + dx > o.minX && x + dx < o.maxX && z + dz > o.minZ && z + dz < o.maxZ)) continue;   // that wall is inside another block
-      bulb(x, z, dx, dz, 10);
+      bulb(x, z, dx, dz, 12.8);
     }
   }
+  parkLamps(px, pz, spots, n);
+  forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
+  if (activeVehicle) lampObject(activeVehicle.root);
   for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
   setLamps(spots, n, px, pz);
+}
+// Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
+const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
+let park = null;
+function greenAt(x, z) {
+  parkRay.set(new THREE.Vector3(x, 8, z), new THREE.Vector3(0, -1, 0)); parkRay.far = 12; parkRay.camera = camera;
+  const h = parkRay.intersectObjects(scene.children, true).find(i => i.object.isMesh && i.face && shown(i.object) && !i.object.userData.park);
+  if (!h) return null;
+  const o = h.object, mt = [o.material].flat()[h.face.materialIndex || 0] || o.material, c = new THREE.Color().copy(mt.color || new THREE.Color(1, 1, 1));
+  const vc = mt.vertexColors && o.geometry.attributes.color;
+  if (vc) c.multiply(new THREE.Color().fromBufferAttribute(vc, h.face.a));
+  return c.g > c.r * 1.15 && c.g > c.b * 1.1 ? h.point.y : null;
+}
+function parkLamps(px, pz, spots, night) {
+  if (!park) {
+    const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.userData.park = true; scene.add(m); return m; };
+    const dark = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
+    park = [make(new THREE.CylinderGeometry(0.4, 0.75, 41, 8).translate(0, 20.5, 0), dark, 200),
+      make(new THREE.BoxGeometry(10, 0.45, 0.45).translate(0, 40.4, 0), dark, 400),
+      make(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 800)];
+  }
+  park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * night);
+  const m = new THREE.Matrix4(), ci = Math.round(px / PARK_GAP), cj = Math.round(pz / PARK_GAP);
+  let n = 0, a = 0, b = 0, budget = 12;
+  for (let i = ci - 5; i <= ci + 5; i++) for (let j = cj - 5; j <= cj + 5; j++) {
+    const x = i * PARK_GAP, z = j * PARK_GAP, key = i + ',' + j;
+    let y = parkSeen.get(key);
+    if (y === undefined) {
+      const nearRoad = Math.abs(x - Math.round(x / 210) * 210) < 90 || Math.abs(z - Math.round(z / 210) * 210) < 90 || onRoad(x, z, 60);
+      if (!nearRoad) { parkSeen.set(key, null); continue; }
+      if (budget-- <= 0) continue;
+      y = null;
+      for (const [ox, oz] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) { const h = greenAt(x + ox, z + oz); if (h !== null && !onRoad(x + ox, z + oz, 3) && [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([u, v]) => greenAt(x + ox + u, z + oz + v) !== null)) { y = { x: x + ox, y: h, z: z + oz }; break; } }
+      parkSeen.set(key, y);
+    }
+    if (!y || n >= 200) continue;
+    m.makeTranslation(y.x, y.y, y.z); park[0].setMatrixAt(n++, m);
+    park[1].setMatrixAt(a++, m); m.makeRotationY(Math.PI / 2).setPosition(y.x, y.y, y.z); park[1].setMatrixAt(a++, m);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      m.makeTranslation(y.x + dx * 5, y.y + 39.6, y.z + dz * 5); park[2].setMatrixAt(b++, m);
+      spots.push({ x: y.x + dx * 17, z: y.z + dz * 17, ux: 1, uz: 0, w: 6, l: 6, round: true });
+    }
+  }
+  park[0].count = n; park[1].count = a; park[2].count = b;
+  for (const q of park) q.instanceMatrix.needsUpdate = true;
+  if (parkSeen.size > 4000) parkSeen.clear();
 }
 function setDay() {
   const ms = LT.nowMs(), n = darkness(ms), day = 1 - n, elev = LT.sunElevation(ms);
