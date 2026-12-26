@@ -413,9 +413,9 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     g.add(stitchMesh(ST));
     for (const x of [-0.4, 0, 0.4]) g.add(box(0.28, 0.14, 0.08, leather, x, 1.28, -1.42));    // rear head-rests
     // ---- steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard ----
-    const col = new THREE.Group(); col.position.set(0.4, 1.13, 0.42); col.rotation.x = 0.38;
+    const col = new THREE.Group(); col.position.set(0.4, 1.065, 0.42); col.rotation.x = 0.38;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
-    const spin = new THREE.Group(); spin.scale.setScalar(0.5); col.add(spin);   // wheel is 50% of its old size
+    const spin = new THREE.Group(); spin.scale.setScalar(0.88); col.add(spin);   // sized so the instrument cluster is seen inside the rim, above the hub
     spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 16), wheelLeather); hub.rotation.x = Math.PI / 2; spin.add(hub);
     spin.add(box(0.36, 0.035, 0.03, wheelLeather, 0, -0.01, 0));                // cross spoke
@@ -434,7 +434,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, 0.1));
     for (const sg of [-1, 1]) {
       driver.add(limb([0.4 + sg * 0.21, 1.15, -0.2], [0.4 + sg * 0.22, 0.93, 0.12], 0.05, shirt));    // upper arm
-      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.09, 1.14, 0.38], 0.04, shirt));    // forearm to the wheel
+      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.158, 1.07, 0.38], 0.04, shirt));    // forearm to the wheel
       driver.add(limb([0.4 + sg * 0.1, 0.66, 0.2], [0.4 + sg * 0.1, 0.5, 0.55], 0.06, trousers));       // leg
     }
     g.add(driver); g.userData.driver = driver;
