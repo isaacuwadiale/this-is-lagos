@@ -3872,7 +3872,9 @@ function updateNightSpots(n) {
 }
 // Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
 const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
-let park = null;
+let park = null, parkQueue = [];
+// only 2 of every 5 places get a lamp (60% fewer), spaced 2 and 3 places apart along every row and column
+const parkKeep = (i, j) => { const k = (((i + j) % 5) + 5) % 5; return k === 0 || k === 2; };
 function greenAt(x, z) {
   parkRay.set(new THREE.Vector3(x, 8, z), new THREE.Vector3(0, -1, 0)); parkRay.far = 12; parkRay.camera = camera;
   const h = parkRay.intersectObjects(scene.children, true).find(i => i.object.isMesh && i.face && shown(i.object) && !i.object.userData.park);
@@ -3881,6 +3883,21 @@ function greenAt(x, z) {
   const vc = mt.vertexColors && o.geometry.attributes.color;
   if (vc) c.multiply(new THREE.Color().fromBufferAttribute(vc, h.face.a));
   return c.g > c.r * 1.15 && c.g > c.b * 1.1 ? h.point.y : null;
+}
+// The ground test is slow, so only ONE spot is tested per frame (nearest place first): testing many at once made the game skip.
+const PARK_TRIES = [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]];
+function parkProbe() {
+  const c = parkQueue[parkQueue.length - 1];
+  if (!c) return;
+  const x = c.i * PARK_GAP, z = c.j * PARK_GAP, key = c.i + ',' + c.j;
+  const nearRoad = Math.abs(x - Math.round(x / 210) * 210) < 90 || Math.abs(z - Math.round(z / 210) * 210) < 90 || onRoad(x, z, 60);
+  let y = null;
+  if (nearRoad) {
+    const [ox, oz] = PARK_TRIES[c.k], h = greenAt(x + ox, z + oz);
+    if (h !== null && !onRoad(x + ox, z + oz, 3) && [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([u, v]) => greenAt(x + ox + u, z + oz + v) !== null)) y = { x: x + ox, y: h, z: z + oz };
+    else if (++c.k < PARK_TRIES.length) return;   // next spot of this place on the next frame
+  }
+  parkSeen.set(key, y); parkQueue.pop();
 }
 function parkLamps(px, pz, spots, night) {
   if (!park) {
@@ -3892,18 +3909,12 @@ function parkLamps(px, pz, spots, night) {
   }
   park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * night);
   const m = new THREE.Matrix4(), ci = Math.round(px / PARK_GAP), cj = Math.round(pz / PARK_GAP);
-  let n = 0, a = 0, b = 0, budget = 12;
+  let n = 0, a = 0, b = 0;
+  parkQueue = [];
   for (let i = ci - 5; i <= ci + 5; i++) for (let j = cj - 5; j <= cj + 5; j++) {
-    const x = i * PARK_GAP, z = j * PARK_GAP, key = i + ',' + j;
-    let y = parkSeen.get(key);
-    if (y === undefined) {
-      const nearRoad = Math.abs(x - Math.round(x / 210) * 210) < 90 || Math.abs(z - Math.round(z / 210) * 210) < 90 || onRoad(x, z, 60);
-      if (!nearRoad) { parkSeen.set(key, null); continue; }
-      if (budget-- <= 0) continue;
-      y = null;
-      for (const [ox, oz] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) { const h = greenAt(x + ox, z + oz); if (h !== null && !onRoad(x + ox, z + oz, 3) && [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([u, v]) => greenAt(x + ox + u, z + oz + v) !== null)) { y = { x: x + ox, y: h, z: z + oz }; break; } }
-      parkSeen.set(key, y);
-    }
+    if (!parkKeep(i, j)) continue;
+    const y = parkSeen.get(i + ',' + j);
+    if (y === undefined) { parkQueue.push({ i, j, k: 0, d: (i - ci) ** 2 + (j - cj) ** 2 }); continue; }   // ground not tested yet
     if (!y || n >= 200) continue;
     m.makeTranslation(y.x, y.y, y.z); park[0].setMatrixAt(n++, m);
     park[1].setMatrixAt(a++, m); m.makeRotationY(Math.PI / 2).setPosition(y.x, y.y, y.z); park[1].setMatrixAt(a++, m);
@@ -3912,6 +3923,7 @@ function parkLamps(px, pz, spots, night) {
       spots.push({ x: y.x + dx * 17, z: y.z + dz * 17, ux: 1, uz: 0, w: 6, l: 6, round: true });
     }
   }
+  parkQueue.sort((p, q) => q.d - p.d);   // pop() takes the nearest
   park[0].count = n; park[1].count = a; park[2].count = b;
   for (const q of park) q.instanceMatrix.needsUpdate = true;
   if (parkSeen.size > 4000) parkSeen.clear();
@@ -5457,6 +5469,7 @@ function animate() {
     updateBusUi();
     setDay();
   }
+  parkProbe();
 
   const forward = (keys.w || keys.arrowup || touchDirs.up ? 1 : 0) - (keys.s || keys.arrowdown || touchDirs.down ? 1 : 0);
   const side = Math.max(-1, Math.min(1, (keys.d || keys.arrowright || touchDirs.right ? 1 : 0) - (keys.a || keys.arrowleft || touchDirs.left ? 1 : 0) + (touchDirs.steer || 0)));   // touchDirs.steer = analog steering slider (-1 left .. +1 right)
