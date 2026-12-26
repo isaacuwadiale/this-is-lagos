@@ -18,9 +18,9 @@ varying vec3 vLampW; uniform sampler2D uLampMap; uniform vec3 uLampBox; uniform 
 vec3 lampLight() {
   vec2 uv = (vLampW.xz - uLampBox.xy) / uLampBox.z;
   if (uLampNight <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
-  return vec3(1.0, 0.93, 0.82) * texture2D(uLampMap, uv).r * uLampNight * (1.0 - smoothstep(40.0, 65.0, vLampW.y));
+  return vec3(1.0, 0.93, 0.82) * texture2D(uLampMap, uv).r * uLampNight * (1.0 - smoothstep(16.0, 34.0, vLampW.y));
 }`;
-C.lights_fragment_end += '\nreflectedLight.indirectDiffuse += diffuseColor.rgb * lampLight() * 1.3;';
+C.lights_fragment_end += '\nreflectedLight.indirectDiffuse += diffuseColor.rgb * lampLight() * 1.05;';
 C.fog_fragment += `
 #ifdef LAMP_BASIC
 gl_FragColor.rgb *= min(vec3(1.0), vec3(1.0 - 0.92 * uLampNight) + lampLight());
@@ -36,12 +36,12 @@ export function setLamps(spots, night, px, pz) {
   if (sig === last) return;
   last = sig;
   g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
-  g.globalCompositeOperation = 'lighter';
+  g.globalCompositeOperation = 'lighten';
   for (const s of spots) {
     const x = (s.x - x0) * k, y = (s.z - z0) * k, r = s.r * k;
     if (x < -r || y < -r || x > SIZE + r || y > SIZE + r) continue;
     const q = g.createRadialGradient(x, y, 0, x, y, r);
-    q.addColorStop(0, '#fff'); q.addColorStop(0.3, '#c4c4c4'); q.addColorStop(0.65, '#484848'); q.addColorStop(1, '#000');
+    q.addColorStop(0, '#fff'); q.addColorStop(0.22, '#a8a8a8'); q.addColorStop(0.48, '#262626'); q.addColorStop(0.75, '#0c0c0c'); q.addColorStop(1, '#000');
     g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2);
   }
   U.uLampBox.value.set(x0, z0, AREA); map.needsUpdate = true;

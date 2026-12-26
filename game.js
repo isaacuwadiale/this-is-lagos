@@ -3821,19 +3821,19 @@ function updateNightSpots(n) {
   for (const d of doors) {
     if (!near(d.x, d.z) || nl >= 500) continue;
     m.makeRotationY(d.yaw).setPosition(d.x + d.dx * 0.8, 11.6, d.z + d.dz * 0.8); doorMesh.setMatrixAt(nl++, m);
-    spots.push({ x: d.x + d.dx * 5, z: d.z + d.dz * 5, r: 34 });
+    spots.push({ x: d.x + d.dx * 5, z: d.z + d.dz * 5, r: 18 });
   }
   doorMesh.count = nl; doorMesh.instanceMatrix.needsUpdate = true;
   for (const mesh of EXP.lampHeads || []) {
     if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
     const e = mesh.instanceMatrix.array;
-    for (let i = 0; i < mesh.count; i++) if (near(e[i * 16 + 12], e[i * 16 + 14])) spots.push({ x: e[i * 16 + 12], z: e[i * 16 + 14], r: 62 });
+    for (let i = 0; i < mesh.count; i++) if (near(e[i * 16 + 12], e[i * 16 + 14])) spots.push({ x: e[i * 16 + 12], z: e[i * 16 + 14], r: 36 });
   }
   const headOff = 24 + POLE_LINE - AVE_ARM * 0.9, ax = Math.round(px / 210) * 210, az = Math.round(pz / 210) * 210;
   for (let k = -3; k <= 3; k++) {
     const gx = ax + k * 210, gz = az + k * 210;
-    for (const q of furnitureAlong(gx, pz - 700, pz + 700, 'x').poles) for (const sd of [-1, 1]) spots.push({ x: gx + sd * headOff, z: q, r: 62 });
-    for (const q of furnitureAlong(gz, px - 700, px + 700, 'z').poles) for (const sd of [-1, 1]) spots.push({ x: q, z: gz + sd * headOff, r: 62 });
+    for (const q of furnitureAlong(gx, pz - 700, pz + 700, 'x').poles) for (const sd of [-1, 1]) spots.push({ x: gx + sd * headOff, z: q, r: 36 });
+    for (const q of furnitureAlong(gz, px - 700, px + 700, 'z').poles) for (const sd of [-1, 1]) spots.push({ x: q, z: gz + sd * headOff, r: 36 });
   }
   setLamps(spots, n, px, pz);
 }

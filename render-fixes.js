@@ -1,3 +1,4 @@
+import { lampUniforms } from './night-lamps.js';
 // This Is Lagos - RENDER FIXES: why road paint, sign posts and sign boards used to blink while the camera moved, and what stops it.
 //
 // 1. Thin things alias.  A yellow line 0.22 units wide is less than one screen pixel wide beyond ~250 units, so as the camera moves the
@@ -21,6 +22,7 @@ const MIN_PX = 1.6;
 // extX / extZ = the width of the un-scaled geometry along x / z (1 for a unit box, 2 * radius for a cylinder).
 export function keepVisible(material, { extX = 1, extZ = 1, key = '' } = {}) {
   material.onBeforeCompile = sh => {
+    lampUniforms(sh);   // road lines go dark away from the lamps
     sh.uniforms.uPixK = PIXEL_K;
     sh.vertexShader = 'uniform float uPixK;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
@@ -43,6 +45,7 @@ export function keepVisible(material, { extX = 1, extZ = 1, key = '' } = {}) {
 // The vertex slides sideways just enough to keep the line MIN_PX pixels wide.  Vertices with aLat = 0 (arrows, zebra...) do not move.
 export function keepVisibleLat(material) {
   material.onBeforeCompile = sh => {
+    lampUniforms(sh);   // road lines go dark away from the lamps
     sh.uniforms.uPixK = PIXEL_K;
     sh.vertexShader = 'uniform float uPixK;\nattribute vec3 aLat;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
   {
