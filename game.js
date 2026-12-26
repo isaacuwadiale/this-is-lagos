@@ -3353,7 +3353,7 @@ function warmCarShaders(car) {
     carShadersWarm = true;
     const u = car.root.userData;
     try {
-      u.setOccupant(true, false);
+      u.setOccupant(true, false, true);
       if (renderer.compileAsync) renderer.compileAsync(scene, camera).catch(() => {}); else renderer.compile(scene, camera);
       u.setOccupant(false, false);
     } catch (_) { try { u.setOccupant(false, false); } catch (__) {} }
@@ -3737,6 +3737,20 @@ function applyCamAdjust() {
 }
 camera.rotation.order = 'YXZ';
 const CAM_MIN_ABOVE_GROUND = 0.6;   // lowest the camera may go above the ground the player stands on
+// Third-person view: the camera is never allowed inside (or right against) a car, or that side of the car would be cut away.
+const CAR_CAM_GAP = 2.5, CAR_CAM_NEAR = 1.5;
+function keepCameraOutOfCars(focusY) {
+  const c = camera.position, V = VEHICLE_SCALE, halfW = GLE_DIMENSIONS.width / 2 * V + CAR_CAM_GAP, halfL = GLE_DIMENSIONS.length / 2 * V + CAR_CAM_GAP;
+  let lift = -Infinity, close = false;
+  forEachSolidCar(c.x, c.z, 40, null, v => {
+    const p = v.root.position, ry = v.root.rotation.y, dx = c.x - p.x, dz = c.z - p.z, top = p.y + GLE_DIMENSIONS.height * V + CAR_CAM_GAP;
+    const side = Math.abs(dx * Math.cos(ry) - dz * Math.sin(ry)) - halfW, along = Math.abs(dx * Math.sin(ry) + dz * Math.cos(ry)) - halfL;
+    if (side < 8 && along < 8 && c.y < top + 8) close = true;
+    if (side < 0 && along < 0 && c.y < top && c.y > p.y - 4) lift = Math.max(lift, top);
+  });
+  if (lift > -Infinity) { c.y = lift; camera.lookAt(player.position.x, player.position.y + focusY, player.position.z); }
+  if (close && camera.near > CAR_CAM_NEAR) { camera.near = CAR_CAM_NEAR; camera.updateProjectionMatrix(); }
+}
 function updateCamera() {
   if (!!activeVehicle !== carUiOn) syncCarUi();
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
@@ -3782,6 +3796,7 @@ function updateCamera() {
   }
   applyCamAdjust();
   if (camera.position.y < py + CAM_MIN_ABOVE_GROUND) camera.position.y = py + CAM_MIN_ABOVE_GROUND;   // v61: also after any manual camera adjustment
+  if (cameraMode === 0) keepCameraOutOfCars(activeVehicle ? 1.6 * VEHICLE_SCALE : 1.18);
 }
 
 const SKY_NIGHT = new THREE.Color(0x101d37), SKY_DAY = new THREE.Color(0x9fc9d4), SKY_DUSK = new THREE.Color(0x25324c);
@@ -5627,7 +5642,7 @@ function animate() {
       }
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
-    activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
+    activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1, cameraMode === 1 || cameraMode === 3);   // cabin + driver appear; body opens only for the views inside the car
     activeVehicle.root.userData.setPedals?.(!braking && throttle > 0 && vehicleSpeed > -1 || (throttle < 0 && vehicleSpeed < 1 && !braking) ? 1 : 0, braking ? 1 : 0);   // accelerator / brake pedals move with the keys
     activeVehicle.root.userData.setTopSpeed?.(P.topKmh);   // speedometer scale = this car's top speed
     activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
