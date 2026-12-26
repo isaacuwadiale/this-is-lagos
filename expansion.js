@@ -77,6 +77,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     const m = new THREE.InstancedMesh(geo, material, recs.length);
     for (let i = 0; i < recs.length; i++) {
       const r = recs[i]; _p.set(r.x, r.y, r.z); _q.setFromAxisAngle(AY, r.ry || 0); _s.set(r.sx ?? 1, r.sy ?? 1, r.sz ?? 1);
+      if (r.rz) _q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), r.rz));
       m.setMatrixAt(i, _m.compose(_p, _q, _s)); if (colored) m.setColorAt(i, _c.setRGB(r.r ?? 1, r.g ?? 1, r.b ?? 1));
     }
     m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; group.add(m); return m;

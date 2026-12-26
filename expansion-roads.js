@@ -256,7 +256,9 @@ function junctionPaint(P, j) {
         const lamp = (o, dirx, dirz, arms) => {
           const x = s.ax + s.dx * a + nx * o, z = s.az + s.dz * a + nz * o;
           if (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 2.5, s.line)) return;
-          inst.pole.push({ x, y: 0, z, sx: 0.9, sy: 31.5, sz: 0.9 });
+          inst.pole.push({ x, y: 0, z, sx: 0.9, sy: 37.8, sz: 0.9 });
+          // top arm(s): one-sided poles reach the road centre, a median pole reaches the middle of each direction
+          for (const [ux, uz] of arms) { const L = o ? Math.abs(o) : info.hw / 2, ry = Math.atan2(-uz, ux); inst.arm.push({ x: x + ux * L / 2, y: 37.2, z: z + uz * L / 2, ry, sx: L, sy: 0.55, sz: 0.55 }); inst.head.push({ x: x + ux * L, y: 36.7 + (o ? info.hw : info.hw / 2) / 1000, z: z + uz * L, ry, rz: 0.17, sx: 6.4, sy: 1.4, sz: 3.2 }); }
           for (const [ux, uz, L] of arms) { const ry = Math.atan2(-uz, ux); inst.arm.push({ x: x + ux * L / 2, y: 30.9, z: z + uz * L / 2, ry, sx: L, sy: 0.55, sz: 0.55 }); inst.head.push({ x: x + ux * (L - 1), y: 30.4, z: z + uz * (L - 1), ry, sx: 3.2, sy: 0.7, sz: 1.6 }); }
           colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 });
         };

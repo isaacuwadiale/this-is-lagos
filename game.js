@@ -388,9 +388,11 @@ if ('colorSpace' in busLaneTexture) busLaneTexture.colorSpace = THREE.SRGBColorS
 // Same kind of material as the lane lines (flat white, same polygon offset); alphaTest instead of blending = it behaves like painted road.
 const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 keepVisible(poleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
-const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT / 2, 0);
+const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT * 1.2, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT * 0.6, 0);   // 20% taller, for the top arm
 const armGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 6); armGeo.rotateZ(-Math.PI / 2); armGeo.translate(0.5, STREETLIGHT_HEIGHT - 0.7, 0);
 const headGeo = new THREE.BoxGeometry(2.6, 0.42, 1.0); headGeo.translate(0, STREETLIGHT_HEIGHT - 0.5, 0);
+const topArmGeo = armGeo.clone().translate(0, STREETLIGHT_HEIGHT * 0.2, 0);                       // second, longer arm over the lanes
+const topHeadGeo = new THREE.BoxGeometry(5.2, 0.84, 2.0).rotateZ(0.17).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.5, 0);
 const slPoolMat = new THREE.MeshBasicMaterial({
   map: radialCanvasTex({ r0: 0, s: [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']] }),
   color: 0xffc46e, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -1884,7 +1886,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
   // v57: the old avenues end flush at the old gate (+-5180); from there the feeder roads (expansion.js) run on to the ring, so nothing of an avenue crosses the ring road
   const OLD_END = 5180, zLo = Math.max(zMin, -OLD_END), zHi = Math.min(zMax, OLD_END), xLo = Math.max(xMin, -OLD_END), xHi = Math.min(xMax, OLD_END);
-  const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [], roadArrows = [];
+  const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], topArms = [], topHeads = [], pools = [], roadArrows = [];
   const tlMast = [], tlLamp = [], tlHeadMeta = [], tlTurn = [], tlTurnMeta = [], tlTurnBody = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
   const ZW = WALK_W, ZEBRA_T = 0.15 * 3 * 2;   // zebra: stripes run along the drive direction, ZW long (= red walkway width), 6x the lane-line thickness (3x, then doubled)
@@ -1935,6 +1937,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const hx = px + toRoad * armLen * 0.9;
       poles.push({ x: px, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(px, q);
       arms.push({ x: px, y: 0, z: q, ry: rot, sx: armLen, sy: 1, sz: 1 });
+      const reach = half + POLE_LINE - (stripG(gx) + AVE_HALF / 2);   // out to the middle of this direction's lanes
+      topArms.push({ x: px, y: 0, z: q, ry: rot, sx: reach, sy: 1, sz: 1 }); topHeads.push({ x: px + toRoad * reach, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
       heads.push({ x: hx, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: hx, y: 0.1, z: q, sx: 120, sy: 1, sz: 120 });
     }
@@ -2003,6 +2007,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const hz = pz + toRoad * armLen * 0.9;
       poles.push({ x: q, y: 0, z: pz, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(q, pz);
       arms.push({ x: q, y: 0, z: pz, ry: rot, sx: armLen, sy: 1, sz: 1 });
+      const reach = half + POLE_LINE - (stripG(gz) + AVE_HALF / 2);
+      topArms.push({ x: q, y: 0, z: pz, ry: rot, sx: reach, sy: 1, sz: 1 }); topHeads.push({ x: q, y: 0, z: pz + toRoad * reach, ry: rot, sx: 1, sy: 1, sz: 1 });
       heads.push({ x: q, y: 0, z: hz, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: q, y: 0.1, z: hz, sx: 120, sy: 1, sz: 120 });
     }
@@ -2157,6 +2163,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(poles, poleGeo, poleMat, group);
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
+  batch(topArms, topArmGeo, poleMat, group);
+  batch(topHeads, topHeadGeo, lampGlow, group);
   batch(tlMast, tlMastGeo, tlMastMat, group);
   { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; lm.userData.tramCrs = new Set(tlHeadMeta.map(m => m[3]).filter(Boolean)); tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
   batch(tlTurnBody, UNIT_BOX, tlMastMat, group);
@@ -3827,13 +3835,18 @@ function updateNightSpots(n) {
   for (const mesh of EXP.lampHeads || []) {
     if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
     const e = mesh.instanceMatrix.array;
-    for (let i = 0; i < mesh.count; i++) if (near(e[i * 16 + 12], e[i * 16 + 14])) spots.push({ x: e[i * 16 + 12], z: e[i * 16 + 14], r: 36 });
+    for (let i = 0; i < mesh.count; i++) {
+      const x = e[i * 16 + 12], y = e[i * 16 + 13], z = e[i * 16 + 14], l = Math.hypot(e[i * 16], e[i * 16 + 2]) || 1;
+      if (!near(x, z)) continue;
+      const w = Math.round((y - 36.7) * 1000);   // only a top head's height encodes a road width
+      spots.push(w >= 6 && w <= 80 ? { x, z, ux: e[i * 16] / l, uz: e[i * 16 + 2] / l, w, len: 60 } : { x, z, r: 36 });   // a top head's height carries its road width
+    }
   }
   const headOff = 24 + POLE_LINE - AVE_ARM * 0.9, ax = Math.round(px / 210) * 210, az = Math.round(pz / 210) * 210;
   for (let k = -3; k <= 3; k++) {
     const gx = ax + k * 210, gz = az + k * 210;
-    for (const q of furnitureAlong(gx, pz - 700, pz + 700, 'x').poles) for (const sd of [-1, 1]) spots.push({ x: gx + sd * headOff, z: q, r: 36 });
-    for (const q of furnitureAlong(gz, px - 700, px + 700, 'z').poles) for (const sd of [-1, 1]) spots.push({ x: q, z: gz + sd * headOff, r: 36 });
+    for (const q of furnitureAlong(gx, pz - 700, pz + 700, 'x').poles) for (const sd of [-1, 1]) spots.push({ x: gx + sd * headOff, z: q, r: 36 }, { x: gx + sd * (stripG(gx) + AVE_HALF / 2), z: q, ux: 1, uz: 0, w: AVE_HALF / 2, len: 60 });
+    for (const q of furnitureAlong(gz, px - 700, px + 700, 'z').poles) for (const sd of [-1, 1]) spots.push({ x: q, z: gz + sd * headOff, r: 36 }, { x: q, z: gz + sd * (stripG(gz) + AVE_HALF / 2), ux: 0, uz: 1, w: AVE_HALF / 2, len: 60 });
   }
   setLamps(spots, n, px, pz);
 }
