@@ -1,10 +1,14 @@
 // Fixed street and door lamps light whatever is within their reach, in its own colour. A top-down light map is
 // painted once per refresh and read by every material, so any number of lamps costs the same (phones too).
 import * as THREE from 'three';
-const SIZE = 1024, AREA = 800, cv = document.createElement('canvas');
+// covers everything you can see (phone 600, computer 800 units each way) at the same sharpness as before (1.28 px per unit)
+const PHONE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
+const AREA = PHONE ? 1200 : 1600, SIZE = AREA * 1.28,
+  cv = document.createElement('canvas');
 cv.width = cv.height = SIZE;
 const g = cv.getContext('2d'), map = new THREE.CanvasTexture(cv);
-map.flipY = false; map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
+map.flipY = false; map.format = THREE.RedFormat;   // one channel: a quarter of the graphics memory
+ map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
 const U = { uLampMap: { value: map }, uLampBox: { value: new THREE.Vector3(0, 0, AREA) }, uLampNight: { value: 0 } };
 export function lampUniforms(sh) {   // hand the same live objects to each shader
   sh.uniforms.uLampMap = U.uLampMap; sh.uniforms.uLampBox = U.uLampBox; sh.uniforms.uLampNight = U.uLampNight;
@@ -24,10 +28,10 @@ varying vec3 vLampW; varying float vLampObj; uniform sampler2D uLampMap; uniform
 vec3 lampLight() {
   vec2 uv = (vLampW.xz - uLampBox.xy) / uLampBox.z;
   if (uLampNight <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
-  vec2 t = texture2D(uLampMap, uv).rg;
+  vec2 t = texture2D(uLampMap, uv).rr;
   if (vLampObj > 0.5) {   // soft average around the object: no patch edges on its body, true colour at most
     vec2 d = vec2(7.0 / uLampBox.z);
-    float a = (t.g + texture2D(uLampMap, uv + d).g + texture2D(uLampMap, uv - d).g + texture2D(uLampMap, uv + vec2(d.x, -d.y)).g + texture2D(uLampMap, uv - vec2(d.x, -d.y)).g) / 5.0;
+    float a = (t.g + texture2D(uLampMap, uv + d).r + texture2D(uLampMap, uv - d).r + texture2D(uLampMap, uv + vec2(d.x, -d.y)).r + texture2D(uLampMap, uv - vec2(d.x, -d.y)).r) / 5.0;
     return vec3(min(1.0, a * 3.0) * uLampNight / 1.3);
   }
   return vec3(1.0, 0.93, 0.82) * t.g * 4.2 * uLampNight * (1.0 - smoothstep(17.0, 22.0, vLampW.y));
@@ -47,26 +51,36 @@ const own = m => {
 };
 export const lampObject = root => root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); });
 export const lampPaint = m => { if (!m.defines || !('LAMP_BASIC' in m.defines)) { m.defines = { ...m.defines, LAMP_BASIC: '' }; m.needsUpdate = true; } };   // unlit road paint
-let last = '';
-/** spots: [{ x, z, ux, uz, w, l }] ; night 0..1 ; (px, pz) only picks which part of the city is painted */
+let last = '', job = null;
+/** spots: [{ x, z, ux, uz, w, l }] ; night 0..1 ; (px, pz) only picks which part of the city is painted. Call every frame with null to carry on painting. */
 export function setLamps(spots, night, px, pz) {
   U.uLampNight.value = night;
-  if (!spots) return;
-  const x0 = Math.round(px / 140) * 140 - AREA / 2, z0 = Math.round(pz / 140) * 140 - AREA / 2, k = SIZE / AREA;
-  const sig = x0 + ',' + z0 + ',' + spots.length;
-  if (sig === last) return;
-  last = sig;
+  if (spots) {
+    const x0 = Math.round(px / 140) * 140 - AREA / 2, z0 = Math.round(pz / 140) * 140 - AREA / 2;
+    const sig = x0 + ',' + z0 + ',' + spots.length;
+    if (sig !== last && !job) { last = sig; job = paint(spots, x0, z0); }
+  }
+  if (job && job.next().done) job = null;
+}
+// Painting thousands of lamps in one go made the game skip, so it is done about 3 ms per frame and shown when complete.
+let glow = null;
+function* paint(spots, x0, z0) {
+  const k = SIZE / AREA;
   g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
   g.globalCompositeOperation = 'lighten';
+  if (!glow) {   // one gradient serves every lamp
+    glow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    glow.addColorStop(0, 'rgb(85,0,0)'); glow.addColorStop(0.55, 'rgb(45,0,0)'); glow.addColorStop(1, '#000');
+  }
+  let t = performance.now();
   for (const q of spots) {   // one spot for one bulb: a soft-edged patch straight under it
+    if (performance.now() - t > 3) { yield; t = performance.now(); }
     g.save(); g.translate((q.x - x0) * k, (q.z - z0) * k); g.rotate(Math.atan2(q.uz, q.ux));
     g.save(); g.scale(Math.max(q.w, 2.5) * 3 * k, Math.max(q.l, 2.5) * 4 * k);   // weak, short glow around the spot
-    const h = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    h.addColorStop(0, 'rgb(0,85,0)'); h.addColorStop(0.55, 'rgb(0,45,0)'); h.addColorStop(1, '#000');
-    g.fillStyle = h; g.fillRect(-1, -1, 2, 2); g.restore();
-    if (q.round) { g.fillStyle = 'rgb(0,110,0)'; g.beginPath(); g.arc(0, 0, q.w * k + 1.5, 0, 7); g.fill(); g.fillStyle = '#0f0'; g.beginPath(); g.arc(0, 0, q.w * k, 0, 7); g.fill(); g.restore(); continue; }
-    g.fillStyle = 'rgb(0,110,0)'; g.fillRect(-q.w * k - 1, -q.l * k - 1, 2 * q.w * k + 2, 2 * q.l * k + 2);
-    g.fillStyle = '#0f0'; g.fillRect(-q.w * k, -q.l * k, 2 * q.w * k, 2 * q.l * k); g.restore();
+    g.fillStyle = glow; g.fillRect(-1, -1, 2, 2); g.restore();
+    if (q.round) { g.fillStyle = 'rgb(110,0,0)'; g.beginPath(); g.arc(0, 0, q.w * k + 1.5, 0, 7); g.fill(); g.fillStyle = '#f00'; g.beginPath(); g.arc(0, 0, q.w * k, 0, 7); g.fill(); g.restore(); continue; }
+    g.fillStyle = 'rgb(110,0,0)'; g.fillRect(-q.w * k - 1, -q.l * k - 1, 2 * q.w * k + 2, 2 * q.l * k + 2);
+    g.fillStyle = '#f00'; g.fillRect(-q.w * k, -q.l * k, 2 * q.w * k, 2 * q.l * k); g.restore();
   }
   U.uLampBox.value.set(x0, z0, AREA); map.needsUpdate = true;
 }

@@ -26,16 +26,23 @@ const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || 
 const DEBUG = /[?&]debug/.test(location.search);
 const NO_AVATAR = /[?&]noavatar/.test(location.search);   // diagnostic: skip the GLB character
 const CITY_HALF = 5250, CHUNK_SIZE = 300, WORLD_LIM = 15720;   // WORLD_LIM = edge of the expanded map (3x3 blocks of 10.5 km)
-const LOAD_RADIUS = IS_MOBILE ? 480 : 700;   // memory budget
-const UNLOAD_RADIUS = LOAD_RADIUS + (IS_MOBILE ? 150 : 300);
-const FOG_FAR = LOAD_RADIUS * 0.95;            // fog fully hides the edge of the loaded area (no pop-in)
+const LOAD_RADIUS = IS_MOBILE ? 600 : 800;   // built this far ahead
+const UNLOAD_RADIUS = LOAD_RADIUS + 150;
+const FOG_FAR = LOAD_RADIUS * 0.9;             // view ends inside the built area (no pop-in)
+// fog by true distance (not depth), so the sides of the screen end at the same distance as the middle. The distance is worked out per pixel:
+// working it out per corner wrongly fogged big ground slabs.
+{ const C = THREE.ShaderChunk;
+  C.fog_pars_vertex += '\nvarying vec3 vFogView;';
+  C.fog_vertex += '\nvFogView = mvPosition.xyz;';
+  C.fog_pars_fragment += '\nvarying vec3 vFogView;';
+  C.fog_fragment = C.fog_fragment.replace(/vFogDepth/g, 'length( vFogView )'); }
 const TREE_SHADE_DECALS = !IS_MOBILE;          // transparent decals cost fill-rate on phones
 
 const mount = document.querySelector('#game');
 const scene = new THREE.Scene();
 const SKY = new THREE.Color(0x9fc9d4);
 scene.background = SKY;
-scene.fog = new THREE.Fog(0x9fc9d4, FOG_FAR * 0.4, FOG_FAR);
+scene.fog = new THREE.Fog(0x9fc9d4, FOG_FAR * 0.85, FOG_FAR);   // clear view, thin fade at the far edge only
 
 const player = new THREE.Group();
 scene.add(player);
@@ -2407,11 +2414,12 @@ function distToChunk(cx, cz) {
   return Math.hypot(Math.max(x0 - px, 0, px - x0 - CHUNK_SIZE), Math.max(z0 - pz, 0, pz - z0 - CHUNK_SIZE));
 }
 const buildQueue = [];
-let lastPcx = Infinity, lastPcz = Infinity;
+let lastPcx = Infinity, lastPcz = Infinity;   // place of the last check, in 100-unit steps
 function updateStreamedChunks(force = false) {
+  const sx = Math.floor(player.position.x / 100), sz = Math.floor(player.position.z / 100);
+  if (!force && sx === lastPcx && sz === lastPcz) return;
+  lastPcx = sx; lastPcz = sz;
   const pcx = Math.floor(player.position.x / CHUNK_SIZE), pcz = Math.floor(player.position.z / CHUNK_SIZE);
-  if (!force && pcx === lastPcx && pcz === lastPcz) return;
-  lastPcx = pcx; lastPcz = pcz;
   buildQueue.length = 0;
   const range = Math.ceil(LOAD_RADIUS / CHUNK_SIZE);
   for (let dx = -range; dx <= range; dx++) for (let dz = -range; dz <= range; dz++) {
@@ -3182,7 +3190,7 @@ function renderDealerDisplays(catalogue) {
 }
 let stockOnShow = []; const stockedShops = new Set();
 function spawnNearDisplays() {
-  for (const shop of dealerShops) if (!stockedShops.has(shop) && Math.hypot(shop.x - player.position.x, shop.z - player.position.z) < 900) { stockedShops.add(shop); stockShop(shop); }
+  for (const shop of dealerShops) if (!stockedShops.has(shop) && Math.hypot(shop.x - player.position.x, shop.z - player.position.z) < LOAD_RADIUS) { stockedShops.add(shop); stockShop(shop); }
 }
 function stockShop(shop) {
   stockOnShow.slice(0, 12).forEach((v,i)=>{
@@ -3746,7 +3754,7 @@ function updateCamera() {
     camera.far = requiredFar; camera.near = wantNear;
     camera.updateProjectionMatrix();
   }
-  if (scene.fog) scene.fog.far = Math.max(FOG_FAR, cameraDistance + LOAD_RADIUS * 1.15);
+  if (scene.fog) { scene.fog.far = FOG_FAR + cameraDistance; scene.fog.near = scene.fog.far - FOG_FAR * 0.15; }
   const px = player.position.x, py = player.position.y, pz = player.position.z;
   if (cameraMode === 0) {
     const horizontal = Math.cos(lookPitch) * cameraDistance;
@@ -3825,7 +3833,7 @@ function updateNightSpots(n) {
   const px = player.position.x, pz = player.position.z;
   if (performance.now() - lampAt < 1500) { setLamps(null, n, px, pz); return; }
   lampAt = performance.now();
-  const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
+  const spots = [], near = (x, z, d = LOAD_RADIUS) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
   const head = (x, z, ux, uz, top) => spots.push({ x, z, ux, uz, w: top ? 8 : 4, l: top ? 3 : 1.6 });
   const specs = new Set();   // every building on screen
   scene.traverse(o => {   // old-city street lamps: exactly the heads that are on screen
@@ -3841,15 +3849,15 @@ function updateNightSpots(n) {
     for (let i = 0; i < mesh.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, e[k + 13] > 34); }
   }
   const live = EXP.loaded ? EXP.loaded() : [], rects = [], doors = [];
-  for (const b of specs) if (near(b.x, b.z, 380)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
-  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
+  for (const b of specs) if (near(b.x, b.z)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
+  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ)) rects.push(c);
   const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
   for (const b of specs) { const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
   for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
   for (const st of live) { doors.push(...(st.doors || [])); }
   const m = new THREE.Matrix4(); let count = 0;
   const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
-    if (count >= 5000 || !near(x, z, 330)) return;
+    if (count >= 5000 || !near(x, z)) return;
     const bx = x + dx * 2.1, bz = z + dz * 2.1, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
     m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m); bulbs[3].setMatrixAt(count, m);
     m.makeScale(1, y - 0.5, 1).setPosition(bx, gy + y, bz); bulbs[2].setMatrixAt(count++, m);
@@ -3865,7 +3873,7 @@ function updateNightSpots(n) {
     }
   }
   parkLamps(px, pz, spots, n);
-  forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
+  forEachSolidCar(px, pz, LOAD_RADIUS, activeVehicle, v => lampObject(v.root));
   if (activeVehicle) lampObject(activeVehicle.root);
   for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
   setLamps(spots, n, px, pz);
@@ -3899,23 +3907,28 @@ function parkProbe() {
   }
   parkSeen.set(key, y); parkQueue.pop();
 }
+function groundBuilt(x, z) {
+  const ch = loadedChunks.get(chunkKey(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)));
+  return !!ch && !taskQueue.some(t => t.entry === ch);
+}
 function parkLamps(px, pz, spots, night) {
   if (!park) {
     const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.userData.park = true; scene.add(m); return m; };
     const dark = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
-    park = [make(new THREE.CylinderGeometry(0.4, 0.75, 41, 8).translate(0, 20.5, 0), dark, 200),
-      make(new THREE.BoxGeometry(10, 0.45, 0.45).translate(0, 40.4, 0), dark, 400),
-      make(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 800)];
+    park = [make(new THREE.CylinderGeometry(0.4, 0.75, 41, 8).translate(0, 20.5, 0), dark, 400),
+      make(new THREE.BoxGeometry(10, 0.45, 0.45).translate(0, 40.4, 0), dark, 800),
+      make(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 1600)];
   }
   park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * night);
   const m = new THREE.Matrix4(), ci = Math.round(px / PARK_GAP), cj = Math.round(pz / PARK_GAP);
   let n = 0, a = 0, b = 0;
   parkQueue = [];
-  for (let i = ci - 5; i <= ci + 5; i++) for (let j = cj - 5; j <= cj + 5; j++) {
+  const reach = Math.ceil(LOAD_RADIUS / PARK_GAP);
+  for (let i = ci - reach; i <= ci + reach; i++) for (let j = cj - reach; j <= cj + reach; j++) {
     if (!parkKeep(i, j)) continue;
     const y = parkSeen.get(i + ',' + j);
-    if (y === undefined) { parkQueue.push({ i, j, k: 0, d: (i - ci) ** 2 + (j - cj) ** 2 }); continue; }   // ground not tested yet
-    if (!y || n >= 200) continue;
+    if (y === undefined) { if (groundBuilt(i * PARK_GAP, j * PARK_GAP)) parkQueue.push({ i, j, k: 0, d: (i - ci) ** 2 + (j - cj) ** 2 }); continue; }   // ground not tested yet (only tested once it is built)
+    if (!y || n >= 400) continue;
     m.makeTranslation(y.x, y.y, y.z); park[0].setMatrixAt(n++, m);
     park[1].setMatrixAt(a++, m); m.makeRotationY(Math.PI / 2).setPosition(y.x, y.y, y.z); park[1].setMatrixAt(a++, m);
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -5430,7 +5443,7 @@ if (DEBUG) {
   document.body.appendChild(dbgEl);
 }
 const clockEl = document.querySelector('#clock'), districtEl = document.querySelector('.stat-row b');
-let uiUpdateElapsed = 1, fpsSampleTime = 0, fpsFrames = 0, slowSamples = 0, fastSamples = 0;
+let uiUpdateElapsed = 1, fpsSampleTime = 0, fpsFrames = 0, fastSamples = 0;
 const clock = new THREE.Clock();
 const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); updatePixelK(camera, renderer); };   // also resizes the buffer
 
@@ -5445,9 +5458,8 @@ function animate() {
     const fps = fpsFrames / fpsSampleTime;
     if (dbgEl) dbgEl.textContent = `fps ${fps.toFixed(0)}  scale ${renderScale.toFixed(2)}\ncalls ${renderer.info.render.calls}  tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k\ngeometries ${renderer.info.memory.geometries}  textures ${renderer.info.memory.textures}\nchunks ${loadedChunks.size}  jobs ${taskQueue.length}\nJS heap ${performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : 'n/a'}\nv0.76  avatar: ${avatarInfo}`;
     fpsSampleTime = 0; fpsFrames = 0;
-    if (fps < 26) { slowSamples++; fastSamples = 0; } else if (fps > 45) { fastSamples++; slowSamples = 0; } else slowSamples = fastSamples = 0;
-    if (slowSamples >= 2 && renderScale > MIN_SCALE) { renderScale = Math.max(MIN_SCALE, renderScale - 0.1); applyResolution(); slowSamples = 0; }
-    else if (fastSamples >= 3 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
+    if (fps > 45) fastSamples++; else fastSamples = 0;   // picture sharpness is never lowered
+    if (fastSamples >= 3 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
   }
 
   worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)
