@@ -3808,7 +3808,7 @@ function darkness(ms = LT.nowMs()) {
 const NIGHT_BLACK = new THREE.Color(0x010103);
 let skyLight = null;
 // One bulb, one spot: light comes only from bulbs that are drawn (street heads, door bulbs, wall bulbs).
-let bulbs = null, lampAt = 0;
+let bulbs = null, lampAt = 0, lampJob = null;
 const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 function updateNightSpots(n) {
   if (!bulbs) {
@@ -3823,8 +3823,13 @@ function updateNightSpots(n) {
   bulbs[2].visible = n > 0.01;   // fixtures stay on the walls all day; they only shine at night
   bulbs[1].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * n);
   const px = player.position.x, pz = player.position.z;
-  if (performance.now() - lampAt < 1500) { setLamps(null, n, px, pz); return; }
+  setLamps(null, n, px, pz);
+  if (lampJob || performance.now() - lampAt < 1500) return;
   lampAt = performance.now();
+  lampJob = lampStages(n);   // run by stepLamps(), one stage per frame, so it never stalls a frame
+}
+function* lampStages(n) {
+  const px = player.position.x, pz = player.position.z;
   const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
   const head = (x, z, ux, uz, top) => spots.push({ x, z, ux, uz, w: top ? 8 : 4, l: top ? 3 : 1.6 });
   const specs = new Set();   // every building on screen
@@ -3840,14 +3845,16 @@ function updateNightSpots(n) {
     const e = mesh.instanceMatrix.array;
     for (let i = 0; i < mesh.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, e[k + 13] > 34); }
   }
-  const live = EXP.loaded ? EXP.loaded() : [], rects = [], doors = [];
+  yield;
+  const live = EXP.loaded ? [...EXP.loaded()] : [], rects = [], doors = [];
   for (const b of specs) if (near(b.x, b.z, 380)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
   for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
   const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
   for (const b of specs) { const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
   for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
   for (const st of live) { doors.push(...(st.doors || [])); }
-  const m = new THREE.Matrix4(); let count = 0;
+  yield;
+  const m = new THREE.Matrix4(); let count = 0;   // no yield while the bulbs are being rewritten
   const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
     if (count >= 5000 || !near(x, z, 330)) return;
     const bx = x + dx * 2.1, bz = z + dz * 2.1, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
@@ -3864,47 +3871,92 @@ function updateNightSpots(n) {
       bulb(x, z, dx, dz, 12.8);
     }
   }
-  parkLamps(px, pz, spots, n);
+  for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
+  yield;
   forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
   if (activeVehicle) lampObject(activeVehicle.root);
-  for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
-  setLamps(spots, n, px, pz);
+  yield;
+  for (const s of parkSpots) spots.push(s);
+  setLamps(spots, darkness(), px, pz);
+}
+function stepLamps() {
+  if (lampJob && lampJob.next().done) lampJob = null;
+  stepParkLamps();
 }
 // Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
 const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
-let park = null;
+const PARK_RANGE = LOAD_RADIUS - 10;   // as far out as ground is loaded, where the fog hides new poles
+let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0;
+// number = height of green ground, null = not green, undefined = no ground there (yet)
 function greenAt(x, z) {
   parkRay.set(new THREE.Vector3(x, 8, z), new THREE.Vector3(0, -1, 0)); parkRay.far = 12; parkRay.camera = camera;
   const h = parkRay.intersectObjects(scene.children, true).find(i => i.object.isMesh && i.face && shown(i.object) && !i.object.userData.park);
-  if (!h) return null;
+  if (!h) return undefined;
   const o = h.object, mt = [o.material].flat()[h.face.materialIndex || 0] || o.material, c = new THREE.Color().copy(mt.color || new THREE.Color(1, 1, 1));
   const vc = mt.vertexColors && o.geometry.attributes.color;
   if (vc) c.multiply(new THREE.Color().fromBufferAttribute(vc, h.face.a));
   return c.g > c.r * 1.15 && c.g > c.b * 1.1 ? h.point.y : null;
 }
-function parkLamps(px, pz, spots, night) {
-  if (!park) {
-    const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.userData.park = true; scene.add(m); return m; };
-    const dark = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
-    park = [make(new THREE.CylinderGeometry(0.4, 0.75, 41, 8).translate(0, 20.5, 0), dark, 200),
-      make(new THREE.BoxGeometry(10, 0.45, 0.45).translate(0, 40.4, 0), dark, 400),
-      make(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 800)];
+// true once every chunk around the point has finished building
+function parkGroundReady(x, z) {
+  for (const dx of [-26, 26]) for (const dz of [-26, 26]) {
+    const ch = loadedChunks.get(chunkKey(Math.floor((x + dx) / CHUNK_SIZE), Math.floor((z + dz) / CHUNK_SIZE)));
+    if (!ch || taskQueue.some(t => t.entry === ch)) return false;
   }
-  park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * night);
-  const m = new THREE.Matrix4(), ci = Math.round(px / PARK_GAP), cj = Math.round(pz / PARK_GAP);
-  let n = 0, a = 0, b = 0, budget = 12;
-  for (let i = ci - 5; i <= ci + 5; i++) for (let j = cj - 5; j <= cj + 5; j++) {
-    const x = i * PARK_GAP, z = j * PARK_GAP, key = i + ',' + j;
-    let y = parkSeen.get(key);
-    if (y === undefined) {
-      const nearRoad = Math.abs(x - Math.round(x / 210) * 210) < 90 || Math.abs(z - Math.round(z / 210) * 210) < 90 || onRoad(x, z, 60);
-      if (!nearRoad) { parkSeen.set(key, null); continue; }
-      if (budget-- <= 0) continue;
-      y = null;
-      for (const [ox, oz] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) { const h = greenAt(x + ox, z + oz); if (h !== null && !onRoad(x + ox, z + oz, 3) && [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([u, v]) => greenAt(x + ox + u, z + oz + v) !== null)) { y = { x: x + ox, y: h, z: z + oz }; break; } }
-      parkSeen.set(key, y);
+  return true;
+}
+// Tests one grid place. It pauses after every ray so the work can be spread over frames.
+function* parkTester(i, j) {
+  const x = i * PARK_GAP, z = j * PARK_GAP, key = i + ',' + j;
+  for (const [ox, oz] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) {
+    let ok = true, y = 0;
+    for (const [u, v] of [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]]) {
+      const h = greenAt(x + ox + u, z + oz + v);
+      yield;
+      if (h === undefined) return;   // ground not there: try again later
+      if (h === null || (!u && !v && onRoad(x + ox, z + oz, 3))) { ok = false; break; }
+      if (!u && !v) y = h;
     }
-    if (!y || n >= 200) continue;
+    if (ok) { parkSeen.set(key, { x: x + ox, y, z: z + oz }); return; }
+  }
+  parkSeen.set(key, null);
+}
+function parkNearRoad(x, z) {
+  return Math.abs(x - Math.round(x / 210) * 210) < 90 || Math.abs(z - Math.round(z / 210) * 210) < 90 || onRoad(x, z, 60);
+}
+// Where more than 4 lamps stand in one 3 x 3 block of places, only 2 in every 5 are kept (60 % fewer).
+// The choice depends only on the place, so a lamp that has appeared is never taken away again.
+function parkKeep(i, j) {
+  if ((((i + 2 * j) % 5) + 5) % 5 < 2) return true;
+  let found = 0, unknown = 0;
+  for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) {
+    const s = parkSeen.get(a + ',' + b);
+    if (s) found++; else if (s === undefined && parkNearRoad(a * PARK_GAP, b * PARK_GAP)) unknown++;
+  }
+  return found + unknown <= 4;
+}
+function refreshParkLamps(px, pz) {
+  if (!park) {
+    const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.userData.park = true; m.count = 0; scene.add(m); return m; };
+    const dark = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
+    park = [make(new THREE.CylinderGeometry(0.4, 0.75, 41, 8).translate(0, 20.5, 0), dark, 300),
+      make(new THREE.BoxGeometry(10, 0.45, 0.45).translate(0, 40.4, 0), dark, 600),
+      make(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 1200)];
+  }
+  park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * darkness());
+  const m = new THREE.Matrix4(), r = Math.ceil(PARK_RANGE / PARK_GAP), ci = Math.round(px / PARK_GAP), cj = Math.round(pz / PARK_GAP);
+  let n = 0, a = 0, b = 0;
+  const todo = [], spots = [];
+  for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) {
+    const x = i * PARK_GAP, z = j * PARK_GAP, d = Math.hypot(x - px, z - pz), key = i + ',' + j;
+    if (d > PARK_RANGE) continue;
+    const y = parkSeen.get(key);
+    if (y === undefined) {
+      if (!parkNearRoad(x, z)) parkSeen.set(key, null);
+      else if (parkGroundReady(x, z)) todo.push({ i, j, d });
+      continue;
+    }
+    if (!y || n >= 300 || !parkKeep(i, j)) continue;
     m.makeTranslation(y.x, y.y, y.z); park[0].setMatrixAt(n++, m);
     park[1].setMatrixAt(a++, m); m.makeRotationY(Math.PI / 2).setPosition(y.x, y.y, y.z); park[1].setMatrixAt(a++, m);
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -3914,7 +3966,26 @@ function parkLamps(px, pz, spots, night) {
   }
   park[0].count = n; park[1].count = a; park[2].count = b;
   for (const q of park) q.instanceMatrix.needsUpdate = true;
-  if (parkSeen.size > 4000) parkSeen.clear();
+  parkSpots = spots;
+  parkQueue = todo.sort((p, q) => q.d - p.d);   // nearest is taken first (from the end)
+  if (parkSeen.size > 4000) for (const key of parkSeen.keys()) {   // forget only far places
+    const [i, j] = key.split(',');
+    if (Math.hypot(i * PARK_GAP - px, j * PARK_GAP - pz) > PARK_RANGE * 3) parkSeen.delete(key);
+  }
+}
+function stepParkLamps() {   // every frame: a few milliseconds of ground checks at most
+  const now = performance.now();
+  if (now - parkAt > 500) { parkAt = now; refreshParkLamps(player.position.x, player.position.z); }
+  const budget = now < 20000 ? 6 : 2;   // a bit more while the city is first loading
+  do {
+    if (!parkTest) {
+      const c = parkQueue.pop();
+      if (!c) return;
+      if (parkSeen.has(c.i + ',' + c.j)) continue;
+      parkTest = parkTester(c.i, c.j);
+    }
+    if (parkTest.next().done) parkTest = null;
+  } while (performance.now() - now < budget);
 }
 function setDay() {
   const ms = LT.nowMs(), n = darkness(ms), day = 1 - n, elev = LT.sunElevation(ms);
@@ -5424,6 +5495,7 @@ const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); u
 
 function animate() {
   requestAnimationFrame(animate);
+  stepLamps();
   if (document.hidden) return;
   tilFrameT = LT.nowSec();   // one shared instant per frame: buses, riders and the camera all use it
   const rawDt = clock.getDelta(), frameDt = Math.min(rawDt, 0.25), uiDt = Math.min(rawDt, 0.1);
