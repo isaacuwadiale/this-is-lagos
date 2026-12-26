@@ -144,23 +144,23 @@ export function makeGLECoupe(color = 0x234f83) {
   }
 
   // ---- front: Mercedes grille with star, LED headlight strips, intakes ----
-  root.add(box(0.86, 0.22, 0.04, black, 0, 0.56, 2.42));              // lower intake
-  root.add(box(0.80, 0.20, 0.05, black, 0, 0.80, 2.40));               // main grille
-  for (let i = -3; i <= 3; i++) root.add(box(0.012, 0.18, 0.055, chrome, i * 0.11, 0.80, 2.405)); // grille bars
-  const starRing = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 8, 28), chrome); starRing.position.set(0, 0.80, 2.43); root.add(starRing);
-  for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + k * (Math.PI * 2 / 3); const r = box(0.014, 0.075, 0.01, chrome, Math.cos(a) * 0.037, 0.80 + Math.sin(a) * 0.037, 2.44); r.rotation.z = a - Math.PI / 2; root.add(r); }
+  root.add(box(0.86, 0.22, 0.10, black, 0, 0.56, 2.44));              // lower intake
+  root.add(box(0.80, 0.20, 0.22, black, 0, 0.80, 2.385));               // main grille
+  for (let i = -3; i <= 3; i++) root.add(box(0.012, 0.18, 0.02, chrome, i * 0.11, 0.80, 2.50)); // grille bars
+  const starRing = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 8, 28), chrome); starRing.position.set(0, 0.80, 2.52); root.add(starRing);
+  for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + k * (Math.PI * 2 / 3); const r = box(0.014, 0.075, 0.01, chrome, Math.cos(a) * 0.037, 0.80 + Math.sin(a) * 0.037, 2.53); r.rotation.z = a - Math.PI / 2; root.add(r); }
   for (const sg of [-1, 1]) {
-    const hl = box(0.52, 0.10, 0.06, black, sg * 0.66, 0.84, 2.36); hl.rotation.y = sg * -0.18; root.add(hl);
-    const led = box(0.46, 0.035, 0.07, headMat, sg * 0.66, 0.855, 2.365); led.rotation.y = sg * -0.18; root.add(led);
-    root.add(box(0.2, 0.16, 0.05, black, sg * 0.72, 0.56, 2.43));      // corner intake
+    root.add(box(0.36, 0.10, 0.22, black, sg * 0.62, 0.84, 2.385));
+    root.add(box(0.32, 0.035, 0.03, headMat, sg * 0.62, 0.855, 2.505));
+    root.add(box(0.2, 0.16, 0.10, black, sg * 0.62, 0.56, 2.44));      // corner intake
   }
 
   // ---- rear: full-width LED light bar, exhaust tips, number plate ----
-  root.add(box(1.10, 0.05, 0.05, tailMat, 0, 0.95, -2.455));
-  for (const sg of [-1, 1]) { const t = box(0.40, 0.18, 0.08, tailMat, sg * 0.66, 0.93, -2.44); t.rotation.y = sg * 0.12; root.add(t); }
+  root.add(box(1.10, 0.05, 0.08, tailMat, 0, 0.93, -2.465));   // joining light bar
+  for (const sg of [-1, 1]) { root.add(box(0.40, 0.18, 0.14, tailMat, sg * 0.66, 0.93, -2.455)); }
   root.add(box(0.52, 0.12, 0.02, new THREE.MeshStandardMaterial({ color: 0xe9edf0 }), 0, 0.72, -2.485));
-  for (const sg of [-1, 1]) root.add(box(0.14, 0.07, 0.05, reverseMat, sg * 0.98, 0.62, -2.40));   // reverse lamps
-  root.add(box(1.3, 0.12, 0.06, black, 0, 0.46, -2.44));               // rear diffuser
+  for (const sg of [-1, 1]) root.add(box(0.14, 0.07, 0.08, reverseMat, sg * 0.66, 0.62, -2.465));   // reverse lamps
+  root.add(box(1.3, 0.12, 0.08, black, 0, 0.46, -2.455));               // rear diffuser
   for (const sg of [-1, 1]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), chrome); e.rotation.x = Math.PI / 2; e.position.set(sg * 0.55, 0.43, -2.50); root.add(e); }
 
   // ---- mirrors ----
@@ -187,7 +187,7 @@ export function makeGLECoupe(color = 0x234f83) {
   root.userData.wheels = wheels;
 
   // lamp control: head (headlights + tail position lights), brake, reverse
-  const lampRig = makeLampRig(root, { headX: 0.66, headY: 0.86, headZ: 2.40, tailX: 0.66, tailY: 0.93, tailZ: -2.46, revX: 0.98, revY: 0.62, sigX: 0.80, sigFY: 0.72, sigFZ: 2.42, sigRY: 0.80, sigRZ: -2.46 });
+  const lampRig = makeLampRig(root, { headX: 0.62, headY: 0.86, headZ: 2.47, tailX: 0.66, tailY: 0.93, tailZ: -2.46, revX: 0.66, revY: 0.62, sigX: 0.80, sigFY: 0.72, sigFZ: 2.42, sigRY: 0.80, sigRZ: -2.46 });
   root.userData.setLights = (o = {}) => {
     const { head = false, brake = false, reverse = false } = o;
     headMat.color.setHex(head ? 0xffffff : 0x9aa6ad);
