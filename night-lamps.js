@@ -40,7 +40,7 @@ gl_FragColor.rgb *= min(vec3(1.0), vec3(1.0 - 0.92 * uLampNight) + lampLight());
 // vehicles get their own copy of each paint material, so nothing shared with roads or walls changes. Colour objects stay shared.
 const copies = new WeakMap(), isCopy = new WeakSet();
 const own = m => {
-  if (!m || isCopy.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial) || (m.emissive && m.emissive.getHex())) return m;
+  if (!m || isCopy.has(m) || (m.defines && 'LAMP_OBJECT' in m.defines) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial) || (m.emissive && m.emissive.getHex())) return m;
   let c = copies.get(m);
   if (!c) { c = m.clone(); c.color = m.color; c.defines = { ...m.defines, LAMP_OBJECT: '' }; copies.set(m, c); isCopy.add(c); }
   return c;

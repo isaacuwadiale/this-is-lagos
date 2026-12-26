@@ -106,6 +106,8 @@ export function makeGLECoupe(color = 0x234f83) {
   const root = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.55 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x0c1218, roughness: 0.05, metalness: 0.7 });
+  // setOccupant changes these two materials (see-through glass, body cut open), so the night lamps must not swap them for copies
+  for (const m of [paint, glass]) m.defines = { ...m.defines, LAMP_OBJECT: '' };
   const black = new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.7, metalness: 0.2 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd7dade, roughness: 0.18, metalness: 0.95 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xbfc4ca, roughness: 0.25, metalness: 0.9 });
