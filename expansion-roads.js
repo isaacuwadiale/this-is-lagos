@@ -61,6 +61,30 @@ export function shelterStops(s) {   // where the shelter pairs of a road segment
     }
     return stops;
 }
+// ---------------------------------------------------------------- junction lamps
+// One tall lamp (50 % taller, head twice as big) wherever roads meet. It stands off the carriageway, as close to the centre as it can, and faces it.
+const JUNC_H = 37.8 * 1.5;
+export function junctionLamp(st, x, z, arms) {
+  if (arms.length < 2 || (arms.length === 2 && arms[0].dx * arms[1].dx + arms[0].dz * arms[1].dz < -0.94)) return;   // a road simply carrying on is not a junction
+  const angles = arms.map(a => Math.atan2(a.dz, a.dx)).sort((a, b) => a - b);
+  let best = null;
+  angles.forEach((a, i) => {   // look outward between each pair of neighbouring roads
+    const next = i + 1 < angles.length ? angles[i + 1] : angles[0] + 2 * Math.PI, mid = (a + next) / 2, ux = Math.cos(mid), uz = Math.sin(mid);
+    for (let d = 8; d <= 180 && (!best || d < best.d); d += 3) {
+      const px = x + ux * d, pz = z + uz * d;
+      if (D.onRoad(px, pz, 4) || D.tramDist(px, pz) < D.TRAM.HALF + 6) continue;
+      if (D.SPANS.some(sp => { const q = D.spanLocal(sp, px, pz); return q.s >= 0 && q.s <= sp.len && Math.abs(q.o) < sp.hwid + 6; })) continue;   // not under or through a deck
+      best = { d, ux, uz }; break;
+    }
+  });
+  if (!best) return;
+  const px = x + best.ux * best.d, pz = z + best.uz * best.d, L = Math.min(26, best.d * 0.6), ux = -best.ux, uz = -best.uz, ry = Math.atan2(-uz, ux);
+  st.inst.lampPole.push({ x: px, y: 0, z: pz, sx: 1.4, sy: JUNC_H, sz: 1.4 });
+  st.inst.lampArm.push({ x: px, y: JUNC_H - 0.6, z: pz, ry, sx: L, sy: 1.3, sz: 1.3 });
+  st.inst.junctionHead.push({ x: px + ux * L, y: JUNC_H - 1.1, z: pz + uz * L, ry, rz: 0.12, sx: 10.8, sy: 2.2, sz: 4.8,
+    tx: x, tz: z, tr: Math.max(42, Math.min(90, Math.max(...arms.map(a => a.hw)) * 1.7)) });   // where its light falls
+  st.colliders.push({ minX: px - 0.9, maxX: px + 0.9, minZ: pz - 0.9, maxZ: pz + 0.9 });
+}
 export function buildRoads(st, net) {
   const { A, P, S, inst, colliders } = st;
   const sigHash = (a, b) => D.hash(a, b, 99);
@@ -338,6 +362,7 @@ function lampAssembly(inst, x, y, z, arms) {
       const Pk = [j.x + a.dx * f.s - a.dz * a.hw, j.z + a.dz * f.s + a.dx * a.hw], Ka = [j.x - a.dz * a.hw, j.z + a.dx * a.hw], Kb = [j.x + b.dz * b.hw, j.z - b.dx * b.hw];
       A.quad([Pk[0], Y0, Pk[1]], [Ka[0], Y0, Ka[1]], [j.x, Y0, j.z], [Kb[0], Y0, Kb[1]], [0, 1, 0], ASPH);
     }
+    junctionLamp(st, j.x, j.z, j.arms);
     if (j.arms.length >= 3) signals(st, j, maxHW);
     if (j.arms.length >= 3 && j.corners.length) nameBoards(st, j);
   }

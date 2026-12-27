@@ -6,7 +6,7 @@ import * as D from './expansion-data.js';
 import * as U from './underpass.js';   // roads sunk under flyovers so that buses fit
 import { keepVisible, keepVisibleLat, mipmapped } from './render-fixes.js';   // anti-flicker (thin paint / poles / sign textures)
 import { MB, rgb, tint, makeFacadeTextures, makeWaterTexture, makeSignAtlas, signCellGeo, SIGN_CELLS, nameTexture, boxBase, makeTreeGeos, FACADE_COUNT } from './expansion-gfx.js';
-import { buildRoads, signals as ringSignals, ASPH, WHITE, YEL } from './expansion-roads.js';
+import { buildRoads, junctionLamp, signals as ringSignals, ASPH, WHITE, YEL } from './expansion-roads.js';
 import { emitLot } from './expansion-lots.js';
 import { buildTram, createTrains, drawTramMap, stationName, crossingActive, XC } from './expansion-tram.js';
 import { obbVsAabb, circleVsAabb } from './collision.js';
@@ -261,6 +261,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       for (const [dx, dz, ok] of ra) if (ok) zebra(j, { dx, dz }, j.ringClear, HALF);
       // ---- traffic lights: a gantry on every approach, same controller / phases as the new-city junctions
       ringSignals(st, { x: j.x, z: j.z, arms: ringArms(j) }, Math.max(HALF, j.hw));
+      junctionLamp(st, j.x, j.z, ringArms(j));
     }
     // Join the four corners so the collector is a continuous loop.
     if ((cx === -18 || cx === 17) && (cz === -18 || cz === 17)) {
@@ -284,7 +285,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     const group = entry.group, k = key(cx, cz);
     const st = { cx, cz, A: new MB(), P: new MB(), S: new MB(), G: new MB(), W: new MB(), F: Array.from({ length: FACADE_COUNT }, () => new MB()),
       colliders: [], sig: [], xs: [], boards: [], poleRecs: [],
-      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], lampPole: [], lampArm: [], head: [], beam: [], wire: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], flower: [[], [], [], [], [], []], bloom: [[], [], [], []], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
+      GL: new MB(), inst: { palmOld0: [], palmOld1: [], busPole: [], busDisc: [], busFace: [], busMark: [], pole: [], arm: [], lampPole: [], lampArm: [], head: [], junctionHead: [], beam: [], wire: [], hanger: [], sigHead: [], sigLamp: [], tree: [], palm: [], bush: [], flower: [[], [], [], [], [], []], bloom: [[], [], [], []], sign: Object.fromEntries(Object.values(SIGN_CELLS).map(c => [c, []])) } };
     st.inst.pole = st.poleRecs;
     entry.exp = st; states.set(k, st); collGrid.set(k, st.colliders);
     let net = null;
@@ -510,7 +511,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     add(st.GL, glassMat); add(st.A, roadMat); add(st.P, paintMat); add(st.S, solidMat); add(st.G, patchMat); add(st.W, waterMat);
     st.F.forEach((mb, i) => add(mb, facadeMats[i]));
     const I = st.inst;
-    inst(BOXB, poleMat, I.pole, group); inst(BOXB, lampPoleMat, I.lampPole, group); inst(lampArmGeo, lampPoleMat, I.lampArm, group); inst(BOXB, poleMat, I.arm, group); { const hm = inst(lampHeadGeo, lampHeadMat, I.head, group); if (hm) (EXP.lampHeads ||= new Set()).add(hm); } inst(BOXB, poleMat, I.beam, group); inst(BOXB, wireMat, I.wire, group); inst(BOXB, headBodyMat, I.hanger, group);
+    inst(BOXB, poleMat, I.pole, group); inst(BOXB, lampPoleMat, I.lampPole, group); inst(lampArmGeo, lampPoleMat, I.lampArm, group); inst(BOXB, poleMat, I.arm, group); { const hm = inst(lampHeadGeo, lampHeadMat, I.head, group); if (hm) (EXP.lampHeads ||= new Set()).add(hm); } inst(BOXB, poleMat, I.beam, group); { const jm = inst(lampHeadGeo, lampHeadMat, I.junctionHead, group); if (jm) { jm.userData.targets = I.junctionHead; (EXP.lampHeads ||= new Set()).add(jm); } } inst(BOXB, wireMat, I.wire, group); inst(BOXB, headBodyMat, I.hanger, group);
     inst(BOXB, headBodyMat, I.sigHead, group);
     for (let i = 0; i < I.sigLamp.length; i++) { const r = I.sigLamp[i], q = r.q; if (r.fixed) continue; if (r.grp === -1) { const c = q === 2 ? GRN_ON : q === 0 ? RED_OFF : YEL_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } else { const c = q === 0 ? RED_ON : q === 1 ? YEL_OFF : GRN_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } }
     st.lampMesh = inst(lampDiscGeo, lampMat, I.sigLamp, group, true);

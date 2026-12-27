@@ -62,7 +62,7 @@ export function setLamps(spots, night, px, pz) {
   for (const q of spots) {   // one spot for one bulb: a soft-edged patch straight under it
     g.save(); g.translate((q.x - x0) * k, (q.z - z0) * k); g.rotate(Math.atan2(q.uz, q.ux));
     if (q.road) {   // road lamp: long soft oval, wide enough to meet the next lamp's
-      g.scale(30 * k, 44 * k);
+      g.scale((q.r || 30) * k, (q.r || 44) * k);   // q.r: round pool in the middle of a junction
       const r = g.createRadialGradient(0, 0, 0, 0, 0, 1);
       r.addColorStop(0, 'rgb(0,0,170)'); r.addColorStop(0.55, 'rgb(0,0,110)'); r.addColorStop(1, '#000');
       g.fillStyle = r; g.fillRect(-1, -1, 2, 2); g.restore(); continue;

@@ -396,6 +396,9 @@ keepVisible(lampPoleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
 // one curved arm: it rises out of the pole and levels off over the road (length 1, stretched to the reach of each lamp)
 const topArmGeo = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, -2.8, 0), new THREE.Vector3(0.12, 0, 0), new THREE.Vector3(1, 0, 0)), 8, 0.22, 6).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.7, 0);                       // second, longer arm over the lanes
 const topHeadGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(5.4, 1.1, 2.4).rotateZ(0.12).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.5, 0);
+// junction lamps: 50 % taller than a normal road lamp, with a head twice as big
+const juncHeadGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(10.8, 2.2, 4.8).rotateZ(0.12);
+const JUNC_H = STREETLIGHT_HEIGHT * 1.2 * 1.5;
 const slPoolMat = new THREE.MeshBasicMaterial({
   map: radialCanvasTex({ r0: 0, s: [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']] }),
   color: 0xffc46e, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -2160,6 +2163,21 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(white, UNIT_BOX, paintWhite, group);
   batch(roadArrows, roadArrowGeo, paintWhite, group, false, 1);
   batch(yellow, UNIT_BOX, paintYellow, group);
+  // one tall lamp at every junction of this chunk, on a corner, facing the centre
+  const juncHeads = [];
+  for (let i = Math.ceil(xMin / ROAD_SPACING); i * ROAD_SPACING < xMax; i++) for (let j = Math.ceil(zMin / ROAD_SPACING); j * ROAD_SPACING < zMax; j++) {
+    const gx = i * ROAD_SPACING, gz = j * ROAD_SPACING;
+    if (Math.abs(gx) > OLD_END || Math.abs(gz) > OLD_END) continue;
+    const zp = armOpen('x', i, j, 1), zm = armOpen('x', i, j, -1), xp = armOpen('z', j, i, 1), xm = armOpen('z', j, i, -1), n = zp + zm + xp + xm;
+    if (n < 2 || (n === 2 && ((zp && zm) || (xp && xm)))) continue;   // a road simply carrying on is not a junction
+    const corners = [[1, 1], [-1, 1], [1, -1], [-1, -1]].sort((a, b) => ((b[0] > 0 ? xp : xm) + (b[1] > 0 ? zp : zm)) - ((a[0] > 0 ? xp : xm) + (a[1] > 0 ? zp : zm)));
+    const [sx, sz] = corners[0], px = gx + sx * (aveHalfG(gx) + 9), pz = gz + sz * (aveHalfG(gz) + 9);
+    const d = Math.hypot(gx - px, gz - pz), ux = (gx - px) / d, uz = (gz - pz) / d, ry = Math.atan2(-uz, ux), L = Math.min(26, d * 0.6);
+    poles.push({ x: px, y: 0, z: pz, sx: 1.6, sy: 1.5, sz: 1.6 }); registerPole(px, pz);
+    topArms.push({ x: px, y: 0, z: pz, ry, sx: L, sy: 1.5, sz: 1 });
+    juncHeads.push({ x: px + ux * L, y: JUNC_H - 1.4, z: pz + uz * L, ry, sx: 1, sy: 1, sz: 1, tx: gx, tz: gz, tr: Math.max(42, Math.max(aveHalfG(gx), aveHalfG(gz)) * 1.9) });
+  }
+  { const jm = batch(juncHeads, juncHeadGeo, lampGlow, group); if (jm) jm.userData.targets = juncHeads; }
   batch(poles, poleGeo, lampPoleMat, group);
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
@@ -3846,9 +3864,11 @@ function* lampStages(n) {
   const px = player.position.x, pz = player.position.z;
   const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
   const head = (x, z, ux, uz) => spots.push({ x: x + ux * 5, z: z + uz * 5, ux, uz, road: true });   // wide white pool, thrown toward the road
+  const junction = t => spots.push({ x: t.tx, z: t.tz, ux: 1, uz: 0, road: true, r: t.tr });   // a round pool on the centre of the junction
   const specs = new Set();   // every building on screen
   scene.traverse(o => {   // old-city street lamps: exactly the heads that are on screen
     if (o.userData.specs && shown(o)) for (const b of o.userData.specs) specs.add(b);
+    if (o.geometry === juncHeadGeo && o.userData.targets && shown(o)) for (const t of o.userData.targets) if (near(t.tx, t.tz)) junction(t);
     if (!o.isInstancedMesh || (o.geometry !== headGeo && o.geometry !== topHeadGeo) || !shown(o)) return;
     const e = o.instanceMatrix.array;
     for (let i = 0; i < o.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, o.geometry === topHeadGeo); }
@@ -3856,6 +3876,7 @@ function* lampStages(n) {
   for (const mesh of EXP.lampHeads || []) {   // new-city street lamps
     if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
     if (!shown(mesh)) continue;
+    if (mesh.userData.targets) { for (const t of mesh.userData.targets) if (near(t.tx, t.tz)) junction(t); continue; }
     const e = mesh.instanceMatrix.array;
     for (let i = 0; i < mesh.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, e[k + 13] > 34); }
   }
