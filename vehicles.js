@@ -290,9 +290,9 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     if (r !== lastShown) {
       lastShown = r;
       digiCtx.fillStyle = '#02050a'; digiCtx.fillRect(0, 0, 128, 48);
-      digiCtx.shadowColor = '#46d4ff'; digiCtx.shadowBlur = 8;
-      digiCtx.fillStyle = '#b4f2ff'; digiCtx.font = 'bold 18px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
-      digiCtx.fillStyle = '#8fe3ff'; digiCtx.font = 'bold 7px sans-serif'; digiCtx.fillText('km/h', 64, 38); digiCtx.shadowBlur = 0;
+      digiCtx.shadowBlur = 0;
+      digiCtx.fillStyle = '#ffffff'; digiCtx.font = 'bold 24px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
+      digiCtx.fillStyle = '#ffffff'; digiCtx.font = 'bold 9px sans-serif'; digiCtx.fillText('km/h', 64, 38); digiCtx.shadowBlur = 0;
       digiTex.needsUpdate = true;
     }
   };
@@ -364,7 +364,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; digiCtx = dcv.getContext('2d');
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
     const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
-    digi.rotation.y = Math.PI; digi.position.set(0, -0.045, -0.003); cl.add(digi);
+    digi.rotation.y = Math.PI; digi.position.set(0, 0.016, -0.003); cl.add(digi);
     // turn-signal indicator arrows between the two dials (green, blink with the signal lamps outside)
     const arrowShape = new THREE.Shape(); [[0.021, 0], [0.002, 0.019], [0.002, 0.008], [-0.021, 0.008], [-0.021, -0.008], [0.002, -0.008], [0.002, -0.019]].forEach(([x, y], i) => i ? arrowShape.lineTo(x, y) : arrowShape.moveTo(x, y));
     const arrowGeo = new THREE.ShapeGeometry(arrowShape);
@@ -413,9 +413,9 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     g.add(stitchMesh(ST));
     for (const x of [-0.4, 0, 0.4]) g.add(box(0.28, 0.14, 0.08, leather, x, 1.28, -1.42));    // rear head-rests
     // ---- steering wheel: tilted group (rim, hub, spokes, top marker) that spins about its own axis; the column runs into the dashboard ----
-    const col = new THREE.Group(); col.position.set(0.4, 1.065, 0.42); col.rotation.x = 0.38;
+    const col = new THREE.Group(); col.position.set(0.4, 1.085, 0.42); col.rotation.x = 0.38;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), cabinDark); stem.rotation.x = Math.PI / 2; stem.position.z = 0.15; col.add(stem);
-    const spin = new THREE.Group(); spin.scale.setScalar(0.88); col.add(spin);   // sized so the instrument cluster is seen inside the rim, above the hub
+    const spin = new THREE.Group(); spin.scale.setScalar(0.704); col.add(spin);   // sized so the instrument cluster is seen inside the rim, above the hub
     spin.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 8, 32), wheelLeather));
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 16), wheelLeather); hub.rotation.x = Math.PI / 2; spin.add(hub);
     spin.add(box(0.36, 0.035, 0.03, wheelLeather, 0, -0.01, 0));                // cross spoke
@@ -434,7 +434,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     driver.add(box(0.4, 0.14, 0.46, trousers, 0.4, 0.68, 0.1));
     for (const sg of [-1, 1]) {
       driver.add(limb([0.4 + sg * 0.21, 1.15, -0.2], [0.4 + sg * 0.22, 0.93, 0.12], 0.05, shirt));    // upper arm
-      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.158, 1.07, 0.38], 0.04, shirt));    // forearm to the wheel
+      driver.add(limb([0.4 + sg * 0.22, 0.93, 0.12], [0.4 + sg * 0.126, 1.09, 0.38], 0.04, shirt));    // forearm to the wheel
       driver.add(limb([0.4 + sg * 0.1, 0.66, 0.2], [0.4 + sg * 0.1, 0.5, 0.55], 0.06, trousers));       // leg
     }
     g.add(driver); g.userData.driver = driver;
