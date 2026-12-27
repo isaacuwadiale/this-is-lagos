@@ -388,11 +388,11 @@ if ('colorSpace' in busLaneTexture) busLaneTexture.colorSpace = THREE.SRGBColorS
 // Same kind of material as the lane lines (flat white, same polygon offset); alphaTest instead of blending = it behaves like painted road.
 const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 keepVisible(poleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
-keepVisible(lampPoleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
 const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT * 1.2, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT * 0.6, 0);   // 20% taller, for the top arm
 const armGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 6); armGeo.rotateZ(-Math.PI / 2); armGeo.translate(0.5, STREETLIGHT_HEIGHT - 0.7, 0);
 const headGeo = new THREE.BoxGeometry(2.6, 0.42, 1.0); headGeo.translate(0, STREETLIGHT_HEIGHT - 0.5, 0);
 const lampPoleMat = mat(0xaeb4ba, 0.45);
+keepVisible(lampPoleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
 // one curved arm: it rises out of the pole and levels off over the road (length 1, stretched to the reach of each lamp)
 const topArmGeo = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, -2.8, 0), new THREE.Vector3(0.12, 0, 0), new THREE.Vector3(1, 0, 0)), 8, 0.22, 6).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.7, 0);                       // second, longer arm over the lanes
 const topHeadGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(5.4, 1.1, 2.4).rotateZ(0.12).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.5, 0);
