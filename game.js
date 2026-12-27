@@ -1,3 +1,5 @@
+import { onRoad } from './expansion-data.js';
+import { setLamps, lampPaint, lampObject } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -357,7 +359,7 @@ const shadeMat = new THREE.MeshBasicMaterial({
 const BUS_SHELTER_HEIGHT = 18.33;
 const STREETLIGHT_HEIGHT = BUS_SHELTER_HEIGHT * 1.5 * 1.5;
 const poleMat = mat(0x59645e, 0.55);
-const lampGlow = newMat({ color: 0xffe7ad, emissive: 0xffc66b, emissiveIntensity: 0.15, roughness: 0.3 });
+const lampGlow = newMat({ color: 0xf6f9ff, emissive: 0xdde8ff, emissiveIntensity: 0.15, roughness: 0.3 });
 // Lightweight bus shelter parts: shared assets, instanced per streamed chunk.
 // Keep the established 18.33-unit shelter height; do not compress it to the roof height
 // used by the earlier compact placeholder version.
@@ -386,9 +388,17 @@ if ('colorSpace' in busLaneTexture) busLaneTexture.colorSpace = THREE.SRGBColorS
 // Same kind of material as the lane lines (flat white, same polygon offset); alphaTest instead of blending = it behaves like painted road.
 const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 keepVisible(poleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
-const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT / 2, 0);
+const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT * 1.2, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT * 0.6, 0);   // 20% taller, for the top arm
 const armGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 6); armGeo.rotateZ(-Math.PI / 2); armGeo.translate(0.5, STREETLIGHT_HEIGHT - 0.7, 0);
 const headGeo = new THREE.BoxGeometry(2.6, 0.42, 1.0); headGeo.translate(0, STREETLIGHT_HEIGHT - 0.5, 0);
+const lampPoleMat = mat(0xaeb4ba, 0.45);
+keepVisible(lampPoleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
+// one curved arm: it rises out of the pole and levels off over the road (length 1, stretched to the reach of each lamp)
+const topArmGeo = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, -2.8, 0), new THREE.Vector3(0.12, 0, 0), new THREE.Vector3(1, 0, 0)), 8, 0.22, 6).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.7, 0);                       // second, longer arm over the lanes
+const topHeadGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(5.4, 1.1, 2.4).rotateZ(0.12).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.5, 0);
+// junction lamps: 50 % taller than a normal road lamp, with a head twice as big
+const juncHeadGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(10.8, 2.2, 4.8).rotateZ(0.12);
+const JUNC_H = STREETLIGHT_HEIGHT * 1.2 * 1.5;
 const slPoolMat = new THREE.MeshBasicMaterial({
   map: radialCanvasTex({ r0: 0, s: [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']] }),
   color: 0xffc46e, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -398,8 +408,8 @@ slPoolMat.visible = false;
 const slRealLights = [];
 {
   const physical = parseInt(THREE.REVISION, 10) >= 155;
-  for (let i = 0; i < (IS_MOBILE ? 0 : 6); i++) {   // point lights multiply per-pixel cost: desktop only
-    const L = new THREE.PointLight(0xffd28a, 0, 170, physical ? 1 : 1.5);
+  for (let i = 0; i < 0; i++) {   // no lights that follow the player: only the fixed lamp and door pools
+    const L = new THREE.PointLight(0xe6eeff, 0, 170, physical ? 1 : 1.5);
     L.userData.peak = physical ? 120 : 2.2;
     scene.add(L); slRealLights.push(L);
   }
@@ -605,7 +615,11 @@ function makeTowerTexture(pi) {
       g.fillStyle = cssHex(p.wall, 0.7); g.fillRect(x0, y0 + c * 0.6, c, c * 0.03); g.fillRect(x0, y0, c * 0.025, c * 0.6);
     }
   }
-  return facadeTexture(cv);
+  const ev = document.createElement('canvas'); ev.width = ev.height = S;
+  const e = ev.getContext('2d'), L = rngFrom(pi * 613 + 29);
+  e.fillStyle = '#000'; e.fillRect(0, 0, S, S); e.fillStyle = '#ffd690';
+  for (let fy = 0; fy < n; fy++) for (let bx = 0; bx < n; bx++) if (L() < 0.6) e.fillRect(bx * c + c * 0.22, fy * c + c * 0.2, c * 0.56, c * 0.36);
+  const t = facadeTexture(cv); t.userData.emi = facadeTexture(ev); return t;
 }
 // Ground-floor lobby strip: tall glazed panels under a fascia band (one storey high, 4 bays across).
 function makeLobbyTexture(pi) {
@@ -639,6 +653,8 @@ function facadeMats(pi, tint) {
     side: newMat({ map: towerTexCache.get(pi), color: col, roughness: p.glassy ? 0.24 : 0.82, metalness: p.glassy ? 0.18 : 0 }),
     lobby: newMat({ map: lobbyTexCache.get(pi), color: col, roughness: 0.3, metalness: 0.1 })
   };
+  Object.assign(m.side, { emissiveMap: towerTexCache.get(pi).userData.emi });
+  m.side.emissive.set(0xffffff); m.side.emissiveIntensity = 0;
   facadeMatCache.set(key, m);
   return m;
 }
@@ -683,6 +699,7 @@ function designBuilding(x, z, w, d, kind, seedIn, faceForce) {
 
 // Adds one building to a chunk: textured meshes (podium + tiers) straight into the group, small details into the shared box batch.
 function emitBuilding(s, group, entry, boxes) {
+  (group.userData.specs ||= []).push(s);   // so its walls and door get bulbs while it is on screen
   const B = (w, h, d, color, x, y, z) => boxes.push({ x, y: y + h / 2, z, sx: w, sy: h, sz: d, color });
   const p = FACADE_PRESETS[s.preset], mats = facadeMats(s.preset, s.tint), roof = mat(s.roofColor, 0.9);
   const solid = (w, h, d, x, y, z, material, lobby, vRep) => {
@@ -1771,7 +1788,8 @@ for (const d of districtDefs) {
   for (const q of furnitureAlong(gi * S, a, a + S, rAxis).stops) blocked.push([q - SHELTER_LEN / 2 - 2.5, q + SHELTER_LEN / 2 + 2.5]);
   const free = freeSpot(alongZ ? gz : gx, a + aveHalfG(a) + CORNER_PAD + 2, a + S - aveHalfG(a + S) - CORNER_PAD - 2, blocked, 1.7);
   if (free !== null) { if (alongZ) gz = free; else gx = free; }
-  registerSign(d[0], gx, gz, DISTRICT_POLE_OFFSET * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x');
+  const legs = aveHalfG(alongZ ? ax : az) + TREE_LINE;   // both legs on the tree line, whatever the road width
+  registerSign(d[0], gx, gz, legs * 2 - 1.4, 0x2a72a8, DISTRICT_POLE_HEIGHT - 3.4, 'gateway', alongZ ? 'z' : 'x', { legs });
 }
 for (const e of deadEnds) {           // "DEAD END" board beside the entrance side of the road, facing the traffic that arrives
   const S = ROAD_SPACING, off = aveHalfG(e.g) + 3.2, back0 = e.q - e.dir * 9, c = Math.floor(e.q / S);
@@ -1875,7 +1893,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   const midX = (xMin + xMax) / 2, midZ = (zMin + zMax) / 2;
   // v57: the old avenues end flush at the old gate (+-5180); from there the feeder roads (expansion.js) run on to the ring, so nothing of an avenue crosses the ring road
   const OLD_END = 5180, zLo = Math.max(zMin, -OLD_END), zHi = Math.min(zMax, OLD_END), xLo = Math.max(xMin, -OLD_END), xHi = Math.min(xMax, OLD_END);
-  const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], pools = [], roadArrows = [];
+  const pvm = [], kerb = [], white = [], yellow = [], poles = [], arms = [], heads = [], topArms = [], topHeads = [], pools = [], roadArrows = [];
   const tlMast = [], tlLamp = [], tlHeadMeta = [], tlTurn = [], tlTurnMeta = [], tlTurnBody = [];   // traffic lights of the junctions in this chunk
   const shelterRoofs = [], shelterBacks = [], shelterSides = [], shelterBenches = [], shelterFrames = [], busLaneMarks = [], busSignPoles = [], busSignDiscs = [], busSignFaces = [];
   const ZW = WALK_W, ZEBRA_T = 0.15 * 3 * 2;   // zebra: stripes run along the drive direction, ZW long (= red walkway width), 6x the lane-line thickness (3x, then doubled)
@@ -1925,8 +1943,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const rot = side < 0 ? 0 : Math.PI;                     // the arm's local +x axis must point toward the road
       const hx = px + toRoad * armLen * 0.9;
       poles.push({ x: px, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(px, q);
-      arms.push({ x: px, y: 0, z: q, ry: rot, sx: armLen, sy: 1, sz: 1 });
-      heads.push({ x: hx, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
+      const reach = half + POLE_LINE - (stripG(gx) + AVE_HALF / 2);   // out to the middle of this direction's lanes
+      topArms.push({ x: px, y: 0, z: q, ry: rot, sx: reach, sy: 1, sz: 1 }); topHeads.push({ x: px + toRoad * reach, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: hx, y: 0.1, z: q, sx: 120, sy: 1, sz: 120 });
     }
     // Modern glass shelters, one on each pavement of the avenue, directly opposite each other and open to the road.
@@ -1993,8 +2011,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const rot = side * Math.PI / 2;
       const hz = pz + toRoad * armLen * 0.9;
       poles.push({ x: q, y: 0, z: pz, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(q, pz);
-      arms.push({ x: q, y: 0, z: pz, ry: rot, sx: armLen, sy: 1, sz: 1 });
-      heads.push({ x: q, y: 0, z: hz, ry: rot, sx: 1, sy: 1, sz: 1 });
+      const reach = half + POLE_LINE - (stripG(gz) + AVE_HALF / 2);
+      topArms.push({ x: q, y: 0, z: pz, ry: rot, sx: reach, sy: 1, sz: 1 }); topHeads.push({ x: q, y: 0, z: pz + toRoad * reach, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: q, y: 0.1, z: hz, sx: 120, sy: 1, sz: 120 });
     }
     if (isAve) for (const q of fa.stops) for (const side of [-1, 1]) {
@@ -2145,9 +2163,26 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(white, UNIT_BOX, paintWhite, group);
   batch(roadArrows, roadArrowGeo, paintWhite, group, false, 1);
   batch(yellow, UNIT_BOX, paintYellow, group);
-  batch(poles, poleGeo, poleMat, group);
+  // one tall lamp at every junction of this chunk, on a corner, facing the centre
+  const juncHeads = [];
+  for (let i = Math.ceil(xMin / ROAD_SPACING); i * ROAD_SPACING < xMax; i++) for (let j = Math.ceil(zMin / ROAD_SPACING); j * ROAD_SPACING < zMax; j++) {
+    const gx = i * ROAD_SPACING, gz = j * ROAD_SPACING;
+    if (Math.abs(gx) > OLD_END || Math.abs(gz) > OLD_END) continue;
+    const zp = armOpen('x', i, j, 1), zm = armOpen('x', i, j, -1), xp = armOpen('z', j, i, 1), xm = armOpen('z', j, i, -1), n = zp + zm + xp + xm;
+    if (n < 2 || (n === 2 && ((zp && zm) || (xp && xm)))) continue;   // a road simply carrying on is not a junction
+    const corners = [[1, 1], [-1, 1], [1, -1], [-1, -1]].sort((a, b) => ((b[0] > 0 ? xp : xm) + (b[1] > 0 ? zp : zm)) - ((a[0] > 0 ? xp : xm) + (a[1] > 0 ? zp : zm)));
+    const [sx, sz] = corners[0], px = gx + sx * (aveHalfG(gx) + 9), pz = gz + sz * (aveHalfG(gz) + 9);
+    const d = Math.hypot(gx - px, gz - pz), ux = (gx - px) / d, uz = (gz - pz) / d, ry = Math.atan2(-uz, ux), L = Math.min(26, d * 0.6);
+    poles.push({ x: px, y: 0, z: pz, sx: 1.6, sy: 1.5, sz: 1.6 }); registerPole(px, pz);
+    topArms.push({ x: px, y: 0, z: pz, ry, sx: L, sy: 1.5, sz: 1 });
+    juncHeads.push({ x: px + ux * L, y: JUNC_H - 1.4, z: pz + uz * L, ry, sx: 1, sy: 1, sz: 1, tx: gx, tz: gz, tr: Math.max(42, Math.max(aveHalfG(gx), aveHalfG(gz)) * 1.9) });
+  }
+  { const jm = batch(juncHeads, juncHeadGeo, lampGlow, group); if (jm) jm.userData.targets = juncHeads; }
+  batch(poles, poleGeo, lampPoleMat, group);
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
+  batch(topArms, topArmGeo, lampPoleMat, group);
+  batch(topHeads, topHeadGeo, lampGlow, group);
   batch(tlMast, tlMastGeo, tlMastMat, group);
   { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; lm.userData.tramCrs = new Set(tlHeadMeta.map(m => m[3]).filter(Boolean)); tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
   batch(tlTurnBody, UNIT_BOX, tlMastMat, group);
@@ -2161,7 +2196,7 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(busSignDiscs, busSignDiscGeo, busSignDiscMat, group);
   batch(busSignFaces, UNIT_PLANE_XY, busSignFaceMat, group, false, 3);
   batch(busLaneMarks, UNIT_PLANE_XZ, busLaneMarkMat, group, false, 3);
-  if (!IS_MOBILE) batch(pools, UNIT_PLANE_XZ, slPoolMat, group, false, 2);   // additive overdraw: desktop only
+  batch(pools, UNIT_PLANE_XZ, slPoolMat, group, false, 2);   // additive overdraw: desktop only
 }
 
 
@@ -2318,7 +2353,7 @@ function buildChunkContent(cx, cz) {
       if (s.type === 'gateway') {
         const g = new THREE.Group();
         g.position.set(s.x, 0, s.z); g.rotation.y = yaw;
-        for (const sx of [-1, 1]) { const pole = new THREE.Mesh(districtPoleGeo, districtPoleMat); pole.position.set(sx * DISTRICT_POLE_OFFSET, DISTRICT_POLE_HEIGHT / 2, 0); g.add(pole); }
+        for (const sx of [-1, 1]) { const pole = new THREE.Mesh(districtPoleGeo, districtPoleMat); pole.position.set(sx * (s.legs || DISTRICT_POLE_OFFSET), DISTRICT_POLE_HEIGHT / 2, 0); g.add(pole); }
         const board = new THREE.Mesh(UNIT_PLANE_XY, faceMat);
         board.scale.set(s.width, DISTRICT_BOARD_H, 1); board.position.set(0, s.y, 0);
         g.add(board); group.add(g);
@@ -2956,7 +2991,9 @@ function setCameraZoom(distance) {
 function changeZoom(factor) {
   setCameraZoom(cameraDistance * factor);
 }
-const PASSENGER_EYE_H = 2.0;   // eye height of the character above the player origin (the character is 2.35 tall, feet at -0.2; the head sphere is at 2.02)
+// Default first person view on board a bus: just behind the driver, looking over the dash screen at the road.
+// x / z are in the bus's own frame (x + is left, z + is forward), y is above the passenger's feet; world units.
+const BUS_EYE = { x: -0.457, z: 9.809, y: 4.87, yaw: 0.05, pitch: 0.11 };
 const modes = ['THIRD PERSON', 'FIRST PERSON', 'ISOMETRIC', 'IN-CAR VIEW'];
 // 1 = first person (on foot) / DRIVER VIEW (in a car, through the driver's eyes); 3 = IN-CAR VIEW (cabin camera watching the driver and wheel)
 function camLabel(m = cameraMode) { return m === 1 && activeVehicle ? 'DRIVER VIEW' : modes[m]; }
@@ -3333,7 +3370,7 @@ function warmCarShaders(car) {
     carShadersWarm = true;
     const u = car.root.userData;
     try {
-      u.setOccupant(true, false);
+      u.setOccupant(true, false, true);
       if (renderer.compileAsync) renderer.compileAsync(scene, camera).catch(() => {}); else renderer.compile(scene, camera);
       u.setOccupant(false, false);
     } catch (_) { try { u.setOccupant(false, false); } catch (__) {} }
@@ -3351,6 +3388,11 @@ function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps 
   u.setTopSpeed?.(vehPerf(car).topKmh);
   u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
   u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3, ...sigLit(e.g || 0) });
+}
+function tiltCar(v) {   // pitch a car to the slope under its front and back wheels
+  const r = v.root, p = r.position, y = p.y - 0.3, hx = Math.sin(r.rotation.y) * 2.4, hz = Math.cos(r.rotation.y) * 2.4;
+  const dy = EXP.heightAt(p.x + hx, p.z + hz, y) - EXP.heightAt(p.x - hx, p.z - hz, y);
+  r.rotation.order = 'YXZ'; r.rotation.x = Math.abs(dy) < 1.8 ? -Math.atan2(dy, 4.8) : 0;
 }
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,v.root.position.y-0.3,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
@@ -3624,7 +3666,7 @@ function updateDealerWindow() {
 const camAdj = {}, camHold = { x: 0, y: 0, z: 0 };   // offsets per view (camera-local metres), buttons currently held
 const camKeysDown = {};
 let camAdjLast = performance.now(), camAdjModeKey = null, camAdjHideTimer = 0;
-const camAdjKey = () => cameraMode + (activeVehicle ? 'v' : '');
+const camAdjKey = () => cameraMode + (activeVehicle ? 'v' : ride ? 'b' : '');   // the bus keeps its own adjustments
 const camAdjUnit = () => cameraMode === 0 ? cameraDistance * 0.06 : cameraMode === 2 ? 1.6 : (activeVehicle ? 0.4 : 0.24);   // world units per second while held (5x slower than before)
 (() => {
   const st = document.createElement('style');
@@ -3712,6 +3754,20 @@ function applyCamAdjust() {
 }
 camera.rotation.order = 'YXZ';
 const CAM_MIN_ABOVE_GROUND = 0.6;   // lowest the camera may go above the ground the player stands on
+// Third-person view: the camera is never allowed inside (or right against) a car, or that side of the car would be cut away.
+const CAR_CAM_GAP = 2.5, CAR_CAM_NEAR = 1.5;
+function keepCameraOutOfCars(focusY) {
+  const c = camera.position, V = VEHICLE_SCALE, halfW = GLE_DIMENSIONS.width / 2 * V + CAR_CAM_GAP, halfL = GLE_DIMENSIONS.length / 2 * V + CAR_CAM_GAP;
+  let lift = -Infinity, close = false;
+  forEachSolidCar(c.x, c.z, 40, null, v => {
+    const p = v.root.position, ry = v.root.rotation.y, dx = c.x - p.x, dz = c.z - p.z, top = p.y + GLE_DIMENSIONS.height * V + CAR_CAM_GAP;
+    const side = Math.abs(dx * Math.cos(ry) - dz * Math.sin(ry)) - halfW, along = Math.abs(dx * Math.sin(ry) + dz * Math.cos(ry)) - halfL;
+    if (side < 8 && along < 8 && c.y < top + 8) close = true;
+    if (side < 0 && along < 0 && c.y < top && c.y > p.y - 4) lift = Math.max(lift, top);
+  });
+  if (lift > -Infinity) { c.y = lift; camera.lookAt(player.position.x, player.position.y + focusY, player.position.z); }
+  if (close && camera.near > CAR_CAM_NEAR) { camera.near = CAR_CAM_NEAR; camera.updateProjectionMatrix(); }
+}
 function updateCamera() {
   if (!!activeVehicle !== carUiOn) syncCarUi();
   // Extend camera clipping/fog for zoom-out without expanding streamed chunk memory.
@@ -3734,8 +3790,8 @@ function updateCamera() {
       const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, eye = activeVehicle.root.userData.eye || [0.4, 1.30, -0.06], lx = eye[0] * V, ly = eye[1] * V, lz = eye[2] * V;
       camera.position.set(px + c * lx + sn * lz, py + 0.3 + ly, pz - sn * lx + c * lz);
       camera.rotation.set(-(lookPitch - 0.12), lookAngle + Math.PI * 2, 0);
-    } else if (ride) {   // PASSENGER'S EYES inside a bus: the camera sits where the character's eyes are (head height above the bus floor)
-      camera.position.set(px, py + PASSENGER_EYE_H, pz);
+    } else if (ride) {   // PASSENGER'S EYES inside a bus: the camera follows the character about, at the height set in BUS_EYE
+      camera.position.set(px, py + BUS_EYE.y, pz);
       camera.rotation.set(-lookPitch, lookAngle, 0);
     } else {
     camera.position.set(px, py + 1.68, pz);
@@ -3757,13 +3813,14 @@ function updateCamera() {
   }
   applyCamAdjust();
   if (camera.position.y < py + CAM_MIN_ABOVE_GROUND) camera.position.y = py + CAM_MIN_ABOVE_GROUND;   // v61: also after any manual camera adjustment
+  if (cameraMode === 0) keepCameraOutOfCars(activeVehicle ? 1.6 * VEHICLE_SCALE : 1.18);
 }
 
 const SKY_NIGHT = new THREE.Color(0x101d37), SKY_DAY = new THREE.Color(0x9fc9d4), SKY_DUSK = new THREE.Color(0x25324c);
 function updateStreetLighting(level) {
   lampGlow.emissiveIntensity = 0.12 + level * 3.4;
   slPoolMat.opacity = level * 0.85;
-  slPoolMat.visible = level > 0.01;
+  slPoolMat.visible = false;   // no painted glow on the road: the lamps light surfaces for real
   if (level <= 0.01) { for (const L of slRealLights) L.intensity = 0; return; }
   const ax = Math.round(player.position.x / 210) * 210, az = Math.round(player.position.z / 210) * 210, cand = [];
   const headOff = 24 + POLE_LINE - AVE_ARM * 0.9;   // lamp heads hang over the kerb side of the walkway
@@ -3771,21 +3828,218 @@ function updateStreetLighting(level) {
   for (const q of furnitureAlong(ax, player.position.z - 320, player.position.z + 320, 'x').poles) for (const sd of [-1, 1]) add(ax + sd * headOff, q);
   for (const q of furnitureAlong(az, player.position.x - 320, player.position.x + 320, 'z').poles) for (const sd of [-1, 1]) add(q, az + sd * headOff);
   cand.sort((a, b) => a.d - b.d);
-  slRealLights.forEach((L, i) => { if (!cand[i]) { L.intensity = 0; return; } L.position.set(cand[i].x, STREETLIGHT_HEIGHT - 1, cand[i].z); L.intensity = L.userData.peak * level; });
+  slRealLights.forEach((L, i) => { if (!cand[i]) { L.intensity = 0; return; } L.position.set(cand[i].x, cand[i].y || STREETLIGHT_HEIGHT - 1, cand[i].z); L.intensity = L.userData.peak * level; });
 }
 const worldTimeEl = document.querySelector('#worldTime');
+// darkness by the Lagos clock: [minute of day, how dark 0..1]
+const NIGHT_PLAN = [[0, 1], [300, 1], [330, 0.5], [360, 0.25], [390, 0], [1080, 0], [1110, 0.25], [1140, 0.5], [1200, 1], [1440, 1]];
+function darkness(ms = LT.nowMs()) {
+  const m = LT.lagosMinutesOfDay(ms), k = Math.max(1, NIGHT_PLAN.findIndex(p => p[0] >= m)), [a, u] = NIGHT_PLAN[k - 1], [b, v] = NIGHT_PLAN[k];
+  return u + (v - u) * Math.max(0, Math.min(1, (m - a) / (b - a)));
+}
+const NIGHT_BLACK = new THREE.Color(0x010103);
+let skyLight = null;
+// One bulb, one spot: light comes only from bulbs that are drawn (street heads, door bulbs, wall bulbs).
+let bulbs = null, lampAt = 0, lampJob = null;
+const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
+function updateNightSpots(n) {
+  if (!bulbs) {
+    const make = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 5000); m.frustumCulled = false; scene.add(m); return m; };
+    bulbs = [
+      make(new THREE.BoxGeometry(0.6, 0.6, 2.4).translate(0, 1.1, -1.0), new THREE.MeshBasicMaterial({ color: 0x0b0b0c })),       // black bracket
+      make(new THREE.SphereGeometry(0.95, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false })),             // bulb
+      make(new THREE.CylinderGeometry(0.4, 3, 1, 10, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
+      make(new THREE.ConeGeometry(1.7, 1.3, 12, 1, true).translate(0, 1.0, 0), new THREE.MeshBasicMaterial({ color: 0x0b0b0c, side: THREE.DoubleSide }))   // black shade
+    ];
+  }
+  bulbs[2].visible = n > 0.01;   // fixtures stay on the walls all day; they only shine at night
+  bulbs[1].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * n);
+  const px = player.position.x, pz = player.position.z;
+  setLamps(null, n, px, pz);
+  if (lampJob || performance.now() - lampAt < 1500) return;
+  lampAt = performance.now();
+  lampJob = lampStages(n);   // run by stepLamps(), one stage per frame, so it never stalls a frame
+}
+function* lampStages(n) {
+  const px = player.position.x, pz = player.position.z;
+  const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
+  const head = (x, z, ux, uz) => spots.push({ x: x + ux * 5, z: z + uz * 5, ux, uz, road: true });   // wide white pool, thrown toward the road
+  const junction = t => spots.push({ x: t.tx, z: t.tz, ux: 1, uz: 0, road: true, r: t.tr });   // a round pool on the centre of the junction
+  const specs = new Set();   // every building on screen
+  scene.traverse(o => {   // old-city street lamps: exactly the heads that are on screen
+    if (o.userData.specs && shown(o)) for (const b of o.userData.specs) specs.add(b);
+    if (o.geometry === juncHeadGeo && o.userData.targets && shown(o)) for (const t of o.userData.targets) if (near(t.tx, t.tz)) junction(t);
+    if (!o.isInstancedMesh || (o.geometry !== headGeo && o.geometry !== topHeadGeo) || !shown(o)) return;
+    const e = o.instanceMatrix.array;
+    for (let i = 0; i < o.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, o.geometry === topHeadGeo); }
+  });
+  for (const mesh of EXP.lampHeads || []) {   // new-city street lamps
+    if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
+    if (!shown(mesh)) continue;
+    if (mesh.userData.targets) { for (const t of mesh.userData.targets) if (near(t.tx, t.tz)) junction(t); continue; }
+    const e = mesh.instanceMatrix.array;
+    for (let i = 0; i < mesh.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, e[k + 13] > 34); }
+  }
+  yield;
+  const live = EXP.loaded ? [...EXP.loaded()] : [], rects = [], doors = [];
+  for (const b of specs) if (near(b.x, b.z, 380)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
+  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
+  const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
+  for (const b of specs) { const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
+  for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
+  for (const st of live) { doors.push(...(st.doors || [])); }
+  yield;
+  const m = new THREE.Matrix4(); let count = 0;   // no yield while the bulbs are being rewritten
+  const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
+    if (count >= 5000 || !near(x, z, 330)) return;
+    const bx = x + dx * 2.1, bz = z + dz * 2.1, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
+    m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m); bulbs[3].setMatrixAt(count, m);
+    m.makeScale(1, y - 0.5, 1).setPosition(bx, gy + y, bz); bulbs[2].setMatrixAt(count++, m);
+    spots.push({ x: x + dx * 3, z: z + dz * 3, ux: dx, uz: dz, w: 2.8, l: 2.4 });
+  };
+  for (const d of doors) bulb(d.x, d.z, d.dx, d.dz, 12.8);
+  for (const r of rects) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const len = dx ? r.maxZ - r.minZ : r.maxX - r.minX, num = Math.max(3, Math.ceil(len / 30));
+    for (let i = 0; i < num; i++) {
+      const t = (i + 0.5) / num, x = dx ? (dx > 0 ? r.maxX : r.minX) : r.minX + len * t, z = dz ? (dz > 0 ? r.maxZ : r.minZ) : r.minZ + len * t;
+      if (rects.some(o => o !== r && x + dx > o.minX && x + dx < o.maxX && z + dz > o.minZ && z + dz < o.maxZ)) continue;   // that wall is inside another block
+      bulb(x, z, dx, dz, 12.8);
+    }
+  }
+  for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
+  yield;
+  forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
+  if (activeVehicle) lampObject(activeVehicle.root);
+  yield;
+  for (const s of parkSpots) spots.push(s);
+  setLamps(spots, darkness(), px, pz);
+}
+function stepLamps() {
+  if (lampJob && lampJob.next().done) lampJob = null;
+  stepParkLamps();
+}
+// Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
+const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
+const PARK_RANGE = LOAD_RADIUS - 10;   // as far out as ground is loaded, where the fog hides new poles
+let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0;
+// number = height of green ground, null = not green, undefined = no ground there (yet)
+function greenAt(x, z) {
+  parkRay.set(new THREE.Vector3(x, 8, z), new THREE.Vector3(0, -1, 0)); parkRay.far = 12; parkRay.camera = camera;
+  const h = parkRay.intersectObjects(scene.children, true).find(i => i.object.isMesh && i.face && shown(i.object) && !i.object.userData.park);
+  if (!h) return undefined;
+  const o = h.object, mt = [o.material].flat()[h.face.materialIndex || 0] || o.material, c = new THREE.Color().copy(mt.color || new THREE.Color(1, 1, 1));
+  const vc = mt.vertexColors && o.geometry.attributes.color;
+  if (vc) c.multiply(new THREE.Color().fromBufferAttribute(vc, h.face.a));
+  return c.g > c.r * 1.15 && c.g > c.b * 1.1 ? h.point.y : null;
+}
+// true once every chunk around the point has finished building
+function parkGroundReady(x, z) {
+  for (const dx of [-26, 26]) for (const dz of [-26, 26]) {
+    const ch = loadedChunks.get(chunkKey(Math.floor((x + dx) / CHUNK_SIZE), Math.floor((z + dz) / CHUNK_SIZE)));
+    if (!ch || taskQueue.some(t => t.entry === ch)) return false;
+  }
+  return true;
+}
+// Tests one grid place. It pauses after every ray so the work can be spread over frames.
+function* parkTester(i, j) {
+  const x = i * PARK_GAP, z = j * PARK_GAP, key = i + ',' + j;
+  for (const [ox, oz] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) {
+    let ok = true, y = 0;
+    for (const [u, v] of [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]]) {
+      const h = greenAt(x + ox + u, z + oz + v);
+      yield;
+      if (h === undefined) return;   // ground not there: try again later
+      if (h === null || (!u && !v && onRoad(x + ox, z + oz, 3))) { ok = false; break; }
+      if (!u && !v) y = h;
+    }
+    if (ok) { parkSeen.set(key, { x: x + ox, y, z: z + oz }); return; }
+  }
+  parkSeen.set(key, null);
+}
+function parkNearRoad(x, z) {
+  return Math.abs(x - Math.round(x / 210) * 210) < 90 || Math.abs(z - Math.round(z / 210) * 210) < 90 || onRoad(x, z, 60);
+}
+// Where more than 4 lamps stand in one 3 x 3 block of places, only 2 in every 5 are kept (60 % fewer).
+// The choice depends only on the place, so a lamp that has appeared is never taken away again.
+function parkKeep(i, j) {
+  if ((((i + 2 * j) % 5) + 5) % 5 < 2) return true;
+  let found = 0, unknown = 0;
+  for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) {
+    const s = parkSeen.get(a + ',' + b);
+    if (s) found++; else if (s === undefined && parkNearRoad(a * PARK_GAP, b * PARK_GAP)) unknown++;
+  }
+  return found + unknown <= 4;
+}
+function refreshParkLamps(px, pz) {
+  if (!park) {
+    const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.userData.park = true; m.count = 0; scene.add(m); return m; };
+    const dark = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
+    park = [make(new THREE.CylinderGeometry(0.4, 0.75, 41, 8).translate(0, 20.5, 0), dark, 300),
+      make(new THREE.BoxGeometry(10, 0.45, 0.45).translate(0, 40.4, 0), dark, 600),
+      make(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 1200)];
+  }
+  park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * darkness());
+  const m = new THREE.Matrix4(), r = Math.ceil(PARK_RANGE / PARK_GAP), ci = Math.round(px / PARK_GAP), cj = Math.round(pz / PARK_GAP);
+  let n = 0, a = 0, b = 0;
+  const todo = [], spots = [];
+  for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) {
+    const x = i * PARK_GAP, z = j * PARK_GAP, d = Math.hypot(x - px, z - pz), key = i + ',' + j;
+    if (d > PARK_RANGE) continue;
+    const y = parkSeen.get(key);
+    if (y === undefined) {
+      if (!parkNearRoad(x, z)) parkSeen.set(key, null);
+      else if (parkGroundReady(x, z)) todo.push({ i, j, d });
+      continue;
+    }
+    if (!y || n >= 300 || !parkKeep(i, j)) continue;
+    m.makeTranslation(y.x, y.y, y.z); park[0].setMatrixAt(n++, m);
+    park[1].setMatrixAt(a++, m); m.makeRotationY(Math.PI / 2).setPosition(y.x, y.y, y.z); park[1].setMatrixAt(a++, m);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      m.makeTranslation(y.x + dx * 5, y.y + 39.6, y.z + dz * 5); park[2].setMatrixAt(b++, m);
+      spots.push({ x: y.x + dx * 17, z: y.z + dz * 17, ux: 1, uz: 0, w: 6, l: 6, round: true });
+    }
+  }
+  park[0].count = n; park[1].count = a; park[2].count = b;
+  for (const q of park) q.instanceMatrix.needsUpdate = true;
+  parkSpots = spots;
+  parkQueue = todo.sort((p, q) => q.d - p.d);   // nearest is taken first (from the end)
+  if (parkSeen.size > 4000) for (const key of parkSeen.keys()) {   // forget only far places
+    const [i, j] = key.split(',');
+    if (Math.hypot(i * PARK_GAP - px, j * PARK_GAP - pz) > PARK_RANGE * 3) parkSeen.delete(key);
+  }
+}
+function stepParkLamps() {   // every frame: a few milliseconds of ground checks at most
+  const now = performance.now();
+  if (now - parkAt > 500) { parkAt = now; refreshParkLamps(player.position.x, player.position.z); }
+  const budget = now < 20000 ? 6 : 2;   // a bit more while the city is first loading
+  do {
+    if (!parkTest) {
+      const c = parkQueue.pop();
+      if (!c) return;
+      if (parkSeen.has(c.i + ',' + c.j)) continue;
+      parkTest = parkTester(c.i, c.j);
+    }
+    if (parkTest.next().done) parkTest = null;
+  } while (performance.now() - now < budget);
+}
 function setDay() {
-  const ms = LT.nowMs(), daylight = LT.daylight(ms), night = 1 - daylight, elev = LT.sunElevation(ms);   // the real sun over Lagos: night only when it is night in Nigeria
-  const level = Math.max(0, Math.min(1, (night - 0.45) / 0.35));
-  SKY.lerpColors(SKY_NIGHT, SKY_DAY, daylight);
-  if (elev < 12 && daylight < 0.4) SKY.lerp(SKY_DUSK, 0.3);   // low sun (dawn / dusk / night)
+  const ms = LT.nowMs(), n = darkness(ms), day = 1 - n, elev = LT.sunElevation(ms);
+  const level = Math.min(1, n * 2);                                    // lamps reach full strength when it is half dark
+  SKY.lerpColors(NIGHT_BLACK, SKY_DAY, day);
+  if (elev < 12 && n > 0 && n < 0.8) SKY.lerp(SKY_DUSK, 0.3 * day);
   scene.fog.color.copy(SKY);
-  sun.intensity = 0.25 + daylight * 2.3;
-  sun.color.setHex(daylight > 0.3 ? 0xffe7c2 : 0x9bb8ed);
-  renderer.toneMappingExposure = 0.55 + daylight * 0.55 + level * 0.2;
+  skyLight ||= scene.children.find(o => o.isHemisphereLight);
+  skyLight.intensity = 0.03 + 1.97 * day;
+  sun.intensity = 0.02 + 2.4 * day;
+  sun.color.setHex(day > 0.3 ? 0xffe7c2 : 0x9bb8ed);
+  renderer.toneMappingExposure = 0.95 + 0.15 * day;
+  for (const mt of basicCache.values()) if (mt.polygonOffset) lampPaint(mt);   // unlit road paint
+  lampPaint(busLaneMarkMat);
   if (worldTimeEl) worldTimeEl.textContent = LT.dayPart(ms);
   updateStreetLighting(level);
-  EXP.setNight(level);
+  for (const f of facadeMatCache.values()) f.side.emissiveIntensity = 0.9 * n;
+  EXP.setNight(n);
+  updateNightSpots(n);
 }
 
 // ============================================================================
@@ -4253,7 +4507,7 @@ function navStart() {
 }
 function navEnd() {
   navMapTurn = 0; navMapTurnRefresh();
-  nav.active = false; nav.route = nav.line = nav.dest = nav.tr = null; nav.arrived = false;
+  trHideOffer(); nav.active = false; nav.route = nav.line = nav.dest = nav.tr = null; nav.arrived = false;
   navBannerEl.classList.remove('on'); cityMapPanel.classList.remove('navigating');
   if (nav.mini) { nav.mini = false; cityMapPanel.classList.remove('mini'); setCityMapOpen(false); }
   mapDirty = true;
@@ -4364,13 +4618,43 @@ function navTransitPlan(fx, fz, dest, onboard) {
 }
 const trLine = (plan, l) => plan.lines[l.li];
 const trStopName = (plan, l, k) => brtStopName(plan.lines[l.li].stops[k].ref);
+const trLate = s => s >= 5 ? ` · ${Math.round(s)} s late` : s <= -5 ? ` · ${Math.round(-s)} s early` : '';
+const trLive = (id, m, j) => busSystem.eta(id, m, j);
+function trRefresh(plan, cur, riding, walkLeft) {
+  return TR.liveRetime(transitNet, plan, { cur, now: LT.nowSec(), riding, walkLeft, live: trLive });
+}
+// small button, shown for 6 s after a missed connection
+let trOfferEl = null, trOfferTimer = 0;
+function trHideOffer() { clearTimeout(trOfferTimer); if (trOfferEl) trOfferEl.style.display = 'none'; }
+function trOffer(T, alt, save) {
+  if (!trOfferEl) { trOfferEl = document.createElement('button'); trOfferEl.style.cssText = 'position:fixed;left:50%;top:calc(110px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:9999;padding:8px 14px;border:1px solid #fff;border-radius:18px;background:#0b66d9;color:#fff;font:600 13px system-ui,sans-serif;white-space:nowrap'; document.body.appendChild(trOfferEl); }
+  trHideOffer();
+  trOfferEl.textContent = `Faster route: arrive ${LT.fmt12(alt.tEnd * 1000)} (save ${navFmtDur(save)}) · Switch`;
+  trOfferEl.onclick = () => { trHideOffer(); if (!nav.active || nav.tr !== T) return; T.plan = alt; T.cur = 0; T.riding = !!ride; nav.uiT = 1; T.liveAt = 0; mapDirty = true; };
+  trOfferEl.style.display = 'block'; trOfferTimer = setTimeout(trHideOffer, 6000);
+}
+function trLiveUpdate(T, leg, px, pz) {
+  const res = trRefresh(T.plan, T.cur, !!ride, leg.kind === 'walk' ? Math.abs(px - leg.bx) + Math.abs(pz - leg.bz) : 0);
+  T.plan = res.plan;
+  if (!res.missed) return;
+  let onboard;
+  if (ride) { const ns = busSystem.nextStop(ride.routeId, ride.m), li = T.plan.lines.findIndex(x => x.id === ride.routeId); if (ns && li >= 0) { const n = T.plan.lines[li].stops.length; onboard = { li, i: (ns.nextIndex - 1 + n) % n, m: ride.m }; } }
+  const alt = navTransitPlan(px, pz, nav.dest, onboard);
+  if (alt && alt.tEnd < res.plan.tEnd - 30) trOffer(T, alt, res.plan.tEnd - alt.tEnd);
+}
+setInterval(() => {   // the route preview follows delays too
+  const p = nav.plan;
+  if (nav.active || !p || p.mode !== 'bus' || !p.transit || !transitNet) return;
+  p.transit = trRefresh(p.transit, 0, !!ride, p.transit.legs[0].len).plan;
+  mapEl('mapDirInfo').innerHTML = transitSheetHtml(p.transit);
+}, 3000);
 const trChip = (line, t) => `<span style="display:inline-block;min-width:26px;text-align:center;padding:1px 6px;border-radius:7px;background:${busHex(line.color)};color:#fff;font-weight:800;border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25);text-shadow:0 1px 1px rgba(0,0,0,.5)">${line.id}</span>`;
 function transitSheetHtml(p) {
   const rows = [];
   for (const l of p.legs) {
     if (l.kind === 'walk') { rows.push(`🚶 Walk ${navFmtDist(l.len)} · ${navFmtDur(l.len / TR.WALK_SPEED)}`); continue; }
     const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * line.H) * 1000)).join(', ');
-    rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
+    rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> (${LT.fmtIn(Math.max(0, l.t0 - LT.nowSec()))})${trLate(l.late)} ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
   }
   const sum = TR.summary(p);
   return `<b>Arrive ${LT.fmt12(p.tEnd * 1000)}</b> · ${navFmtDur(sum.duration)} · ${sum.transfers ? sum.transfers + ' change' + (sum.transfers > 1 ? 's' : '') : 'no change'}` +
@@ -4405,7 +4689,12 @@ function navOnAlight(was) {         // called by alightBus()
   navTransitReplan('You got off at a different stop');
 }
 function updateTransitNav(dt) {
-  const T = nav.tr, P = T.plan, legs = P.legs, now = LT.nowSec(), px = player.position.x, pz = player.position.z, dest = nav.dest;
+  const T = nav.tr;
+  if (!(LT.nowSec() - T.liveAt < 3)) {   // every 3 s: new bus times for the whole trip
+    T.liveAt = LT.nowSec();
+    trLiveUpdate(T, T.plan.legs[Math.min(T.cur, T.plan.legs.length - 1)], player.position.x, player.position.z);
+  }
+  const P = T.plan, legs = P.legs, now = LT.nowSec(), px = player.position.x, pz = player.position.z, dest = nav.dest;
   T.cool = Math.max(0, T.cool - dt);
   const doneArrive = () => { nav.arrived = true; nav.arriveT = 4; navQ('navIcon').textContent = '🏁'; navQ('navMain').textContent = 'You have arrived'; navQ('navSub').textContent = dest.name; nav.line = null; };
   if (!ride && Math.hypot(px - dest.x, pz - dest.z) < NAV_ARRIVE_R) { doneArrive(); return; }
@@ -4415,7 +4704,6 @@ function updateTransitNav(dt) {
   // the next bus we still need to catch, and whether it has gone
   if (!ride) {
     const nb = legs.findIndex((l, k) => k >= T.cur && l.kind === 'bus' && !l.onboard);
-    if (nb >= 0 && now > legs[nb].t0 + 5 && T.cool <= 0) { navTransitReplan('You missed BUS ' + trLine(P, legs[nb]).id); return; }
     if (leg.kind === 'walk' && T.cool <= 0) {                                       // wandered away from the walking line
       let bd = Infinity; const pts = leg.pts;
       for (let k = 0; k < pts.length - 1; k++) { const ax = pts[k][0], az = pts[k][1], dx = pts[k + 1][0] - ax, dz = pts[k + 1][1] - az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)); bd = Math.min(bd, Math.hypot(px - ax - dx * t, pz - az - dz * t)); }
@@ -4425,21 +4713,21 @@ function updateTransitNav(dt) {
   if ((nav.uiT += dt) < 0.2) return;
   nav.uiT = 0;
   const line = leg.kind === 'bus' ? trLine(P, leg) : null, nextBus = legs.slice(T.cur + (leg.kind === 'bus' ? 1 : 0)).find(l => l.kind === 'bus');
-  const rest = nextBus ? ` · then BUS ${trLine(P, nextBus).id} ${LT.fmt12(nextBus.t0 * 1000)}` : '';
+  const rest = nextBus ? ` · then BUS ${trLine(P, nextBus).id} ${LT.fmt12(nextBus.t0 * 1000)}${trLate(nextBus.late)}` : '';
   let icon, main, sub;
   const arrive = 'Arrive ' + LT.fmt12(P.tEnd * 1000);
   if (leg.kind === 'walk') {
     const toBus = legs.slice(T.cur).find(l => l.kind === 'bus'), d = Math.hypot(px - leg.bx, pz - leg.bz);
     icon = '🚶'; main = toBus ? `Walk to ${trStopName(P, toBus, toBus.i)} for BUS ${trLine(P, toBus).id}` : 'Walk to ' + dest.name;
-    sub = (toBus ? `BUS ${trLine(P, toBus).id} arrives ${LT.fmt12(toBus.t0 * 1000, true)} (${LT.fmtIn(toBus.t0 - now)}) · ` : '') + `${navFmtDist(d)} · ${arrive}`;
+    sub = (toBus ? `BUS ${trLine(P, toBus).id} arrives ${LT.fmt12(toBus.t0 * 1000, true)} (${LT.fmtIn(toBus.t0 - now)})${trLate(toBus.late)} · ` : '') + `${navFmtDist(d)} · ${arrive}`;
   } else if (!ride) {
     const g = busSystem.boardable(px, pz), wait = leg.t0 - now;
     icon = '🚏'; main = g && g.routeId === line.id ? `Board BUS ${line.id} now` : `Wait for BUS ${line.id} at ${trStopName(P, leg, leg.i)}`;
-    sub = `arrives ${LT.fmt12(leg.t0 * 1000, true)} (${LT.fmtIn(wait)}) · get off at ${trStopName(P, leg, leg.j)} ${LT.fmt12(leg.t1 * 1000)} · ${arrive}`;
+    sub = `arrives ${LT.fmt12(leg.t0 * 1000, true)} (${LT.fmtIn(wait)})${trLate(leg.late)} · get off at ${trStopName(P, leg, leg.j)} ${LT.fmt12(leg.t1 * 1000)} · ${arrive}`;
   } else {
     const ns = busSystem.nextStop(ride.routeId, ride.m), here = ns && ns.atIndex === leg.j, left = Math.max(0, leg.t1 - now);
     icon = '🚌'; main = here ? `Get off now at ${trStopName(P, leg, leg.j)}` : `Stay on BUS ${line.id} · get off at ${trStopName(P, leg, leg.j)}`;
-    sub = `${left > 3 ? LT.fmtIn(left) + ' (' + LT.fmt12(leg.t1 * 1000) + ')' : 'now'}${rest} · ${arrive}`;
+    sub = `${left > 3 ? LT.fmtIn(left) + ' (' + LT.fmt12(leg.t1 * 1000) + ')' : 'now'}${trLate(leg.late)}${rest} · ${arrive}`;
   }
   navQ('navIcon').textContent = icon; navQ('navMain').textContent = main; navQ('navSub').textContent = sub;
   nav.line = null; mapDirty = true;
@@ -5059,71 +5347,7 @@ mapSearchEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') { const it = mapSearchItems(mapSearchEl.value)[0]; if (it) mapGoSearch(it); }
   if (e.key === 'Escape') { mapSearchEl.value = ''; mapResultsEl.style.display = 'none'; mapSearchEl.blur(); }
 });
-
 mapSearchEl.addEventListener('keyup', e => e.stopPropagation());
-
-// Public, narrow bridge for the LagTaxi module. It deliberately reuses the game's
-// own address index, road graph, Mercedes GLE factory, and player transform.
-function lagTaxiResolveAddress(query) {
-  const hit = mapSearchItems(String(query || '')).find(it => !['hint'].includes(it.type));
-  if (!hit) return null;
-  let x = Number(hit.x), z = Number(hit.z), label = hit.name || String(query);
-  if (hit.type === 'addr' && hit.st?.type === 'nstreet') {
-    const rec = hit.st.rec, b = XD.buildingByNumber(rec.idx, rec.hwy ? 0 : rec.part, hit.n);
-    if (b) { x = b.x; z = b.z; }
-    else { [x, z] = nStreetCentre(rec); }
-  } else if (hit.type === 'addr') {
-    const st = { axis: hit.st.axis, idx: hit.st.idx, part: hit.st.part, key: hit.st.axis + hit.st.idx + ':' + hit.st.part };
-    const nums = streetNumbers.get(st.key) || numberStreet(st); let key = null;
-    for (const [k, v] of nums) if (v === hit.n) { key = k; break; }
-    const b = key && buildingFromKey(key);
-    if (b) { x = b.x; z = b.z; } else [x, z] = mapStreetCentre(hit.st);
-  } else if (hit.type === 'bldg') { x = hit.b.x; z = hit.b.z; }
-  else if (hit.type === 'street') [x, z] = mapStreetCentre(hit);
-  else if (hit.type === 'nstreet') [x, z] = nStreetCentre(hit.rec);
-  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-  const p = navFree(x, z);
-  return { name: label, x: p[0], z: p[1] };
-}
-function lagTaxiSnapRoad(x, z) {
-  if (outsideOld(x, z)) {
-    const sn = getWorldGraph().snapExp(x, z);
-    return sn ? { x: sn.x, z: sn.z } : null;
-  }
-  const sn = navSnap(x, z); return sn ? { x: sn.x, z: sn.z } : null;
-}
-function lagTaxiMakeVisual() {
-  const root = makeVehicleVisual(0xffffff, 1, 'Mercedes GLE');
-  // Yellow LagTaxi lettering on both doors; same GLE body, cabin and dimensions.
-  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
-  const cx = cv.getContext('2d'); cx.clearRect(0,0,512,128); cx.font = '900 76px Arial'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-  cx.lineWidth = 5; cx.strokeStyle = '#171717'; cx.strokeText('LagTaxi',256,66); cx.fillStyle = '#f2cc16'; cx.fillText('LagTaxi',256,66);
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  for (const side of [-1,1]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.05,0.28), new THREE.MeshBasicMaterial({map:tex,transparent:true,side:THREE.DoubleSide,depthWrite:false}));
-    m.position.set(side*1.012,0.91,0.02); m.rotation.y = side < 0 ? -Math.PI/2 : Math.PI/2; root.add(m);
-  }
-  root.userData.setLights?.({head:false});
-  return root;
-}
-window.tilLagTaxiBridge = {
-  THREE, scene,
-  getPlayer: () => ({ x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y }),
-  getAddressAt: (x,z) => streetAtPoint(x,z),
-  setPassengerPose: (root, entering=false) => {
-    if (entering) { window.tilTaxiPassengerActive=true; player.position.set(root.position.x, root.position.y, root.position.z); player.rotation.y = root.rotation.y; player.visible = false; }
-    else { window.tilTaxiPassengerActive=false; const a = root.rotation.y; player.position.set(root.position.x + Math.cos(a)*7, root.position.y, root.position.z - Math.sin(a)*7); player.visible = true; player.rotation.y = a; }
-    updateCamera();
-  },
-  syncPassengerPose: root => { if (!player.visible) { player.position.set(root.position.x,root.position.y,root.position.z); player.rotation.y=root.rotation.y; } },
-  resolveAddress: lagTaxiResolveAddress,
-  snapRoad: lagTaxiSnapRoad,
-  route: (from, to) => navMakePath([from.x,from.z], {x:to.x,z:to.z,name:to.name||'destination'}),
-  makeTaxiVisual: lagTaxiMakeVisual,
-  isNight: () => worldMinutes < 6*60 || worldMinutes >= 18*60,
-  getUserId: () => window.tilGetUserId?.() || null,
-  toast: message => toast(message)
-};
 
 // ---- gestures: drag to pan, wheel / pinch to zoom, tap to inspect ------------
 const mapPtrs = new Map();
@@ -5306,6 +5530,7 @@ const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); u
 
 function animate() {
   requestAnimationFrame(animate);
+  stepLamps();
   if (document.hidden) return;
   tilFrameT = LT.nowSec();   // one shared instant per frame: buses, riders and the camera all use it
   const rawDt = clock.getDelta(), frameDt = Math.min(rawDt, 0.25), uiDt = Math.min(rawDt, 0.1);
@@ -5437,7 +5662,7 @@ function animate() {
       }
       for (const p of wh.steer) p.rotation.y = vehSteer;
     }
-    activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1);   // cabin + driver appear; hidden in the driver's own view
+    activeVehicle.root.userData.setOccupant?.(true, cameraMode === 1, cameraMode === 1 || cameraMode === 3);   // cabin + driver appear; body opens only for the views inside the car
     activeVehicle.root.userData.setPedals?.(!braking && throttle > 0 && vehicleSpeed > -1 || (throttle < 0 && vehicleSpeed < 1 && !braking) ? 1 : 0, braking ? 1 : 0);   // accelerator / brake pedals move with the keys
     activeVehicle.root.userData.setTopSpeed?.(P.topKmh);   // speedometer scale = this car's top speed
     activeVehicle.root.userData.setSpeed?.(Math.abs(vehicleSpeed) * 1.125);   // km/h on the speedometer (1 world unit = 0.31 m)
@@ -5456,8 +5681,8 @@ function animate() {
     }
     player.position.y = EXP.heightAt(player.position.x, player.position.z, player.position.y);   // up the ramps of flyovers and bridges
     activeVehicle.root.position.set(player.position.x,0.3 + player.position.y,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
-  } else if (ride || window.tilTaxiPassengerActive) {
-    if (ride) rideStep(frameDt, forward, side, moving, running);   // walking about inside a bus: the player lives in the bus's own frame
+  } else if (ride) {
+    rideStep(frameDt, forward, side, moving, running);   // walking about inside a bus: the player lives in the bus's own frame
   } else if (moving) {
     // The camera sits on the +lookAngle side of the player and looks back at it, so "forward" is the opposite direction
     // (this was reversed before: W / the forward button walked toward the camera). Left / right are unchanged.
@@ -5498,8 +5723,8 @@ function animate() {
   pumpChunks(IS_MOBILE ? 3 : 6, 1);
   busSystem.update();
   updateTrafficLights();
-  window.tilLagTaxiTick?.(frameDt);
   updateCamera();
+  if (EXP.heightAt) { forEachSolidCar(player.position.x, player.position.z, 300, activeVehicle, tiltCar); if (activeVehicle) tiltCar(activeVehicle); }
   if (!contextLost) renderer.render(scene, camera);
 }
 
@@ -5592,7 +5817,8 @@ function drawCabMap(c, W, H, p) {
   if (nx) {
     const nm = brtStopName(nx.next); c.font = '600 15px system-ui, sans-serif'; c.fillStyle = '#9eeeff';
     let t = 'Next: ' + nm; while (c.measureText(t).width > W - 150 && t.length > 8) t = t.slice(0, -2); c.fillText(t + (t.length < ('Next: ' + nm).length ? '…' : ''), 18, 33);
-    c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s', W - 70, 14);
+    c.textAlign = 'right'; c.fillStyle = '#35e07a'; c.font = 'bold 17px system-ui, sans-serif'; c.fillText(Math.max(0, Math.round(nx.inSec)) + ' s · ' + LT.fmt12(LT.nowMs() + nx.inSec * 1000, true), W - 70, 14);
+    if (Math.abs(nx.late) >= 5) { c.fillStyle = '#ffb020'; c.font = 'bold 13px system-ui, sans-serif'; c.fillText(Math.round(Math.abs(nx.late)) + (nx.late > 0 ? ' s late' : ' s early'), W - 70, 33); }
   }
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
@@ -5657,7 +5883,7 @@ const busSystem = createBusSystem({
   blockedBy: o => busBlockedBy(o),   // is a walker / car in this box? (the bus brakes, goes round, pushes)
   drawCabMap: (c, W, H, p) => drawCabMap(c, W, H, p),   // the driver's centre screen: city map, heading up
   makeDriverModel: () => makeBusDriverModel(), freeDriverModel: m => freeBusDriverModel(m),   // the bus driver is the player's own character model in a uniform
-  isDark: () => LT.daylight() < 0.3,   // dusk / night: headlights on
+  isDark: () => darkness() > 0.2,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6, hAt: aveHalfG,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
@@ -5706,14 +5932,13 @@ function boardBus(b) {
   if (ride || activeVehicle || !b) return;
   const bp = busSystem.getBusPose(b.routeId, b.m, {});
   if (!bp || !bp.atStop || bp.doorOpen < 0.2) { toast('The bus doors are closed. Board while they are open at a stop.'); return; }
-  const dx = player.position.x - bp.x, dz = player.position.z - bp.z, l = dx * Math.sin(bp.yaw) + dz * Math.cos(bp.yaw);
-  const doorZ = (Math.abs(l / BUS_SC - BUS_DOOR_Z[0]) <= Math.abs(l / BUS_SC - BUS_DOOR_Z[1]) ? BUS_DOOR_Z[0] : BUS_DOOR_Z[1]) * BUS_SC;
-  ride = { routeId: b.routeId, m: b.m, lx: RIDE_BOX.x0 + 0.3, lz: doorZ, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
+  ride = { routeId: b.routeId, m: b.m, lx: BUS_EYE.x, lz: BUS_EYE.z, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
   busSystem.setRider(b.routeId, b.m);
   player.position.y = RIDE_Y + bp.y;
   if (typeof navOnBoard === 'function') navOnBoard(b);
   ride.prevCam = cameraMode; setCameraMode(1);          // eye camera inside the bus
-  lookAngle = bp.yaw + Math.PI; lookPitch = 0.03; ride.rel = 0;   // default view: facing the way the bus drives, level, so the city ahead is seen clearly (drag to look around)
+  lookAngle = bp.yaw + Math.PI + BUS_EYE.yaw; lookPitch = BUS_EYE.pitch; ride.rel = 0;   // default view (drag to look around)
+  delete camAdj['1b'];   // every boarding starts from exactly the default view
   toast('You boarded BUS ' + b.routeId + '. Walk about freely · camera button changes view · press E to exit at a stop.');
   updateBusUi();
 }
@@ -5817,7 +6042,7 @@ function updateBusUi() {
     const bp = busSystem.getBusPose(ride.routeId, ride.m, {}), ns = busSystem.nextStop(ride.routeId, ride.m);
     title = `BUS ${ride.routeId} → ${busToward(ride.routeId, ride.m)}`;
     if (bp && bp.atStop) { info = `At ${ns && ns.at ? brtStopName(ns.at) : 'the stop'} · doors open ${Math.max(0, Math.ceil(bp.secondsOfDoors))} s`; enabled = bp.doorOpen >= 0.2; label = `E — EXIT (${Math.max(1, Math.ceil(bp.secondsOfDoors))})`; }
-    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})` : 'Riding'; enabled = false; label = 'EXIT AT STOP'; }
+    else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})${trLate(ns.late)}` : 'Riding'; enabled = false; label = 'EXIT AT STOP'; }
   } else if (!activeVehicle) {
     const b = busSystem.boardable(player.position.x, player.position.z);
     if (b) { route = b.route; title = `BUS ${b.routeId} → ${busToward(b.routeId, b.m)}`; info = `Doors open: ${Math.max(0, Math.ceil(b.secondsOfDoors))} s left · bus ${b.m + 1} of ${b.route.fleet}`; label = `E — ENTER (${Math.max(1, Math.ceil(b.secondsOfDoors))})`; }
