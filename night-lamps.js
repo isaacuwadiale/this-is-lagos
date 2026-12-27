@@ -24,13 +24,14 @@ varying vec3 vLampW; varying float vLampObj; uniform sampler2D uLampMap; uniform
 vec3 lampLight() {
   vec2 uv = (vLampW.xz - uLampBox.xy) / uLampBox.z;
   if (uLampNight <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
-  vec2 t = texture2D(uLampMap, uv).rg;
+  vec3 t = texture2D(uLampMap, uv).rgb;   // g: warm door / park lamps, b: white road lamps
   if (vLampObj > 0.5) {   // soft average around the object: no patch edges on its body, true colour at most
     vec2 d = vec2(7.0 / uLampBox.z);
-    float a = (t.g + texture2D(uLampMap, uv + d).g + texture2D(uLampMap, uv - d).g + texture2D(uLampMap, uv + vec2(d.x, -d.y)).g + texture2D(uLampMap, uv - vec2(d.x, -d.y)).g) / 5.0;
+    vec3 s = (t + texture2D(uLampMap, uv + d).rgb + texture2D(uLampMap, uv - d).rgb + texture2D(uLampMap, uv + vec2(d.x, -d.y)).rgb + texture2D(uLampMap, uv - vec2(d.x, -d.y)).rgb) / 5.0;
+    float a = max(s.g, s.b);
     return vec3(min(1.0, a * 3.0) * uLampNight / 1.3);
   }
-  return vec3(1.0, 0.93, 0.82) * t.g * 4.2 * uLampNight * (1.0 - smoothstep(17.0, 22.0, vLampW.y));
+  return max(vec3(1.0, 0.93, 0.82) * t.g, vec3(0.9, 0.95, 1.0) * t.b) * 4.2 * uLampNight * (1.0 - smoothstep(21.0, 27.0, vLampW.y));   // high enough for flyover decks
 }`;
 C.lights_fragment_end += '\nreflectedLight.indirectDiffuse += diffuseColor.rgb * lampLight() * 1.05;';
 C.fog_fragment += `
@@ -60,6 +61,12 @@ export function setLamps(spots, night, px, pz) {
   g.globalCompositeOperation = 'lighten';
   for (const q of spots) {   // one spot for one bulb: a soft-edged patch straight under it
     g.save(); g.translate((q.x - x0) * k, (q.z - z0) * k); g.rotate(Math.atan2(q.uz, q.ux));
+    if (q.road) {   // road lamp: long soft oval, wide enough to meet the next lamp's
+      g.scale(30 * k, 44 * k);
+      const r = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+      r.addColorStop(0, 'rgb(0,0,170)'); r.addColorStop(0.55, 'rgb(0,0,110)'); r.addColorStop(1, '#000');
+      g.fillStyle = r; g.fillRect(-1, -1, 2, 2); g.restore(); continue;
+    }
     g.save(); g.scale(Math.max(q.w, 2.5) * 3 * k, Math.max(q.l, 2.5) * 4 * k);   // weak, short glow around the spot
     const h = g.createRadialGradient(0, 0, 0, 0, 0, 1);
     h.addColorStop(0, 'rgb(0,85,0)'); h.addColorStop(0.55, 'rgb(0,45,0)'); h.addColorStop(1, '#000');

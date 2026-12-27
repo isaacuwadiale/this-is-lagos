@@ -359,7 +359,7 @@ const shadeMat = new THREE.MeshBasicMaterial({
 const BUS_SHELTER_HEIGHT = 18.33;
 const STREETLIGHT_HEIGHT = BUS_SHELTER_HEIGHT * 1.5 * 1.5;
 const poleMat = mat(0x59645e, 0.55);
-const lampGlow = newMat({ color: 0xffe7ad, emissive: 0xffc66b, emissiveIntensity: 0.15, roughness: 0.3 });
+const lampGlow = newMat({ color: 0xf6f9ff, emissive: 0xdde8ff, emissiveIntensity: 0.15, roughness: 0.3 });
 // Lightweight bus shelter parts: shared assets, instanced per streamed chunk.
 // Keep the established 18.33-unit shelter height; do not compress it to the roof height
 // used by the earlier compact placeholder version.
@@ -388,11 +388,14 @@ if ('colorSpace' in busLaneTexture) busLaneTexture.colorSpace = THREE.SRGBColorS
 // Same kind of material as the lane lines (flat white, same polygon offset); alphaTest instead of blending = it behaves like painted road.
 const busLaneMarkMat = new THREE.MeshBasicMaterial({ map: busLaneTexture, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 keepVisible(poleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
+keepVisible(lampPoleMat, { extX: 0.6, extZ: 0.6, key: 'pole' });
 const poleGeo = new THREE.CylinderGeometry(0.3, 0.52, STREETLIGHT_HEIGHT * 1.2, 7); poleGeo.translate(0, STREETLIGHT_HEIGHT * 0.6, 0);   // 20% taller, for the top arm
 const armGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 6); armGeo.rotateZ(-Math.PI / 2); armGeo.translate(0.5, STREETLIGHT_HEIGHT - 0.7, 0);
 const headGeo = new THREE.BoxGeometry(2.6, 0.42, 1.0); headGeo.translate(0, STREETLIGHT_HEIGHT - 0.5, 0);
-const topArmGeo = armGeo.clone().translate(0, STREETLIGHT_HEIGHT * 0.2, 0);                       // second, longer arm over the lanes
-const topHeadGeo = new THREE.BoxGeometry(5.2, 0.84, 2.0).rotateZ(0.17).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.5, 0);
+const lampPoleMat = mat(0xaeb4ba, 0.45);
+// one curved arm: it rises out of the pole and levels off over the road (length 1, stretched to the reach of each lamp)
+const topArmGeo = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, -2.8, 0), new THREE.Vector3(0.12, 0, 0), new THREE.Vector3(1, 0, 0)), 8, 0.22, 6).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.7, 0);                       // second, longer arm over the lanes
+const topHeadGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(5.4, 1.1, 2.4).rotateZ(0.12).translate(0, STREETLIGHT_HEIGHT * 1.2 - 0.5, 0);
 const slPoolMat = new THREE.MeshBasicMaterial({
   map: radialCanvasTex({ r0: 0, s: [[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,.55)'], [1, 'rgba(255,255,255,0)']] }),
   color: 0xffc46e, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -403,7 +406,7 @@ const slRealLights = [];
 {
   const physical = parseInt(THREE.REVISION, 10) >= 155;
   for (let i = 0; i < 0; i++) {   // no lights that follow the player: only the fixed lamp and door pools
-    const L = new THREE.PointLight(0xffd28a, 0, 170, physical ? 1 : 1.5);
+    const L = new THREE.PointLight(0xe6eeff, 0, 170, physical ? 1 : 1.5);
     L.userData.peak = physical ? 120 : 2.2;
     scene.add(L); slRealLights.push(L);
   }
@@ -1937,10 +1940,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const rot = side < 0 ? 0 : Math.PI;                     // the arm's local +x axis must point toward the road
       const hx = px + toRoad * armLen * 0.9;
       poles.push({ x: px, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(px, q);
-      arms.push({ x: px, y: 0, z: q, ry: rot, sx: armLen, sy: 1, sz: 1 });
       const reach = half + POLE_LINE - (stripG(gx) + AVE_HALF / 2);   // out to the middle of this direction's lanes
       topArms.push({ x: px, y: 0, z: q, ry: rot, sx: reach, sy: 1, sz: 1 }); topHeads.push({ x: px + toRoad * reach, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
-      heads.push({ x: hx, y: 0, z: q, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: hx, y: 0.1, z: q, sx: 120, sy: 1, sz: 120 });
     }
     // Modern glass shelters, one on each pavement of the avenue, directly opposite each other and open to the road.
@@ -2007,10 +2008,8 @@ function buildRoads(cx, cz, group, asphaltRecs) {
       const rot = side * Math.PI / 2;
       const hz = pz + toRoad * armLen * 0.9;
       poles.push({ x: q, y: 0, z: pz, ry: rot, sx: 1, sy: 1, sz: 1 }); registerPole(q, pz);
-      arms.push({ x: q, y: 0, z: pz, ry: rot, sx: armLen, sy: 1, sz: 1 });
       const reach = half + POLE_LINE - (stripG(gz) + AVE_HALF / 2);
       topArms.push({ x: q, y: 0, z: pz, ry: rot, sx: reach, sy: 1, sz: 1 }); topHeads.push({ x: q, y: 0, z: pz + toRoad * reach, ry: rot, sx: 1, sy: 1, sz: 1 });
-      heads.push({ x: q, y: 0, z: hz, ry: rot, sx: 1, sy: 1, sz: 1 });
       if (isAve) pools.push({ x: q, y: 0.1, z: hz, sx: 120, sy: 1, sz: 120 });
     }
     if (isAve) for (const q of fa.stops) for (const side of [-1, 1]) {
@@ -2161,10 +2160,10 @@ function buildRoads(cx, cz, group, asphaltRecs) {
   batch(white, UNIT_BOX, paintWhite, group);
   batch(roadArrows, roadArrowGeo, paintWhite, group, false, 1);
   batch(yellow, UNIT_BOX, paintYellow, group);
-  batch(poles, poleGeo, poleMat, group);
+  batch(poles, poleGeo, lampPoleMat, group);
   batch(arms, armGeo, poleMat, group);
   batch(heads, headGeo, lampGlow, group);
-  batch(topArms, topArmGeo, poleMat, group);
+  batch(topArms, topArmGeo, lampPoleMat, group);
   batch(topHeads, topHeadGeo, lampGlow, group);
   batch(tlMast, tlMastGeo, tlMastMat, group);
   { const lm = batch(tlLamp, tlLampGeo, tlLampMat, group); if (lm) { lm.userData.tlMeta = tlHeadMeta; lm.userData.tramCrs = new Set(tlHeadMeta.map(m => m[3]).filter(Boolean)); tlColour(lm, tlStates()); tlLampMeshes.add(lm); } }
@@ -3846,7 +3845,7 @@ function updateNightSpots(n) {
 function* lampStages(n) {
   const px = player.position.x, pz = player.position.z;
   const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
-  const head = (x, z, ux, uz, top) => spots.push({ x, z, ux, uz, w: top ? 8 : 4, l: top ? 3 : 1.6 });
+  const head = (x, z, ux, uz) => spots.push({ x: x + ux * 5, z: z + uz * 5, ux, uz, road: true });   // wide white pool, thrown toward the road
   const specs = new Set();   // every building on screen
   scene.traverse(o => {   // old-city street lamps: exactly the heads that are on screen
     if (o.userData.specs && shown(o)) for (const b of o.userData.specs) specs.add(b);

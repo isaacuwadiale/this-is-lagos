@@ -103,6 +103,15 @@ function junctionPaint(P, j) {
     }
   }
 }
+// one street lamp: a slim pole with a curved arm and white head for each direction it serves
+function lampAssembly(inst, x, y, z, arms) {
+  inst.lampPole.push({ x, y, z, sx: 0.9, sy: 37.8, sz: 0.9 });
+  for (const [ux, uz, L] of arms) {
+    const ry = Math.atan2(-uz, ux);
+    inst.lampArm.push({ x, y: y + 37.2, z, ry, sx: L, sy: 1, sz: 1 });
+    inst.head.push({ x: x + ux * L, y: y + 36.7 + L / 1000, z: z + uz * L, ry, rz: 0.12, sx: 5.4, sy: 1.1, sz: 2.4 });
+  }
+}
 // ---------------------------------------------------------------- one road segment
   for (const s of net.segs) {
     const info = s.info, hw = info.hw, len = s.len, nx = -s.dz, nz = s.dx, walk = info.walk;
@@ -256,10 +265,7 @@ function junctionPaint(P, j) {
         const lamp = (o, dirx, dirz, arms) => {
           const x = s.ax + s.dx * a + nx * o, z = s.az + s.dz * a + nz * o;
           if (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 2.5, s.line)) return;
-          inst.pole.push({ x, y: 0, z, sx: 0.9, sy: 37.8, sz: 0.9 });
-          // top arm(s): one-sided poles reach the road centre, a median pole reaches the middle of each direction
-          for (const [ux, uz] of arms) { const L = o ? Math.abs(o) : info.hw / 2, ry = Math.atan2(-uz, ux); inst.arm.push({ x: x + ux * L / 2, y: 37.2, z: z + uz * L / 2, ry, sx: L, sy: 0.55, sz: 0.55 }); inst.head.push({ x: x + ux * L, y: 36.7 + (o ? info.hw : info.hw / 2) / 1000, z: z + uz * L, ry, rz: 0.17, sx: 6.4, sy: 1.4, sz: 3.2 }); }
-          for (const [ux, uz, L] of arms) { const ry = Math.atan2(-uz, ux); inst.arm.push({ x: x + ux * L / 2, y: 30.9, z: z + uz * L / 2, ry, sx: L, sy: 0.55, sz: 0.55 }); inst.head.push({ x: x + ux * (L - 1), y: 30.4, z: z + uz * (L - 1), ry, sx: 3.2, sy: 0.7, sz: 1.6 }); }
+          lampAssembly(inst, x, 0, z, arms.map(([ux, uz]) => [ux, uz, o ? Math.abs(o) : info.hw / 2]));
           colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 });
         };
         if (info.hwy) lamp(0, 0, 0, [[nx, nz, 10], [-nx, -nz, 10]]);
@@ -299,6 +305,16 @@ function junctionPaint(P, j) {
       if (s.B.j && hi - lo > 80) signAt(hi - 46, 1, SIGN_CELLS.ped, -s.dx, -s.dz);
       if (s.A.j && hi - lo > 80) signAt(lo + 46, -1, SIGN_CELLS.ped, s.dx, s.dz);
       if (info.hwy && D.hash(s.e.i, s.e.k, 43) < 0.6 && hi - lo > 140) gantry(st, s, (lo + hi) / 2, elev(0));
+    }
+    // bridges and flyovers: the same lamps standing on the deck (highways on the centre line, other roads on the deck shoulder)
+    if (!tiny && hi - lo > 30 && anyElev) {
+      for (let a = lo + 6, k = 0; a < hi; a += 64, k++) {
+        const y = elev(a), sd = k % 2 ? 1 : -1, o = info.hwy ? 0 : sd * (hwAt(a) + walk - 1.2);
+        const x = s.ax + s.dx * a + nx * o, z = s.az + s.dz * a + nz * o;
+        if (y < 3 && (D.tramDist(x, z) < D.TRAM.HALF + 6 || D.onRoad(x, z, 2.5, s.line))) continue;
+        lampAssembly(st.inst, x, y, z, info.hwy ? [[nx, nz, hw / 2], [-nx, -nz, hw / 2]] : [[-sd * nx, -sd * nz, Math.abs(o)]]);
+        if (y < 0.3) st.colliders.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 });   // no collider up on a deck: it would also block the road below
+      }
     }
     for (const z of stops) busStop(st, s, z, hw, walk, pt);
   }
