@@ -289,7 +289,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     const r = Math.round(speedKmh);
     if (r !== lastShown) {
       lastShown = r;
-      digiCtx.fillStyle = '#02050a'; digiCtx.fillRect(0, 0, 128, 48);
+      digiCtx.clearRect(0, 0, 128, 48);   // no backing patch: only the number shows
       digiCtx.shadowBlur = 0;
       digiCtx.fillStyle = '#ffffff'; digiCtx.font = 'bold 24px sans-serif'; digiCtx.textAlign = 'center'; digiCtx.textBaseline = 'middle'; digiCtx.fillText(String(r), 64, 20);
       digiCtx.fillStyle = '#ffffff'; digiCtx.font = 'bold 9px sans-serif'; digiCtx.fillText('km/h', 64, 38); digiCtx.shadowBlur = 0;
@@ -363,7 +363,7 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     speedNeedle = new THREE.Mesh(ndl(), nMat); speedNeedle.position.set(-(382 / 512 - 0.5) * 0.40, 0, -0.004); cl.add(speedNeedle);
     const dcv = document.createElement('canvas'); dcv.width = 128; dcv.height = 48; digiCtx = dcv.getContext('2d');
     digiTex = new THREE.CanvasTexture(dcv); if (THREE.SRGBColorSpace) digiTex.colorSpace = THREE.SRGBColorSpace; lastShown = -1;
-    const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, toneMapped: false }));
+    const digi = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.028), new THREE.MeshBasicMaterial({ map: digiTex, transparent: true, toneMapped: false }));
     digi.rotation.y = Math.PI; digi.position.set(0, 0.016, -0.003); cl.add(digi);
     // turn-signal indicator arrows between the two dials (green, blink with the signal lamps outside)
     const arrowShape = new THREE.Shape(); [[0.021, 0], [0.002, 0.019], [0.002, 0.008], [-0.021, 0.008], [-0.021, -0.008], [0.002, -0.008], [0.002, -0.019]].forEach(([x, y], i) => i ? arrowShape.lineTo(x, y) : arrowShape.moveTo(x, y));
