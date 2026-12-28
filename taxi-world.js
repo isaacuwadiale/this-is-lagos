@@ -10,12 +10,12 @@ const code = id => 'Taxi ' + number(id);
 
 export function createTaxiSystem(ctx) {
   const { THREE, scene, player } = ctx;
-  const VS = ctx.VEHICLE_SCALE, POOL = ctx.IS_MOBILE ? 3 : 5, DRAW_R = ctx.IS_MOBILE ? 330 : 460;
+  const VS = ctx.VEHICLE_SCALE, POOL = ctx.IS_MOBILE ? 2 : 3, DRAW_R = ctx.IS_MOBILE ? 330 : 460;
   const sb = () => window.tilSupabase;
   let E = null, uid = null, riding = false, boarding = null, dirty = true;
   let rows = [], byTaxi = new Map(), mine = null, setupMissing = false, pollBusy = false, pollAt = 0, coarseAt = 0, warm = 0;
   let near = [], leaving = false, frames = 0, lastYaw = null, doneSince = 0, busy = false;
-  const trips = new Map(), patrolDelay = new Map(), pool = [];
+  const trips = new Map(), pool = [];
 
   // ---------------------------------------------------------------- engine (built when first needed)
   function engine() {
@@ -49,7 +49,7 @@ export function createTaxiSystem(ctx) {
     const key = r.id + ':' + (r.boarded_at || 0) + ':' + (r.completed_at || 0);
     let t = trips.get(key);
     if (t) return t;
-    t = { key, delay: 0 };
+    t = { key };
     t.dispatch = makeDispatch(r);
     if (r.boarded_at != null) t.ride = makeRide(r, t.dispatch);
     if (r.completed_at != null) {
@@ -74,15 +74,15 @@ export function createTaxiSystem(ctx) {
     }
     return { kind: 'patrol', offset: offsetOf(id), r: null };
   }
-  function poseOf(id, at, delay, out = {}) {
+  // Every taxi keeps to the shared timetable: it is in the same place on every player's screen and only ever stops
+  // where the timetable says (red lights, pickup, destination). Around obstacles it changes lane, it does not stop and start.
+  function poseOf(id, at, out = {}) {
     const a = activity(id, at), e = engine();
-    if (a.kind === 'patrol') e.patrolAt(id, a.offset, at - delay, out);
-    else e.tripAt(a.trip, a.t - (a.kind === 'return' ? 0 : delay), out);
+    if (a.kind === 'patrol') e.patrolAt(id, a.offset, at, out);
+    else e.tripAt(a.trip, a.t, out);
     out.kind = a.kind; out.a = a;
     return out;
   }
-  const delayOf = id => { const r = byTaxi.get(id); if (r && r.completed_at == null) return tripsFor(r).delay; return patrolDelay.get(id) || 0; };
-  const setDelay = (id, v) => { const r = byTaxi.get(id); if (r && r.completed_at == null) tripsFor(r).delay = v; else if (v > 0) patrolDelay.set(id, v); else patrolDelay.delete(id); };
 
   // ---------------------------------------------------------------- the car: the game's own Mercedes, white, "LagTaxi" in yellow on both sides
   // each drawn taxi has its own small side panel: "LagTaxi" and the taxi's number, both yellow. Repainted when the car is reused.
@@ -106,14 +106,14 @@ export function createTaxiSystem(ctx) {
       m.position.set(sg * 1.022, 0.72, -0.08); m.rotation.y = sg * Math.PI / 2; root.add(m);
     }
     root.scale.setScalar(VS); root.visible = false; scene.add(root);
-    return { root, car, brand, brandTex, isTaxi: true, id: -1, lat: 0, goal: 0, sigUntil: 0, occ: null, yaw: 0, blockedFor: 0, stopped: false };
+    return { root, car, brand, brandTex, isTaxi: true, id: -1, change: { from: 0, to: 0, s0: 0, len: 1 }, path: null, lastS: 0, occ: null, stopped: false, speed: 0 };
   }
   const slotOf = id => pool.find(s => s.id === id);
   function assign() {
     const px = player.position.x, pz = player.position.z;
     const want = near.filter(n => n.d < DRAW_R).slice(0, POOL).map(n => n.id);
     if (mine && mine.completed_at == null) {
-      const p = poseOf(mine.taxi, now(), delayOf(mine.taxi));
+      const p = poseOf(mine.taxi, now());
       if ((riding || Math.hypot(p.x - px, p.z - pz) < 700) && !want.includes(mine.taxi)) { want.unshift(mine.taxi); want.length = Math.min(want.length, POOL); }
     }
     for (const s of pool) if (s.id >= 0 && !want.includes(s.id)) { s.root.visible = false; s.car.userData.setOccupant?.(false); s.occ = null; s.id = -1; }
@@ -121,13 +121,13 @@ export function createTaxiSystem(ctx) {
       if (slotOf(id)) continue;
       let s = pool.find(q => q.id < 0);
       if (!s) { if (pool.length >= POOL) continue; s = makeCar(); pool.push(s); }
-      Object.assign(s, { id, lat: 0, goal: 0, sigUntil: 0, blockedFor: 0, stopped: false, yaw: null });
+      Object.assign(s, { id, change: { from: 0, to: 0, s0: 0, len: 1 }, path: null, lastS: 0, stopped: false, speed: 0 });
       paintBrand(s);
     }
   }
   function coarse() {
     const e = engine(), px = player.position.x, pz = player.position.z, t = now(), list = [];
-    for (let id = 0; id < warm; id++) { const p = poseOf(id, t, delayOf(id)); const d = Math.hypot(p.x - px, p.z - pz); if (d < 900) list.push({ id, d }); }
+    for (let id = 0; id < warm; id++) { const p = poseOf(id, t); const d = Math.hypot(p.x - px, p.z - pz); if (d < 900) list.push({ id, d }); }
     near = list.sort((a, b) => a.d - b.d);
     assign();
   }
@@ -151,69 +151,58 @@ export function createTaxiSystem(ctx) {
     }
     return gap;
   }
+  // ---- moving like a real car: the front wheels lead along the line, the rear wheels follow, so the body swings after them
+  const WHEELBASE = 2.92 * VS;
+  const offsetAt = (c, q) => { const k = Math.max(0, Math.min(1, (q - c.s0) / c.len)); return c.from + (c.to - c.from) * k * k * (3 - 2 * k); };
+  function axle(path, change, q) {   // where an axle is, `q` units along the route (including the lane change under way)
+    const e = engine(), inside = Math.max(0, Math.min(path.len, q)), p = e.pointAt(path, inside), over = q - inside, lat = offsetAt(change, q);
+    return { x: p.x + Math.sin(p.yaw) * over - Math.cos(p.yaw) * lat, z: p.z + Math.cos(p.yaw) * over + Math.sin(p.yaw) * lat };
+  }
   function drive(s, dt) {
     const t = now(), id = s.id;
-    let delay = delayOf(id);
-    const p = poseOf(id, t, delay), a = p.a;
-    const remaining = a.trip ? a.trip.path.len - p.s : 1e9;
-    const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
-    const here = { x: p.x + rx * s.lat, z: p.z + rz * s.lat, yaw: p.yaw };
-    const list = obstacles(here.x, here.z, s);
-    const look = 10 + p.v * 1.1;
-    const goalShift = s.goal - s.lat;
-    let gap = gapIn(list, here, goalShift, -2, look + 20);
-    const canChange = p.half >= 24 && !p.bus && remaining > 80;
-    // lanes beside the normal one: further in on wide roads (left), otherwise the bus lane (right), which is only borrowed to get past
-    const options = p.half >= 36 ? [0, -12, 12] : [0, 12];
-    if (canChange && gap < look) {
-      for (const o of options) {
-        if (o === s.goal) continue;
-        if (gapIn(list, here, o - s.lat, -28, 75) === Infinity) { s.goal = o; s.sigSide = o > s.lat ? 2 : 1; s.sigUntil = t + 2.2; s.moveAt = t + 0.6; break; }
-      }
-    } else if (s.goal !== 0 && gapIn(list, here, -s.lat, -28, 70) === Infinity && t > (s.moveAt || 0) + 1.2) {
-      s.goal = 0; s.sigSide = s.lat > 0 ? 1 : 2; s.sigUntil = t + 2.2; s.moveAt = t + 0.6;
-    }
-    if (!canChange && s.goal !== 0 && remaining <= 80) { s.goal = 0; s.moveAt = 0; }
-    if (t >= (s.moveAt || 0)) s.lat += Math.max(-8 * dt, Math.min(8 * dt, s.goal - s.lat));
+    const p = poseOf(id, t), a = p.a, path = p.path;
+    let c = s.change;
+    // a new route, or a new lap: keep the lane the car is in
+    if (path !== s.path || p.s < s.lastS - 5) { const here = s.path ? offsetAt(c, s.lastS) : 0; c = s.change = { from: here, to: here, s0: 0, len: 1 }; s.path = path; }
+    s.lastS = p.s;
+    const remaining = a.trip ? path.len - p.s : 1e9;
+    const changing = p.s < c.s0 + c.len && c.from !== c.to;
 
-    // slow or stop behind whatever is still in the way; wait at a red light if this taxi has fallen behind its plan
-    gap = gapIn(list, here, 0, -2, look + 20);
-    let hold = gap < 3 ? 1 : gap < look ? Math.max(0, 1 - gap / look) : 0;
-    if (delay > 0.4 && a.trip) { const h = a.trip.path.holds.find(q => q.s >= p.s && q.s - p.s < 5); if (h && !h.open(t)) hold = 1; }
-    s.blockedFor = hold >= 1 ? s.blockedFor + dt : 0;
-    if (s.blockedFor > 25) hold = 0;                                                       // never stuck for ever (e.g. a car abandoned across the lane)
-    if (a.kind !== 'return') {
-      if (hold > 0 && p.v > 0.5) delay += dt * hold;
-      else if (hold >= 1) delay += dt;
-      else if (p.v < 0.5 && delay > 0 && !p.done) delay = Math.max(0, delay - dt);   // a planned stop absorbs the lost time
-      setDelay(id, Math.min(delay, 600));
+    // look ahead and pick a lane; the change is spread over distance, so a standing taxi never slides sideways
+    if (!changing && p.v > 4) {
+      const lat = c.to, here = { x: p.x - Math.cos(p.yaw) * lat, z: p.z + Math.sin(p.yaw) * lat, yaw: p.yaw };
+      const list = obstacles(here.x, here.z, s), look = 25 + p.v * 1.2;
+      const len = Math.max(36, p.v * 1.1), s0 = p.s + Math.max(5, p.v * 0.45);      // indicator first, then steer
+      const start = to => { c = s.change = { from: lat, to, s0, len }; };
+      const canChange = p.half >= 24 && !p.bus && remaining > 130;
+      if (canChange && gapIn(list, here, 0, -2, look + 20) < look) {
+        const lanes = p.half >= 36 ? [0, -12, 12] : [0, 12];                        // further in on wide roads, otherwise borrow the bus lane
+        for (const o of lanes) if (o !== lat && gapIn(list, here, o - lat, -28, look + 20) === Infinity) { start(o); break; }
+      } else if (lat !== 0 && (!canChange || gapIn(list, here, -lat, -28, look + 20) === Infinity)) start(0);
     }
-    s.stopped = p.v < 0.5 || hold >= 1;
 
-    const y = ctx.deckY(here.x, here.z, p.yaw);
-    s.root.position.set(here.x, 0.3 + y, here.z);
-    const lean = Math.max(-0.16, Math.min(0.16, -(s.goal - s.lat) * 0.03)) * (p.v > 3 ? 1 : 0);
-    s.root.rotation.y = p.yaw + lean;
+    const front = axle(path, c, p.s + WHEELBASE / 2), rear = axle(path, c, p.s - WHEELBASE / 2), ahead = axle(path, c, p.s + WHEELBASE / 2 + 2);
+    const x = (front.x + rear.x) / 2, z = (front.z + rear.z) / 2, yaw = Math.atan2(front.x - rear.x, front.z - rear.z);
+    const turn = Math.atan2(ahead.x - front.x, ahead.z - front.z) - yaw;
+    const steer = Math.max(-0.62, Math.min(0.62, Math.atan2(Math.sin(turn), Math.cos(turn)) * 1.5));   // drawn a little larger, so it can be seen
+    s.stopped = p.v < 0.5; s.speed = p.v;
+
+    s.root.position.set(x, 0.3 + ctx.deckY(x, z, yaw), z);
+    s.root.rotation.y = yaw;
     s.root.visible = true;
 
-    const wh = s.car.userData.wheels, turnRate = s.yaw == null || dt <= 0 ? 0 : Math.atan2(Math.sin(p.yaw - s.yaw), Math.cos(p.yaw - s.yaw)) / dt;
-    s.yaw = p.yaw;
-    const v = hold >= 1 ? 0 : p.v;
-    for (const w of wh.spin) w.rotation.x += v / VS / wh.radius * dt;
-    const steer = v > 2 ? Math.max(-0.6, Math.min(0.6, turnRate * 2.92 * VS / v)) : 0;
+    const wh = s.car.userData.wheels;
+    for (const w of wh.spin) w.rotation.x += p.v / VS / wh.radius * dt;
     for (const w of wh.steer) w.rotation.y = steer;
-    let sig = t < s.sigUntil ? s.sigSide : p.sig;
-    if (s.blockedFor > 4) sig = 3;                                                         // unexpected stop: hazards
-    s.car.userData.setLights({ head: ctx.isDark(), brake: p.brake || hold > 0.2, reverse: false, ...ctx.sigLit(sig || 0) });
+    const signalling = p.s < c.s0 + c.len && c.from !== c.to;
+    const sig = signalling ? (c.to > c.from ? 2 : 1) : p.sig;
+    s.car.userData.setLights({ head: ctx.isDark(), brake: p.brake, reverse: false, ...ctx.sigLit(sig || 0) });
 
-    // driver behind the wheel; only the nearest cars build the cabin interior
-    const inside = riding && mine && mine.taxi === id;
-    // (a cabin once built stays in memory, so only two of the drawn taxis ever get one, plus the player's own)
-    const close = (inside || (mine && mine.taxi === id) || s.cabin || pool.filter(q => q.cabin).length < 2) && (inside || Math.hypot(here.x - player.position.x, here.z - player.position.z) < 70);
-    if (close) s.cabin = true;
-    const occ = !close ? 'off' : inside && (ctx.cameraMode() === 1 || ctx.cameraMode() === 3) ? 'open' : 'on';
+    // only my own taxi builds a driver and cabin: building them for passing taxis made the game stutter
+    const own = !!mine && mine.taxi === id, inside = riding && own;
+    const occ = !own ? 'off' : inside && (ctx.cameraMode() === 1 || ctx.cameraMode() === 3) ? 'open' : 'on';
     if (occ !== s.occ) { s.occ = occ; s.car.userData.setOccupant?.(occ !== 'off', false, occ === 'open'); }
-    if (close) { s.car.userData.setSteer?.(steer * 3); s.car.userData.setSpeed?.(v * UNIT_KMH); }
+    if (own) { s.car.userData.setSteer?.(steer * 3); s.car.userData.setSpeed?.(p.v * UNIT_KMH); }
   }
 
   // ---------------------------------------------------------------- server
@@ -281,7 +270,7 @@ export function createTaxiSystem(ctx) {
     try {
       const tr = tripsFor(mine), a = activity(mine.taxi);
       const base = a.trip || tr.dispatch, t = now();
-      const back = makeReturn(mine.taxi, base, Math.max(0, Math.min(base.dur, a.t - (tr.delay || 0))), t);
+      const back = makeReturn(mine.taxi, base, Math.max(0, Math.min(base.dur, a.t)), t);
       const res = await rpc('til_taxi_finish', { p_booking: mine.id, p_return_seconds: Math.ceil(back?.dur || 60) });
       await poll();
       if (res?.refunded) { try { window.tilRefreshPlayerData?.(); } catch (_) {} }
@@ -291,7 +280,7 @@ export function createTaxiSystem(ctx) {
   }
 
   // ---------------------------------------------------------------- boarding and leaving (E), like the bus
-  function myPose() { return mine ? poseOf(mine.taxi, now(), delayOf(mine.taxi)) : null; }
+  function myPose() { return mine ? poseOf(mine.taxi, now()) : null; }
   function arrived(p, slot) {
     if (!p || p.kind !== 'dispatch') return false;
     return p.done || (p.a.trip.path.len - p.s < 30 && !!slot && slot.stopped);
@@ -358,30 +347,29 @@ export function createTaxiSystem(ctx) {
   }
 
   // ---------------------------------------------------------------- the E button on screen
-  document.head.insertAdjacentHTML('beforeend', `<style>#tilTaxiUi{position:fixed;left:50%;transform:translateX(-50%);bottom:128px;z-index:1502;display:none;align-items:center;gap:10px;max-width:calc(100vw - 20px);box-sizing:border-box;padding:8px 10px 8px 14px;border-radius:16px;background:rgba(8,28,18,.93);color:#fff;font:13px/1.3 "DM Sans",system-ui,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.4)}#tilTaxiUi.on{display:flex}#tilTaxiUi b{display:block}#tilTaxiUi small{opacity:.85}#tilTaxiUi button{border:0;border-radius:12px;padding:11px 14px;background:#ffd000;color:#2b2100;font:800 12px "DM Sans",system-ui,sans-serif;cursor:pointer;white-space:nowrap}#tilTaxiUi button[disabled]{background:#4a5568;color:#dde}</style>`);
+  document.head.insertAdjacentHTML('beforeend', `<style>#tilTaxiUi{position:fixed;left:50%;transform:translateX(-50%);top:calc(58px + env(safe-area-inset-top));z-index:1502;display:none;align-items:center;gap:10px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:5px 6px 5px 14px;border-radius:999px;background:rgba(8,28,18,.92);color:#fff;font:13px/1.2 "DM Sans",system-ui,sans-serif;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.35)}#tilTaxiUi.on{display:flex}#tilTaxiUi b{color:#ffd000}#tilTaxiUi small{font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis}#tilTaxiUi button{border:0;border-radius:999px;padding:8px 14px;background:#ffd000;color:#2b2100;font:800 12px "DM Sans",system-ui,sans-serif;cursor:pointer}</style>`);
   const ui = document.createElement('div'); ui.id = 'tilTaxiUi';
-  ui.innerHTML = '<div><b></b><small></small></div><button type="button"></button>';
+  ui.innerHTML = '<b></b><small></small><button type="button"></button>';
   document.body.appendChild(ui);
   ui.querySelector('button').addEventListener('click', () => interact());
   const mmss = s => { s = Math.max(0, Math.round(s)); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; };
   function status() {
     if (!mine) return { state: 'none', setupMissing };
-    const p = myPose(), slot = slotOf(mine.taxi), left = p?.a.trip ? Math.max(0, p.a.trip.dur - Math.max(0, p.a.t - delayOf(mine.taxi))) : 0;
+    const p = myPose(), slot = slotOf(mine.taxi), left = p?.a.trip ? Math.max(0, p.a.trip.dur - Math.max(0, p.a.t)) : 0;
     const base = { taxi: code(mine.taxi), dest: mine.dest_label || 'your destination', eta: left, pose: p };
     if (riding) return { ...base, state: left <= 0.5 || (p.a.trip && p.a.trip.path.len - p.s < 30 && slot?.stopped) ? 'completing' : 'occupied' };
     if (boarding) return { ...base, state: 'boarding' };
     return { ...base, state: arrived(p, slot) || (p?.done) ? 'arrived' : 'dispatched' };
   }
   function updateUi() {
-    const st = status(), near_ = !!canBoard();
-    const show = riding || near_;
+    const st = status(), show = st.state !== 'none';
     ui.classList.toggle('on', show);
     if (!show) return;
-    const btn = ui.querySelector('button');
-    ui.querySelector('b').textContent = `${st.taxi} · ${riding ? (st.state === 'completing' ? 'You have arrived' : 'To ' + st.dest) : 'Your LagTaxi is here'}`;
-    ui.querySelector('small').textContent = riding ? (st.state === 'completing' ? '' : `Arriving in ${mmss(st.eta)}`) : 'Press E or tap to get in';
-    btn.textContent = riding ? (st.state === 'completing' ? 'E — EXIT' : 'EXIT ON ARRIVAL') : 'E — ENTER';
-    btn.disabled = riding && st.state !== 'completing';
+    const btn = ui.querySelector('button'), t = mmss(st.eta);
+    ui.querySelector('b').textContent = st.taxi;
+    ui.querySelector('small').textContent = st.state === 'dispatched' ? `arrives in ${t}` : st.state === 'arrived' ? 'is here' : st.state === 'boarding' ? 'boarding…' : st.state === 'occupied' ? `destination in ${t}` : 'you have arrived';
+    const action = !riding && canBoard() ? 'E · ENTER' : riding && st.state === 'completing' ? 'E · EXIT' : '';
+    btn.textContent = action; btn.style.display = action ? '' : 'none';
   }
 
   // ---------------------------------------------------------------- per frame
@@ -396,7 +384,7 @@ export function createTaxiSystem(ctx) {
     }
     if (!uid || !ctx.ready()) return;
     const e = engine(), ms = performance.now();
-    if (warm < TAXI_COUNT && (frames++ & 1)) { e.patrolAt(warm, offsetOf(warm), now()); warm++; }   // one patrol every other frame: no freeze at start
+    if (warm < TAXI_COUNT && !(++frames % 4)) { e.patrolAt(warm, offsetOf(warm), now()); warm++; }   // one patrol every fourth frame: no freeze at start
     if (ms - pollAt > POLL_MS) poll();
     if (ms - coarseAt > 700 || dirty) { coarseAt = ms; dirty = false; coarse(); updateUi(); }
     for (const s of pool) if (s.id >= 0) drive(s, dt);

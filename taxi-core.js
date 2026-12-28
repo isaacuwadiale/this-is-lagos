@@ -152,7 +152,7 @@ export function createTaxiEngine(g, env) {
         const node = a.v, light = env.lightAt(node);
         const stopQ = a.len - a.half - 12;
         const sStop = total - (exit - stopQ);
-        if (light && stopQ >= (i ? 0 : a.s0) - 0.5 && sStop > 0.5) holds.push({ s: sStop, open: t => light([a.dx, a.dz], turn, t) });
+        if (light && stopQ >= (i ? 0 : a.s0) - 0.5 && sStop > 0.5) holds.push({ s: Math.max(0.6, sStop - 9), open: t => light([a.dx, a.dz], turn, t) });
         const next = Math.min(b.len, turn === 'S' ? radius : Math.min(b.half + 4, b.len * 0.45));
         const p0 = at(a, exit, a.drive), p2 = at(b, next, b.drive);
         // control point = where the two lane lines cross
@@ -203,7 +203,7 @@ export function createTaxiEngine(g, env) {
 
   // ------------------------------------------------------------ drive the path once on the clock: speed limits, turns, red lights
   function simulate(path, t0, vmax, rolling) {   // rolling: a patrol lap, entered and left at speed
-    const samples = [0]; let s = 0, v = rolling ? vmax : 0, t = 0, next = SAMPLE, h = 0, stopping = -1, braking = [];
+    const samples = [0]; let s = 0, v = rolling ? vmax : 0, t = 0, next = SAMPLE, h = 0, stopping = -1, going = -1, braking = [];
     const slow = path.turns;
     let k = 0;
     while (s < path.len - 0.3 && t < 7200) {
@@ -214,9 +214,11 @@ export function createTaxiEngine(g, env) {
       const hold = path.holds[h];
       if (hold) {
         const d = hold.s - s;
-        if (d < v * v / (2 * BRAKE) + 40) {
-          if (hold.open(t0 + t)) stopping = -1;
-          else if (stopping === h || v * v / (2 * BRAKE) <= d + 3) stopping = h;      // too close to stop when it turns red = finish crossing
+        if (going !== h && d < v * v / (2 * BRAKE) + 40) {
+          const stopDist = v * v / (2 * BRAKE), reach = Math.max(0, d + 9) / Math.max(v, 14);
+          if (hold.open(t0 + t) && hold.open(t0 + t + reach)) { stopping = -1; if (stopDist + 3 >= d) going = h; }   // green now AND still green when it gets there
+          else if (stopping === h || stopDist <= d + 3) stopping = h;
+          else going = h;
           if (stopping === h) { const bd = BRAKE * SIM_DT; lim = Math.min(lim, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd); }
         }
       }
@@ -233,6 +235,7 @@ export function createTaxiEngine(g, env) {
     const S = trip.samples, f = clamp(t / SAMPLE, 0, S.length - 1), i = Math.min(S.length - 2, Math.floor(f));
     const s = S[i] + (S[i + 1] - S[i]) * (f - i);
     pointAt(trip.path, s, o);
+    o.path = trip.path;
     o.s = s; o.v = t >= trip.dur || t < 0 ? 0 : (S[i + 1] - S[i]) / SAMPLE;
     o.brake = t >= 0 && t < trip.dur && (o.v < 0.6 || trip.braking.some(b => t >= b[0] && t <= b[1] + 0.2));
     o.sig = 0; for (const q of trip.path.signals) if (s >= q.s0 && s <= q.s1) { o.sig = q.side === 'L' ? 1 : 2; break; }
