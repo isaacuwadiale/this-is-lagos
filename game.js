@@ -20,8 +20,12 @@ import * as EXPD from './expansion-data.js';
 import * as UNDER from './underpass.js';
 import { createWorldGraph } from './world-graph.js';   // one road graph for the whole map: old grid + feeders + perimeter ring + new city
 import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';
+import { createTaxiSystem } from './taxi-world.js';   // LagTaxi: 140 white Mercedes taxis (see taxi-world.js, taxi-core.js)
+import { createPhone } from './phone.js';   // the on-screen phone: Message and LagTaxi apps
 import { sampleAt } from './bus-planner.js';   // BRT buses (see buses.js + bus-planner.js)
 
+let taxiSys = null;   // LagTaxi (created further down, once the roads and buses exist)
+const taxiRiding = () => !!taxiSys?.riding();
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 const DEBUG = /[?&]debug/.test(location.search);
 const NO_AVATAR = /[?&]noavatar/.test(location.search);   // diagnostic: skip the GLB character
@@ -3259,6 +3263,7 @@ function forEachSolidCar(x, z, rad, skip, fn) {   // parked, showroom and other 
     if (Math.abs(v.root.position.x - x) > rad || Math.abs(v.root.position.z - z) > rad) continue;
     fn(v);
   }
+  taxiSys?.forEachSolid(x, z, rad, v => { if (v !== skip) fn(v); });
 }
 const sameLevel = q => Math.abs((q.y || 0) - player.position.y) < 8;   // same deck / ground level as the player
 const trainBoxes = () => (EXP.trainBoxes || []).filter(sameLevel);
@@ -3319,7 +3324,7 @@ async function checkBorrowPin() {
   renderPin();
 }
 function tryEnterVehicle(v) {
-  if (!v || activeVehicle) return;
+  if (!v || activeVehicle || taxiRiding()) return;
   if (v.remoteDriver) { toast('Another player is driving this car.'); return; }
   if (v.display || !mp || !mp.isRunning()) { enterVehicle(v); return; }
   if (v.foreign) { askBorrowPin(v); return; }
@@ -3483,7 +3488,7 @@ carPad.querySelectorAll('[data-dir]').forEach(b=>holdBtn(b,b.dataset.dir));
 vehicleActionButton.addEventListener('click',()=>{if(activeVehicle){exitVehicle();return;}tryEnterVehicle(nearestVehicle());});
 let carUiOn=false;
 function syncCarUi(){const on=!!activeVehicle;if(on!==carUiOn){carUiOn=on;if(on)placeCarIcons();document.body.classList.toggle('in-car',on);if(!on){for(const k of ['up','down','left','right','brake'])touchDirs[k]=false;signalMode=0;sigTurned=false;}}}
-function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);vehicleSigLButton.classList.toggle('on',signalMode===1||signalMode===3);vehicleSigRButton.classList.toggle('on',signalMode===2||signalMode===3);vehicleHazButton.classList.toggle('on',signalMode===3);if(activeVehicle||ride){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
+function updateVehicleActionButton(){syncCarUi();vehicleLightsButton.classList.toggle('on',headlightsOn);vehicleSigLButton.classList.toggle('on',signalMode===1||signalMode===3);vehicleSigRButton.classList.toggle('on',signalMode===2||signalMode===3);vehicleHazButton.classList.toggle('on',signalMode===3);if(activeVehicle||ride||taxiRiding()){vehicleActionButton.style.display='none';return;}const near=nearestVehicle();vehicleActionButton.style.display=near?'block':'none';vehicleActionButton.textContent=near&&near.display?'START CAR (E)':near&&near.foreign?'DRIVE · NEEDS PIN (E)':'ENTER VEHICLE (E)';}
 window.addEventListener('til-player-data-loaded', () => { if (window.tilGetUserId?.()) fetchDealerCatalogue().catch(e=>console.warn('Grand Garage catalogue:',e.message)); else { activeVehicle=null; vehicleSpeed=0; player.visible=true; parkedVehicles.forEach(v=>scene.remove(v.root)); parkedVehicles=[]; vehicleActionButton.style.display='none'; clearDealerDisplays(); } });
 
 function showDealerCatalogue(shop) {
@@ -3491,7 +3496,7 @@ function showDealerCatalogue(shop) {
     const available=list.filter(v=>Number(v.total_stock)>Number(v.sold_count||0));
     const w0=window.tilPlayerData?.wallet,cash=(Number(w0?.deposited_available_kobo||0)+Number(w0?.earned_available_kobo||0))/100;
     const rows=available.length?available.map(v=>`<div style="padding:12px;border:1px solid rgba(255,255,255,.15);border-radius:12px;margin:8px 0"><div style="display:flex;justify-content:space-between;gap:12px"><b>${String(v.name).replace(/[&<>"']/g,'')}</b><b>${currencyNGN(v.price_ngn)}</b></div><div style="font-size:12px;opacity:.72;margin:5px 0">${v.vehicle_type} · ${v.top_speed} km/h · ${v.power_hp} HP · ${Math.max(0,v.total_stock-v.sold_count)} available citywide</div><button data-buy-vehicle="${v.id}">Purchase vehicle</button></div>`).join(''):'<p>No vehicles are currently available. Check back later.</p>';
-    modal(shop.name,`<p>One display vehicle per model. All ${dealerShops.length} dealerships share the same stock.</p><p><b>Your game cash:</b> ${currencyNGN(cash)}</p><div style="max-height:48vh;overflow:auto">${rows}</div>`,[['Close',null,true]]);
+    modal(shop.name,`<p>One display vehicle per model. All ${dealerShops.length} dealerships share the same stock.</p><p><b>Your wallet balance:</b> ${currencyNGN(cash)}</p><div style="max-height:48vh;overflow:auto">${rows}</div>`,[['Close',null,true]]);
     document.querySelectorAll('[data-buy-vehicle]').forEach(btn=>btn.onclick=async()=>{
       const vehicle=list.find(v=>v.id===btn.dataset.buyVehicle);if(!vehicle)return;
       if(!window.tilGetUserId?.()){toast('Sign in before purchasing a vehicle.');return;}
@@ -3760,6 +3765,7 @@ function keepCameraOutOfCars(focusY) {
   const c = camera.position, V = VEHICLE_SCALE, halfW = GLE_DIMENSIONS.width / 2 * V + CAR_CAM_GAP, halfL = GLE_DIMENSIONS.length / 2 * V + CAR_CAM_GAP;
   let lift = -Infinity, close = false;
   forEachSolidCar(c.x, c.z, 40, null, v => {
+    if (v.isTaxi && taxiRiding() && Math.hypot(v.root.position.x - player.position.x, v.root.position.z - player.position.z) < 4) return;   // the taxi I am sitting in
     const p = v.root.position, ry = v.root.rotation.y, dx = c.x - p.x, dz = c.z - p.z, top = p.y + GLE_DIMENSIONS.height * V + CAR_CAM_GAP;
     const side = Math.abs(dx * Math.cos(ry) - dz * Math.sin(ry)) - halfW, along = Math.abs(dx * Math.sin(ry) + dz * Math.cos(ry)) - halfL;
     if (side < 8 && along < 8 && c.y < top + 8) close = true;
@@ -3785,6 +3791,11 @@ function updateCamera() {
     // v61: the camera never dips below ground level (the player's feet): looking up from the ground or zooming out far can no longer show the underside of the world
     camera.position.set(px + Math.sin(lookAngle) * horizontal, Math.max(py + CAM_MIN_ABOVE_GROUND, py + focusY + Math.sin(lookPitch) * cameraDistance), pz + Math.cos(lookAngle) * horizontal);
     camera.lookAt(px, py + focusY, pz);
+  } else if ((cameraMode === 1 || cameraMode === 3) && taxiRiding()) {
+    // LagTaxi: the passenger's eyes on the rear seat (kerb side), behind the driver's cabin; drag to look around
+    const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, lx = -0.45 * V, ly = 1.33 * V, lz = -0.9 * V;
+    camera.position.set(px + c * lx + sn * lz, py + 0.3 + ly, pz - sn * lx + c * lz);
+    camera.rotation.set(-(lookPitch - 0.02), lookAngle, 0);
   } else if (cameraMode === 1) {
     if (activeVehicle) {   // DRIVER VIEW: the driver's eyes (left-hand drive), steering wheel and dashboard in front; drag to look around
       const yaw = player.rotation.y, c = Math.cos(yaw), sn = Math.sin(yaw), V = VEHICLE_SCALE, eye = activeVehicle.root.userData.eye || [0.4, 1.30, -0.06], lx = eye[0] * V, ly = eye[1] * V, lz = eye[2] * V;
@@ -4068,7 +4079,7 @@ function closeModal() { document.querySelector('#modalBackdrop')?.classList.add(
 const on = (sel, fn) => document.querySelector(sel)?.addEventListener('click', fn);
 on('#closeModal', closeModal);
 on('#cameraBtn', () => {
-  const order = activeVehicle ? [0, 1, 3, 2] : [0, 1, 2];   // in a car: third person -> driver view -> in-car view -> isometric
+  const order = activeVehicle || taxiRiding() ? [0, 1, 3, 2] : [0, 1, 2];   // in a car: third person -> driver view -> in-car view -> isometric
   setCameraMode(order[(order.indexOf(cameraMode) + 1) % order.length]);
   toast('Camera: ' + camLabel().toLowerCase());
 });
@@ -5489,7 +5500,7 @@ renderer.domElement.addEventListener('wheel', e => {
 // ============================================================================
 // INPUT
 // ============================================================================
-window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){busInteract()||(activeVehicle?exitVehicle():tryEnterVehicle(nearestVehicle()));} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (!e.repeat && activeVehicle) { if (k === 'q') setSignal(1); else if (k === 'r') setSignal(2); else if (k === 'x') setSignal(3); } if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
+window.addEventListener('keydown', e => { const k = (e.key || '').toLowerCase(); keys[k] = true; if(k==='e'&&!e.repeat){if(taxiRiding()||taxiSys?.boarding())taxiSys.interact();else busInteract()||taxiSys?.interact()||(activeVehicle?exitVehicle():tryEnterVehicle(nearestVehicle()));} if (k === ' ' && activeVehicle) e.preventDefault(); if (k === 'h' && !e.repeat && activeVehicle) setHeadlights(!headlightsOn); if (!e.repeat && activeVehicle) { if (k === 'q') setSignal(1); else if (k === 'r') setSignal(2); else if (k === 'x') setSignal(3); } if (k === 'c') document.querySelector('#cameraBtn')?.click(); if (k === '+' || k === '=') changeZoom(1 / 1.25); if (k === '-' || k === '_') changeZoom(1.25); });
 window.addEventListener('keyup', e => { keys[(e.key || '').toLowerCase()] = false; });
 let pointer = null;
 renderer.domElement.style.touchAction = 'none';
@@ -5501,7 +5512,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
 window.addEventListener('pointermove', e => {
   if (!pointer || pointer.id !== e.pointerId) return;
   lookAngle -= (e.clientX - pointer.x) * 0.008;
-  const inCarLook = cameraMode === 1 && (activeVehicle || ride);   // driver view: look freely all around, up at the roof and down at the pedals
+  const inCarLook = cameraMode === 1 && (activeVehicle || ride || taxiRiding());   // driver view: look freely all around, up at the roof and down at the pedals
   lookPitch = Math.max(inCarLook ? -1.2 : -0.18, Math.min(inCarLook ? 1.4 : 0.72, lookPitch + (e.clientY - pointer.y) * 0.006));
   pointer.x = e.clientX; pointer.y = e.clientY;
 });
@@ -5683,7 +5694,7 @@ function animate() {
     activeVehicle.root.position.set(player.position.x,0.3 + player.position.y,player.position.z); activeVehicle.root.rotation.y=player.rotation.y; lookAngle += player.rotation.y - vehPrevYaw; vehPrevYaw = player.rotation.y;
   } else if (ride) {
     rideStep(frameDt, forward, side, moving, running);   // walking about inside a bus: the player lives in the bus's own frame
-  } else if (moving) {
+  } else if (moving && !taxiRiding() && !taxiSys?.boarding()) {
     // The camera sits on the +lookAngle side of the player and looks back at it, so "forward" is the opposite direction
     // (this was reversed before: W / the forward button walked toward the camera). Left / right are unchanged.
     let ix = -Math.sin(lookAngle) * forward + Math.cos(lookAngle) * side;
@@ -5722,6 +5733,7 @@ function animate() {
   updateStreamedChunks();
   pumpChunks(IS_MOBILE ? 3 : 6, 1);
   busSystem.update();
+  taxiSys?.update(frameDt);   // taxis drive, the passenger rides with his taxi
   updateTrafficLights();
   updateCamera();
   if (EXP.heightAt) { forEachSolidCar(player.position.x, player.position.z, 300, activeVehicle, tiltCar); if (activeVehicle) tiltCar(activeVehicle); }
@@ -5734,7 +5746,8 @@ function animate() {
 function netLocal() {
   const car = activeVehicle || null;   // showroom test drives are broadcast as well (as a temporary car)
   return {
-    x: player.position.x, z: player.position.z, yaw: player.rotation.y, anim: car ? 0 : netAnim, appearance: { ...avatarSettings },
+    x: player.position.x, z: player.position.z, yaw: player.rotation.y, anim: car || taxiRiding() ? 0 : netAnim, appearance: { ...avatarSettings },
+    hide: taxiRiding(),   // sitting in a LagTaxi: other screens do not draw him standing in the road
     b: ride ? [ride.routeId, ride.m, Math.round(ride.lx * 10), Math.round(ride.lz * 10), Math.round(ride.rel * 100)] : null,   // passenger: bus + place inside it (so every screen puts him inside the same bus)
     car: car && car.display ? { id: 'td-' + (window.tilGetUserId?.() || ''), x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking, sg: signalMode,
                  name: car.name, color: car.color, cat: car.catalogue?.id, owner: null, td: 1, dsp: car.id } : car ? { id: car.id, x: car.root.position.x, z: car.root.position.z, yaw: car.root.rotation.y, v: vehicleSpeed, steer: vehSteer, head: headlightsOn, brake: vehBraking, sg: signalMode,
@@ -5855,7 +5868,7 @@ function busDeckY(x, z, yaw, route) {
 }
 function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars - at the bus's own height (a car parked under a bridge is no obstacle on the bridge)
   const by = busDeckY(o.x, o.z, o.yaw), same = y => Math.abs((y || 0) - by) < 2.5;
-  if (!ride && same(player.position.y)) {
+  if (!ride && !taxiRiding() && same(player.position.y)) {
     if (activeVehicle) { if (obbVsObb(o, { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y }, 0)) return true; }
     else if (circleVsObb(player.position.x, player.position.z, WALKER_R, o, 0) > 0) return true;
   }
@@ -5917,6 +5930,59 @@ const newCityBusCtx = {
   onDone: () => brtBuildLegend()
 };
 // ============================================================================
+// LAGTAXI + PHONE
+// ============================================================================
+{
+  const faceAlong = yaw => { if (cameraMode === 1 || cameraMode === 3) { lookAngle = yaw + Math.PI; lookPitch = 0.12; } else chaseCamBehind(yaw); };
+  taxiSys = createTaxiSystem({
+    THREE, scene, player, VEHICLE_SCALE, IS_MOBILE, HALF_W: VEHICLE_HALF_W, HALF_L: VEHICLE_HALF_L,
+    nowSec: () => tilFrameT,
+    getUserId: () => window.tilGetUserId?.() || null,
+    ready: () => busSystem.routes.size > 0,   // after the buses are planned, so the two never compete while the game is loading
+    graph: () => getWorldGraph().raw,
+    halfAt: (x, z) => Math.abs(Math.max(Math.abs(x), Math.abs(z)) - 5350) < 30 ? 24 : newCityBusCtx.halfAt(x, z),
+    lights: { S: ROAD_SPACING, armOpen, tlStates, D: EXPD, ringJunctions: () => EXP.ringSignalJunctions() },
+    busy: () => !!(activeVehicle || ride),
+    toast, faceAlong, turnView: d => { lookAngle += d; }, cameraMode: () => cameraMode, sigLit,
+    isDark: () => darkness() > 0.2,
+    deckY: (x, z, yaw) => busDeckY(x, z, yaw),
+    walkable: (x, z) => walkerPenetration(x, z) <= 0,
+    obstaclesNear: (x, z, rad, level) => {   // everything a taxi must not drive into (other taxis are added by the taxi code)
+      const list = [], same = y => Math.abs((y || 0) - level) < 4;
+      forEachSolidCar(x, z, rad, null, v => { if (!v.isTaxi && same(v.root.position.y - 0.3)) list.push(carObb(v)); });
+      busSystem.forEachBox(x, z, rad, q => { if (same(q.y)) list.push(q); });
+      for (const w of mp?.walkers() || []) if (Math.abs(w.x - x) < rad && Math.abs(w.z - z) < rad) list.push({ x: w.x, z: w.z, yaw: 0, hw: w.r, hl: w.r });
+      if (!taxiRiding() && !ride && !activeVehicle) list.push({ x: player.position.x, z: player.position.z, yaw: 0, hw: WALKER_R, hl: WALKER_R });
+      else if (activeVehicle) list.push({ x: player.position.x, z: player.position.z, yaw: player.rotation.y, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L });
+      return list;
+    }
+  });
+  window.tilTaxi = taxiSys;
+  createPhone({
+    taxi: taxiSys,
+    getUserId: () => window.tilGetUserId?.() || null,
+    playerXZ: () => [player.position.x, player.position.z],
+    hereName: () => streetAtPoint(player.position.x, player.position.z),
+    roads: () => getWorldGraph().raw,
+    // the city map's own address search, nearest to the player first
+    search: q => withMapView(() => mapSearchItems(q)),
+    choose: item => withMapView(() => {
+      mapGoSearch(item);
+      const dest = mapSelDest && { name: mapSelDest.name, x: mapSelDest.x, z: mapSelDest.z };
+      const note = String(mapSelected?.s?.sub || '');
+      mapShowCard(null);
+      return dest && { ...dest, note: /does not exist|No buildings/.test(note) ? note : '' };
+    })
+  });
+  function withMapView(fn) {   // borrow the map's search without disturbing what the player had on the map
+    const keep = { ...mapView }, text = mapSearchEl.value, list = mapResultsEl.style.display;
+    mapView.cx = player.position.x; mapView.cz = player.position.z;
+    try { return fn(); }
+    finally { mapSearchEl.value = text; mapResultsEl.style.display = list; mapSetFollow(keep.follow); Object.assign(mapView, keep); mapDirty = true; }
+  }
+}
+
+// ============================================================================
 // RIDING A BUS: board at a stop while the doors are open, walk about inside, get off at the next stop.
 //  * Everything about the bus (where it is, when its doors open) comes from the shared Lagos clock, so a passenger is inside the same bus on every screen.
 //  * A passenger is stored in the bus's own frame (ride.lx across, ride.lz along); his world position is rebuilt from the bus's pose every frame.
@@ -5929,7 +5995,7 @@ const rideTmp = {}, rideW = {};
 const wrapPi = a => ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 function brtStopName(st) { return st.axis === 'n' ? streetAtPoint(st.gi, st.c) : streetName(st.axis, st.gi, st.c + BLOCK_N >= STREET_SPLIT_BLOCKS ? 1 : 0); }
 function boardBus(b) {
-  if (ride || activeVehicle || !b) return;
+  if (ride || activeVehicle || taxiRiding() || !b) return;
   const bp = busSystem.getBusPose(b.routeId, b.m, {});
   if (!bp || !bp.atStop || bp.doorOpen < 0.2) { toast('The bus doors are closed. Board while they are open at a stop.'); return; }
   ride = { routeId: b.routeId, m: b.m, lx: BUS_EYE.x, lz: BUS_EYE.z, rel: wrapPi(player.rotation.y - bp.yaw), prevYaw: bp.yaw };
@@ -5987,7 +6053,7 @@ function busInteract() {   // the E key: get off, board, or (false) fall through
   return false;
 }
 function pushFromTrains() {   // a train that runs into a walker / driven car shoves it clear
-  if (ride) return;
+  if (ride || taxiRiding()) return;
   let x = player.position.x, z = player.position.z, hit = false;
   for (const q of trainBoxes()) {
     if (activeVehicle) { const mt = obbMtv({ x, z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y }, q, 0); if (mt) { x += mt.dx; z += mt.dz; hit = true; } }
@@ -5998,7 +6064,7 @@ function pushFromTrains() {   // a train that runs into a walker / driven car sh
   if (activeVehicle) { vehicleSpeed *= 0.4; activeVehicle.root.position.set(x, 0.3 + player.position.y, z); }
 }
 function pushFromBuses() {
-  if (ride || !busSysRef) return;
+  if (ride || taxiRiding() || !busSysRef) return;
   if (activeVehicle) {
     const o = { x: player.position.x, z: player.position.z, hw: VEHICLE_HALF_W, hl: VEHICLE_HALF_L, yaw: player.rotation.y };
     let hit = false;
@@ -6043,7 +6109,7 @@ function updateBusUi() {
     title = `BUS ${ride.routeId} → ${busToward(ride.routeId, ride.m)}`;
     if (bp && bp.atStop) { info = `At ${ns && ns.at ? brtStopName(ns.at) : 'the stop'} · doors open ${Math.max(0, Math.ceil(bp.secondsOfDoors))} s`; enabled = bp.doorOpen >= 0.2; label = `E — EXIT (${Math.max(1, Math.ceil(bp.secondsOfDoors))})`; }
     else { info = ns ? `Next stop: ${brtStopName(ns.next)} · ${LT.fmtIn(ns.inSec)} (${LT.fmt12(LT.nowMs() + ns.inSec * 1000)})${trLate(ns.late)}` : 'Riding'; enabled = false; label = 'EXIT AT STOP'; }
-  } else if (!activeVehicle) {
+  } else if (!activeVehicle && !taxiRiding()) {
     const b = busSystem.boardable(player.position.x, player.position.z);
     if (b) { route = b.route; title = `BUS ${b.routeId} → ${busToward(b.routeId, b.m)}`; info = `Doors open: ${Math.max(0, Math.ceil(b.secondsOfDoors))} s left · bus ${b.m + 1} of ${b.route.fleet}`; label = `E — ENTER (${Math.max(1, Math.ceil(b.secondsOfDoors))})`; }
   }

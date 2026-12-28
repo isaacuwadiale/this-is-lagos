@@ -264,6 +264,7 @@ export function createMultiplayer(ctx) {
     const msg = { u: uid, ts: Math.round(performance.now()), x: r2(me.x), z: r2(me.z), r: Math.round(me.yaw * 1000) / 1000, a: me.anim | 0 };
     if (me.b) msg.b = me.b;   // passenger: [route, bus, across, along, facing] - drawn inside that bus from the shared clock
     if (me.car) { msg.d = me.car.id; msg.c = packCar(null, me); }
+    else if (me.hide) msg.d = 'taxi';   // passenger in a LagTaxi: not drawn on foot
     const apKey = JSON.stringify(me.appearance || {});
     const changed = !lastSent || Math.abs(lastSent.x - msg.x) > 0.02 || Math.abs(lastSent.z - msg.z) > 0.02 || Math.abs(lastSent.r - msg.r) > 0.01 || lastSent.a !== msg.a ||
                     (me.car && (!lastSent.c || Math.abs(lastSent.c.x - msg.c.x) > 0.02 || Math.abs(lastSent.c.z - msg.c.z) > 0.02 || Math.abs(lastSent.c.r - msg.c.r) > 0.01 || lastSent.c.v !== msg.c.v || lastSent.c.s !== msg.c.s || lastSent.c.h !== msg.c.h || lastSent.c.b !== msg.c.b)) || !!lastSent.d !== !!msg.d;

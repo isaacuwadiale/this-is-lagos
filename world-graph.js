@@ -162,5 +162,5 @@ export function createWorldGraph(old) {   // old = { open(axis,line,lo), arm(axi
     add(dest.x, dest.z, null);
     return { pts, names, nodes: arcs.length };
   }
-  return { route, snapExp, stats: { nodes: nx.length, arcs: arcFrom.length, ring: ringPts.length }, nodePos: id => [nx[id], nz[id]] };
+  return { route, snapExp, raw: { nx, nz, subs, out, arcFrom, arcTo }, stats: { nodes: nx.length, arcs: arcFrom.length, ring: ringPts.length }, nodePos: id => [nx[id], nz[id]] };
 }

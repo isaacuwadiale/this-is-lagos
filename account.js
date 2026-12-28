@@ -135,7 +135,7 @@ async function loadPlayerData() {
   const next = emptyPlayerData();
   const results = await Promise.all(specs.map(async ([key, table, shape]) => {
     try {
-      let q = supabase.from(table).select('*').eq('user_id', uid);
+      let q = supabase.from(table).select('*').eq(table === 'wallet_transactions' ? 'player_user_id' : 'user_id', uid);
       if (shape === 'one') q = q.maybeSingle();
       const { data, error } = await q;
       if (error) throw error;
@@ -295,8 +295,6 @@ function renderProfile() {
   intro.textContent = 'Your personal control centre for life in Lagos.';
   const displayName = currentProfile?.display_name || currentUser?.user_metadata?.display_name || 'New Lagosian';
   const pd = window.tilPlayerData || emptyPlayerData();
-  const cash = Number(pd.finances?.cash_balance_kobo || 0) / 100;
-  const bank = Number(pd.finances?.bank_balance_kobo || 0) / 100;
   const deposited = Number(pd.wallet?.deposited_available_kobo || 0) / 100;
   const earned = Number(pd.wallet?.earned_available_kobo || 0) / 100;
   const money = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
@@ -320,7 +318,7 @@ function renderProfile() {
   content.innerHTML = `
     <div id="tilAccountId"><span id="tilPlayerIdentity"><span id="tilPlayerName">${escapeHtml(displayName || 'Player')}</span><small style="display:block;font-size:10px;letter-spacing:.12em;color:#8ce9b8">PLAYER USER ID</small><span id="tilPlayerIdValue">${escapeHtml(currentProfile?.player_id || 'Creating Player ID…')}</span></span><button type="button" id="tilCopyPlayerId" title="Copy Player ID" aria-label="Copy Player ID">▢ Copy</button></div>
     <div class="tilAccCards">
-      ${card('status','🎮','Game Status',`Active · Level ${level}`, 'linear-gradient(135deg,rgba(35,112,190,.30),rgba(45,145,220,.30))','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Game cash',money(cash)],['Game bank',money(bank)],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
+      ${card('status','🎮','Game Status',`Active · Level ${level}`, 'linear-gradient(135deg,rgba(35,112,190,.30),rgba(45,145,220,.30))','#a8d7ff',details([['Player name',escapeHtml(displayName)],['Current location',escapeHtml(pd.progress?.current_location || 'Lagos')],['Apartments',pd.apartments.length],['Missions completed',pd.missions.length],['Achievements',pd.achievements.length]]))}
       ${card('wallet','💳','Wallet Balance',money(deposited+earned), 'linear-gradient(135deg,rgba(20,166,100,.30),rgba(25,205,130,.30))','#a5f3c6',`<div class="tilAccDetail"><span class="tilAccMuted">Available wallet balance</span><br><b style="font-size:22px">${money(deposited+earned)}</b></div>${details([['Deposited balance',money(deposited)],['Earned balance',money(earned)]])}
     <div class="tilAccDetail">
       <b>Redeem a voucher</b>
