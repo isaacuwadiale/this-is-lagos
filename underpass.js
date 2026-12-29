@@ -37,7 +37,7 @@ function crossingsUnder(sp) {
 }
 function dipLowCrossings() {
   for (const sp of D.SPANS) {
-    if (sp.tram) continue;
+    if (sp.tram || sp.fixed) continue;   // fixed river bridge: no pit is dug under it and its deck is not raised
     const under = crossingsUnder(sp).filter(c => D.spanProfile(sp, c.s) > 0.4);   // ramps too: extremely deep cut
     if (!under.some(c => D.spanProfile(sp, c.s) - DECK_T + depthAt(c.x, c.z) < BUS_ROOM)) continue;
     if (sp.h < 19) sp.h += sp.kind === 'bridge' ? 2.4 : 2;
