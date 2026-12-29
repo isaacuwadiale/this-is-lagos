@@ -775,7 +775,9 @@ export function createBusSystem(ctx) {
     for (let i = 0; i < route.holds.length; i++) {
       const h = route.holds[i], a = signed(h.rel - d.s, L);
       if (a < -1 || a > 110) continue;
-      const open = lightOpen(env, h, t, d.v), canStop = d.v * d.v / (2 * DRIVE.BRAKE) <= a + 1;
+      // green now AND still good when the bus gets to the line; a tram at the junction means red
+      const open = !(h.jx !== undefined && ctx.tramRed?.(h.jx, h.jz)) && lightOpen(env, h, t, d.v) && (a < 4 || lightOpen(env, h, t + a / Math.max(d.v, 10), d.v));
+      const canStop = d.v * d.v / (2 * 30) <= a + 1;   // 30 = hard braking: a bus brakes firmly rather than pass a red
       if (canStop && d.full === i) light = Math.min(light, Math.max(0, a));   // no room on the far side: wait at the line
       if (open) { if (d.go === i && a < 1) d.go = null; continue; }
       redAhead = true;

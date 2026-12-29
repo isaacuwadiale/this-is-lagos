@@ -206,7 +206,7 @@ function prepare(env, cyc) {
       if (sc >= nd.sX + BUS_LEN_HALF + 2) stops.push({ s: sc, axis, gi, c, q, dir: nd.dOut });
     }
     const li = lightInfo(env, nd);
-    if (li) holds.push({ s: nd.sE - HOLD_BACK, ...li, k, clear: (nd.sX - nd.sE) + HOLD_BACK + BUS_LEN_HALF + 2 });
+    if (li) holds.push({ s: nd.sE - HOLD_BACK, ...li, jx: nd.i * S, jz: nd.j * S, k, clear: (nd.sX - nd.sE) + HOLD_BACK + BUS_LEN_HALF + 2 });
   }
   if (!stops.length) return null;
   for (const nd of nodes) if (nd.turn === 'U') {                       // the last shelter before a turn-round is where the bus lays over

@@ -5899,6 +5899,7 @@ const busSystem = createBusSystem({
   isDark: () => darkness() > 0.2,   // dusk / night: headlights on
   S: ROAD_SPACING, HALF: AVE_HALF, LANE: AVE_HALF - 6, hAt: aveHalfG,                                    // buses use the kerb lane (the one with the BUS legend)
   blockOpen: segOpen, armOpen, stopAt: (axis, gi, c) => furnBlock(axis, gi, c).stop, tl: t => tlStates(t),
+  tramRed: (x, z) => !!EXP.tramActive?.(EXP.tramCrossingAt?.(x, z)),            // a tram near a junction turns every lamp there red
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
   deckY: (x, z, yaw, route) => busDeckY(x, z, yaw, route),   // only the bridge on its own road
@@ -5941,7 +5942,7 @@ const newCityBusCtx = {
     ready: () => busSystem.routes.size > 0,   // after the buses are planned, so the two never compete while the game is loading
     graph: () => getWorldGraph().raw,
     halfAt: (x, z) => Math.abs(Math.max(Math.abs(x), Math.abs(z)) - 5350) < 30 ? 24 : newCityBusCtx.halfAt(x, z),
-    lights: { S: ROAD_SPACING, armOpen, tlStates, D: EXPD, ringJunctions: () => EXP.ringSignalJunctions() },
+    lights: { S: ROAD_SPACING, armOpen, tlStates, D: EXPD, ringJunctions: () => EXP.ringSignalJunctions(), tramRed: (x, z) => !!EXP.tramActive?.(EXP.tramCrossingAt?.(x, z)) },
     busy: () => !!(activeVehicle || ride),
     toast, faceAlong, turnView: d => { lookAngle += d; }, cameraMode: () => cameraMode, sigLit,
     isDark: () => darkness() > 0.2,

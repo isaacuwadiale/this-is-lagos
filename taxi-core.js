@@ -6,8 +6,11 @@
 
 export const TAXI_COUNT = 140, ZONE_COUNT = 35, TAXIS_PER_ZONE = 4;
 export const UNIT_KMH = 1.125;                                   // 1 world unit / s on the speedometer (same rule as the cars)
-export const V_PATROL = 40 / UNIT_KMH, V_BOOKED = 80 / UNIT_KMH;
-const ACC = 14, BRAKE = 18, TURN_V = 15, SIM_DT = 0.125, SAMPLE = 0.25;
+export const V_PATROL = 40 / UNIT_KMH, V_BOOKED = 60 / UNIT_KMH;
+// pulling away is gentle and builds up with speed; braking for lights and corners starts early. HARD_BRAKE is for sudden dangers only.
+export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 14;
+export const accelAt = v => 4 + 6 * Math.min(1, v / 25);
+const SIM_DT = 0.125, SAMPLE = 0.25;
 const ZONE_CELL = 300, UTURN_COST = 400, TURN_COST = 70;
 
 function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -112,7 +115,7 @@ export function createTaxiEngine(g, env) {
     const { s } = best, dx = (s.bx - s.ax) / s.len, dz = (s.bz - s.az) / s.len;
     const right = (x - s.ax) * -dz + (z - s.az) * dx;                  // > 0: the point is on the right-hand side of a -> b
     const fwd = right >= 0, u = fwd ? s.a : s.b, v = fwd ? s.b : s.a;
-    const pad = Math.min(s.len / 2, env.halfAt(s.ax, s.az) + 14);      // stop clear of the junction
+    const pad = Math.min(s.len / 2, env.halfAt(s.ax, s.az) + 24);      // stop clear of the junction
     const along = clamp((fwd ? best.t : 1 - best.t) * s.len, pad, s.len - pad);
     return { arc: arcBetween(u, v), along };
   }
@@ -152,9 +155,11 @@ export function createTaxiEngine(g, env) {
       if (b) {
         const node = a.v, light = env.lightAt(node);
         const line = light?.lineAt?.([a.dx, a.dz]) ?? a.half + 14;          // far edge of the painted stop line, from the junction centre
-        const stopQ = Math.max(2, a.len - line - 9.5);                        // taxi centre: half a car (8) plus a small gap behind the line
-        const sStop = total - (exit - stopQ);
-        if (light && (i || stopQ >= a.s0 - 0.5) && sStop > 0.5) holds.push({ s: sStop, open: t => light([a.dx, a.dz], turn, t) });
+        const stopQ = a.len - line - 9.5;                                     // taxi centre: half a car (8) plus a small gap behind the line
+        const sStop = total - (exit - stopQ), last_ = holds[holds.length - 1];
+        // a junction made of several close nodes has ONE stop line, before the first of them: the taxi never waits in the middle
+        const inside = last_ && sStop < last_.s + last_.span;
+        if (light && !inside && sStop > -10 && (i || stopQ >= a.s0 - 10)) holds.push({ s: Math.max(0, sStop), span: 2 * line + 12, open: t => light([a.dx, a.dz], turn, t), tram: light.tram });
         const next = Math.min(b.len, turn === 'S' ? radius : Math.min(b.half + 4, b.len * 0.45));
         const p0 = at(a, exit, a.drive), p2 = at(b, next, b.drive);
         // control point = where the two lane lines cross
@@ -165,11 +170,15 @@ export function createTaxiEngine(g, env) {
         else ctrl = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2];
         const from = total;
         for (let k = 1; k <= 8; k++) { const t = k / 8, m = 1 - t; push([m * m * p0[0] + 2 * m * t * ctrl[0] + t * t * p2[0], m * m * p0[1] + 2 * m * t * ctrl[1] + t * t * p2[1]], 0, b.half); }
-        if (turn !== 'S') turns.push({ s0: from, s1: total, turn });
+        if (turn !== 'S') turns.push({ s0: from, s1: total, turn, show: out[node].length >= 3, ix: a.dx, iz: a.dz, ox: b.dx, oz: b.dz });
         enter = next;
       }
     }
-    const signals = turns.map(t => ({ s0: t.s0 - 70, s1: t.s1 + 6, side: t.turn === 'R' ? 'R' : 'L' }));
+    for (let i = 0; i + 1 < turns.length; i++) {   // a small sideways step through a many-road junction is not a turn
+      const p = turns[i], q = turns[i + 1];
+      if (p.turn !== q.turn && p.turn !== 'U' && q.turn !== 'U' && q.s0 - p.s1 < 45 && p.ix * q.ox + p.iz * q.oz > 0.9) p.show = q.show = false;
+    }
+    const signals = turns.filter(t => t.show).map(t => ({ s0: t.s0 - 70, s1: t.s1 + 6, side: t.turn === 'R' ? 'R' : 'L', turn: true }));
     // pull in to the bus lane at the end (beside the passenger) and / or pull out of it at the start
     const last = seg[seg.length - 1], first = seg[0];
     const shift = (from, to, delta, seg_) => {   // move the line sideways by delta * ramp between two distances
@@ -178,16 +187,18 @@ export function createTaxiEngine(g, env) {
       for (let s = from; s < to; s += 4) extra.push(s);
       extra.push(to);
       for (const s of extra) { const k = P.findIndex(p => p.s >= s); if (k > 0 && P[k].s - s > 0.5) { const a = P[k - 1], b = P[k], f = (s - a.s) / (b.s - a.s); P.splice(k, 0, { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, s, bus: 0, half: a.half }); } }
-      for (const p of P) { const w = delta(p.s); if (w <= 0) continue; const d = (seg_.bus - seg_.drive) * w; p.x += -seg_.dz * d; p.z += seg_.dx * d; if (w > 0.5) p.bus = 1; }
+      // sideways = to the right of the way the line is heading AT THAT POINT, so it stays right even where it goes round a corner
+      const dirs = P.map((p, k) => { const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], n = Math.hypot(b.x - a.x, b.z - a.z) || 1; return [(b.x - a.x) / n, (b.z - a.z) / n]; });
+      P.forEach((p, k) => { const w = delta(p.s); if (w <= 0) return; const d = (seg_.bus - seg_.drive) * w; p.x += -dirs[k][1] * d; p.z += dirs[k][0] * d; if (w > 0.5) p.bus = 1; });
     };
     if (opt.pullIn) {
-      const to = total - 6, from = Math.max(0, to - 110);
+      const to = total - 6, from = Math.max(0, to - 110, Math.min(to - 16, marks[marks.length - 1].s0));
       shift(from, total, s => { const k = clamp((s - from) / (to - from || 1), 0, 1); return k * k * (3 - 2 * k); }, last);
       signals.push({ s0: from - 45, s1: total, side: 'R' });
     }
     if (opt.pullOut) {
-      const to = Math.min(50, total);
-      shift(0, to, s => s >= to ? 0 : s <= 14 ? 1 : 1 - (s - 14) / (to - 14 || 1), first);
+      const to = Math.min(50, total, Math.max(16, marks[0].s1));
+      shift(0, to, s => { const k = clamp(s / to, 0, 1); return 1 - k * k * (3 - 2 * k); }, first);
       signals.push({ s0: -20, s1: to, side: 'L' });
     }
     return { P, len: total, holds, turns, signals, marks };
@@ -224,7 +235,7 @@ export function createTaxiEngine(g, env) {
           if (stopping === h) { const bd = BRAKE * SIM_DT; lim = Math.min(lim, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd); }
         }
       }
-      const nv = lim > v ? Math.min(lim, v + ACC * SIM_DT) : Math.max(lim, v - BRAKE * 1.3 * SIM_DT);
+      const nv = lim > v ? Math.min(lim, v + accelAt(v) * SIM_DT) : Math.max(lim, v - HARD_BRAKE * SIM_DT);
       if (nv < v - 0.2) { const b = braking[braking.length - 1]; if (b && t - b[1] < 0.35) b[1] = t; else braking.push([t, t]); }
       v = nv; s = Math.min(path.len, s + v * SIM_DT); t += SIM_DT;
       if (t >= next - 1e-6) { samples.push(s); next += SAMPLE; }
@@ -314,6 +325,8 @@ export function createTaxiEngine(g, env) {
   function leadIn(path, p) {
     const q = path.P[0], d = Math.hypot(q.x - p.x, q.z - p.z);
     if (d < 1 || d > 150) return;
+    const n = path.P[1] || q, len_ = Math.hypot(n.x - q.x, n.z - q.z) || 1;
+    if (((q.x - p.x) * (n.x - q.x) + (q.z - p.z) * (n.z - q.z)) / len_ < 0.8 * d) return;   // never a piece that goes backwards or sideways
     for (const a of path.P) a.s += d;
     path.P.unshift({ x: p.x, z: p.z, s: 0, bus: q.bus, half: q.half });
     for (const h of path.holds) h.s += d;
@@ -404,6 +417,7 @@ export function makeTaxiLights(o) {
     };
     // zebra and stop line lie beyond the edge of the road being crossed
     fn.lineAt = h => (Math.abs(h[0]) > 0.5 ? o.halfAt(i * S, j * S + 50) : o.halfAt(i * S + 50, j * S)) + 14;
+    if (o.tramRed) fn.tram = () => o.tramRed(i * S, j * S);
     return fn;
   }
   return u => {

@@ -161,7 +161,7 @@ function lightsFor(ctx, rs, L, s0, cache, ring) {
     if (Math.abs(ahead - back) > ds / 2 + 0.01 || Math.abs(ax ? z - j * 210 : x - i * 210) > half) continue;
     const after = heading((k + Math.ceil((back + half + 45) / ds)) % N), dirOf = v => Math.abs(v[0]) > Math.abs(v[1]) ? (v[0] > 0 ? 1 : 3) : (v[1] > 0 ? 0 : 2);
     const li = lightInfo(env, { i, j, dIn: dirOf(h), dOut: dirOf(after), turn: turnOf(h, after) });
-    if (li) found.push({ s: k * ds, span: back + half + BUS_LEN_HALF, clear: Math.min(130, back + half + BUS_LEN_HALF), ...li });
+    if (li) found.push({ jx: i * 210, jz: j * 210, s: k * ds, span: back + half + BUS_LEN_HALF, clear: Math.min(130, back + half + BUS_LEN_HALF), ...li });
   }
   const holds = found.map(h => ({ ...h, rel: (h.s - s0 + L * 2) % L })).sort((a, b) => a.rel - b.rel), out = [];
   for (const h of holds) { const prev = out[out.length - 1]; if (!prev || h.rel - prev.rel > prev.span) out.push(h); }   // junction clusters: one stop line, never a second one inside the crossing

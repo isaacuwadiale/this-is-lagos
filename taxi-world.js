@@ -1,7 +1,7 @@
 // THIS IS LAGOS - LagTaxi in the 3D world: the 140 taxis near the player are drawn (the rest are only numbers, to stay inside the
 // memory budget), they overtake / give way locally, and the passenger boards and leaves them with E, like the BRT buses.
 // Bookings and the wallet charge live in Supabase (lagtaxi-setup.sql). game.js passes everything needed through `ctx`.
-import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, V_PATROL, UNIT_KMH } from './taxi-core.js';
+import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, V_PATROL, UNIT_KMH, BRAKE, HARD_BRAKE, TURN_V, accelAt } from './taxi-core.js';
 import { makeGLECoupe } from './vehicles.js';
 
 const FARE_NGN = 50, POLL_MS = 3000, BOARD_SECONDS = 2, AUTO_EXIT_S = 60;
@@ -165,7 +165,7 @@ export function createTaxiSystem(ctx) {
   }
 
   // ---------------------------------------------------------------- lanes: only real lanes of the same direction
-  const WHEELBASE = 2.92 * VS, ACC = 14, BRAKE = 18, TURN_V = 15, REVERSE_V = 9;
+  const WHEELBASE = 2.92 * VS, REVERSE_V = 9;
   const offsetAt = (c, q) => { const k = Math.max(0, Math.min(1, (q - c.s0) / c.len)); return c.from + (c.to - c.from) * k * k * (3 - 2 * k); };
   function laneOk(p, o) {   // is there a lane `o` units beside the normal one, here? (never the tram strip, median or walkway)
     if (o === 0) return true;
@@ -207,7 +207,8 @@ export function createTaxiSystem(ctx) {
     const done = !L.loop && (a.kind === 'patrol' || a.trip.path === L.base) && (L.stopHere || path.len - L.s < 4 || (path.len - L.s < 30 && L.v < 0.5));
     return { x: q.x, z: q.z, yaw: q.yaw, s: L.s, v: L.v, bus: p.bus, half: p.half, path, kind: a.kind, a, done, live: L };
   }
-  function goTo(L, trip, loop) { Object.assign(L, { trip, loop, s: 0, change: straight(), hold: null, going: null, back: null, wait: 0, stopHere: false }); }
+  function goTo(L, trip, loop) { Object.assign(L, { trip, loop, s: 0, change: straight(), hold: null, going: null, back: null, wait: 0, guard: 0, box: null, stopHere: false }); }
+  const latNow = L => offsetAt(L.change, L.s);
   // bring the taxi up to date with its booking: a new job starts from where the car really is, never with a jump
   function sync(id, t) {
     const e = engine(), p = poseOf(id, t), a = p.a, base = p.path;
@@ -216,32 +217,37 @@ export function createTaxiSystem(ctx) {
       L = { base, trip: a.kind === 'patrol' ? { path: base } : a.trip, loop: a.kind === 'patrol', s: p.s, v: p.v, change: straight(), y: ctx.deckY(p.x, p.z, p.yaw), wait: 0 };
       lives.set(id, L); return L;
     }
-    if (L.base === base) return L;
+    if (L.base === base) { L.next = null; return L; }
+    // A new job. The route is prepared first and the car keeps to its old road until the new one can be joined exactly
+    // where the car is. A car on screen is never moved to another place.
+    const ms = performance.now();
+    if (L.next === base && ms < L.retryAt) return L;
+    L.next = base; L.retryAt = ms + 250;
     const loop = a.kind === 'patrol', here = pose(L.trip.path, L.change, L.s);
-    L.base = base; L.then = null;
     // where does the new route pass the car, going the same way?
     const nearest = (path, upTo) => {
       let best = null;
       for (let s = 0; s <= Math.min(path.len, upTo); s += 1) {
         const q = e.pointAt(path, s), d = Math.hypot(q.x - here.x, q.z - here.z);
-        if ((!best || d < best.d) && Math.cos(q.yaw - here.yaw) > 0.5) best = { s, d, q, along: Math.abs((here.x - q.x) * Math.sin(q.yaw) + (here.z - q.z) * Math.cos(q.yaw)) };
+        if ((!best || d < best.d) && Math.cos(q.yaw - here.yaw) > 0.8) best = { s, d, q, along: Math.abs((here.x - q.x) * Math.sin(q.yaw) + (here.z - q.z) * Math.cos(q.yaw)) };
       }
       return best && best.d < 22 && best.along < 3 ? best : null;
     };
-    const join = (trip, isLoop, at) => {
-      const lat = -(here.x - at.q.x) * Math.cos(at.q.yaw) + (here.z - at.q.z) * Math.sin(at.q.yaw);
-      goTo(L, trip, isLoop); L.s = at.s;
-      if (Math.abs(lat) > 0.5) L.change = { from: lat, to: 0, s0: at.s + 4, len: 60 };
+    // a moving car is not handed a turn whose light is red when it is already too close to stop for it: it waits for a better moment
+    const fair = (trip, at) => { const h = trip.holds.find(q => q.s >= at.s - 1.5); return !h || h.open(t) || L.v * L.v / (2 * HARD_BRAKE) <= h.s - at.s + 1 || L.v < 1; };
+    const join = (trip, isLoop, at, then) => {
+      const lat = -(here.x - at.q.x) * Math.cos(at.q.yaw) + (here.z - at.q.z) * Math.sin(at.q.yaw), v = L.v;
+      goTo(L, trip, isLoop); L.s = at.s; L.v = v; L.base = base; L.then = then; L.next = null;
+      if (Math.abs(lat) > 0.5) L.change = { from: lat, to: 0, s0: at.s + 4, len: Math.max(18, Math.min(60, turnAhead(trip.path, at.s + 4) - 6)) };
     };
     const direct = nearest(base, 260);
-    if (direct) join(loop ? { path: base } : a.trip, loop, direct);
+    if (direct && fair(base, direct)) join(loop ? { path: base } : a.trip, loop, direct, null);
     else {
       const goal = loop ? e.homeSpot(id) : e.legAt(base, base.len);
       const trip = e.planTrip(e.legAt(L.trip.path, L.s), goal, { start: t, vmax: V_BOOKED, pullIn: !loop && a.kind !== 'return' });
       const at = trip && nearest(trip.path, 80);
-      if (at) { join(trip, false, at); if (loop) L.then = base; }
-      else if (trip) { goTo(L, trip, false); if (loop) L.then = base; }
-      else { goTo(L, loop ? { path: base } : a.trip, loop); L.s = p.s; }
+      if (at && fair(trip.path, at)) join(trip, false, at, loop ? base : null);
+      else if (!slotOf(id)) { goTo(L, loop ? { path: base } : a.trip, loop); L.s = p.s; L.base = base; L.then = null; L.next = null; }   // out of sight only
     }
     return L;
   }
@@ -255,24 +261,35 @@ export function createTaxiSystem(ctx) {
 
     if (L.back != null) {   // reversing: slowly, along its own track, and only if nothing is behind
       const room = clear(path, L.change, L.s, list, 16, -1).gap;
-      L.v = room < 4 ? 0 : Math.min(REVERSE_V, L.v + ACC * 0.4 * dt);
+      L.v = room < 4 ? 0 : Math.min(REVERSE_V, L.v + 5 * dt);
+      L.guard = room < 4 ? L.guard + dt : 0;
+      if (L.guard > 1) { L.back = L.s; L.guard = 0; }                        // something is behind: stop reversing and think again
       L.s = Math.max(L.back, L.s - L.v * dt);
       if (L.s <= L.back + 0.1) { L.back = null; L.v = 0; L.wait = 0; if (L.reroute) reroute(id, L); }
     } else {
       let lim = vmax;
       if (!L.loop) lim = Math.min(lim, L.then ? V_PATROL : Math.sqrt(2 * BRAKE * Math.max(0, end)));   // no stop before rejoining the patrol
       for (const q of path.turns) if (q.s1 > L.s && q.s0 < L.s + 260) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * BRAKE * Math.max(0, q.s0 - L.s)));
-      // red lights, on the clock as it is now
+      // red lights, on the clock as it is now. The taxi waits BEHIND the stop line, and only goes on if it can clear the junction.
       const hold = path.holds.find(h => h.s >= L.s - 1.5);
       let atLight = false;
       if (hold) {
         const d = hold.s - L.s;
+        if (L.going === hold && d > 1 && L.v < 1) L.going = null;             // held up before the line: look at the light again
         if (L.going !== hold && d < L.v * L.v / (2 * BRAKE) + 40) {
-          const stopDist = L.v * L.v / (2 * BRAKE), reach = Math.max(0, d + 9) / Math.max(L.v, 14);
-          if (hold.open(t) && hold.open(t + reach)) { L.hold = null; if (stopDist + 3 >= d) L.going = hold; }
-          else if (L.hold === hold || stopDist <= d + 3) L.hold = hold;
-          else L.going = hold;
-          if (L.hold === hold) { const bd = BRAKE * dt; lim = Math.min(lim, Math.max(0, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd)); atLight = d < 90; }
+          const reach = Math.max(0, d + 9) / Math.max(L.v, 14);
+          let go = !hold.tram?.() && hold.open(t) && hold.open(t + reach);
+          if (go && seen && d < 30) {                                         // is something standing in the junction or just past it?
+            const c = clear(path, L.change, L.s, list, d + hold.span), w = c.what;
+            if (w && c.gap > d + 2) {
+              if (!L.box || Math.hypot(w.x - L.box.x, w.z - L.box.z) > 1) L.box = { x: w.x, z: w.z, t: 0 };
+              else L.box.t += dt;
+              if (L.box.t > 0.4 && L.box.t < 6) go = false;                    // wait at the line, not in the middle (6 s at most)
+            } else L.box = null;
+          }
+          const cannotStop = L.v * L.v / (2 * HARD_BRAKE) > d + 3;
+          if ((go && d <= 1.5) || (!go && cannotStop)) L.going = hold;
+          if (!go && L.going !== hold) { const bd = BRAKE * dt; lim = Math.min(lim, Math.max(0, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd)); atLight = d < 90; }
         }
       }
       // what is in the way, and which lane to use
@@ -297,21 +314,29 @@ export function createTaxiSystem(ctx) {
         if (what && ahead.gap < 26 && L.v < 1 && !atLight) {
           if (!L.still || Math.hypot(what.x - L.still[0], what.z - L.still[1]) > 2) { L.still = [what.x, what.z]; L.wait = 0; }
           L.wait += dt;
-          if (L.wait > 5) {
+          if (L.wait > 1.5) {
             if (end < 90 && !L.loop) L.stopHere = true;                          // nearly there: stop here and let the passenger walk over
             else if (ahead.gap < 22 && [12, -12].some(o => laneAlong(path, L.change.to + o, L.s - 20, L.s + 70) && Math.abs(L.change.to + o) <= 12 && laneFree(path, L.change.to + o, L.s - 20, list, 70))) { L.back = Math.max(0, L.s - (30 - ahead.gap)); L.reroute = null; }
-            else if (L.wait > 9) planBack(L);
+            else if (L.wait > 4) { planBack(L); L.wait = 1.5; }
           }
         } else L.wait = 0;
       }
       if (L.stopHere) { lim = 0; if (seen && clear(path, L.change, L.s, list, 30).gap === Infinity) L.stopHere = false; }
-      L.v = lim > L.v ? Math.min(lim, L.v + ACC * dt) : Math.max(lim, L.v - BRAKE * 1.6 * dt);
+      // smooth: the throttle comes in gradually, then the car builds up speed
+      if (lim > L.v) { L.acc = Math.min(accelAt(L.v), (L.acc || 1) + 6 * dt); L.v = Math.min(lim, L.v + L.acc * dt); }
+      else { L.acc = 1; L.v = Math.max(lim, L.v - HARD_BRAKE * dt); }
       L.s = Math.min(path.len, L.s + L.v * dt);
     }
     // collision guard: never move into anything solid
     if (seen && L.s !== s0) {
       const after = pose(path, L.change, L.s), a = body(after.x, after.z, after.yaw), b = body(before.x, before.z, before.yaw);
-      if (list.some(o => overlap(a, o) && !overlap(b, o))) { L.s = s0; L.v = 0; }
+      if (list.some(o => overlap(a, o) && !overlap(b, o))) {
+        L.s = s0; L.v = 0;
+        if (L.back == null) {   // a corner of the car would touch something: do not sit there for ever
+          L.guard += dt;
+          if (L.guard > 1.5 && clear(path, L.change, L.s, list, 16, -1).gap > 10) { L.back = Math.max(0, L.s - 14); L.reroute = null; L.guard = 0; L.tries = (L.tries || 0) + 1; if (L.tries > 2) { L.back = null; planBack(L); L.tries = 0; } }
+        }
+      } else if (L.back == null && L.v > 3) L.guard = L.tries = 0;
     }
     if (L.loop && L.s >= path.len - 0.5) { L.s = 0; L.change = straight(); L.hold = L.going = null; }
     else if (!L.loop && L.then && path.len - L.s < 0.5) { const loop = L.then; goTo(L, { path: loop }, true); L.then = null; }
@@ -332,8 +357,9 @@ export function createTaxiSystem(ctx) {
     const kind = activity(id).kind, trip = e.planTrip(r.from, goal, { start: now(), vmax: V_BOOKED, avoid: r.avoid, pullIn: !loop && kind !== 'return' });
     L.reroute = null;
     if (!trip) return;   // no other road: stay put until it clears
-    const then = loop ? (L.then || L.trip.path) : null, y = L.y;
+    const then = loop ? (L.then || L.trip.path) : null, y = L.y, lat = latNow(L);
     goTo(L, trip, false); L.then = then; L.y = y;
+    if (Math.abs(lat) > 0.5) L.change = { from: lat, to: 0, s0: 4, len: 60 };
   }
 
   function drive(s, dt) {
@@ -358,8 +384,9 @@ export function createTaxiSystem(ctx) {
     for (const w of wh.spin) w.rotation.x += v / VS / wh.radius * dt;
     for (const w of wh.steer) w.rotation.y = steer;
     const c = L.change;
-    let sig = c.from !== c.to && L.s < c.s0 + c.len ? (c.to > c.from ? 2 : 1) : 0;
-    if (!sig) for (const g of path.signals || []) if (L.s >= g.s0 && L.s <= g.s1) { sig = g.side === 'L' ? 1 : 2; break; }
+    const on = turns => (path.signals || []).find(g => !!g.turn === turns && L.s >= g.s0 && L.s <= g.s1);
+    const lamp = g => g ? (g.side === 'L' ? 1 : 2) : 0;
+    let sig = lamp(on(true)) || (Math.abs(c.to - c.from) > 3 && L.s < c.s0 + c.len ? (c.to > c.from ? 2 : 1) : 0) || lamp(on(false));
     if (L.wait > 3 || back) sig = 3;
     s.car.userData.setLights({ head: ctx.isDark(), brake: !back && (L.v < 0.6 || (L.lastV ?? 0) - L.v > 4 * dt), reverse: back, ...ctx.sigLit(sig) });
     L.lastV = L.v;
