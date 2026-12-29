@@ -427,7 +427,7 @@ function makeBusObject(scale) {
 export function createBusSystem(ctx) {
   const { scene, now, player, isDark, IS_MOBILE, VEHICLE_SCALE } = ctx;
   const routes = new Map(), pending = [], pool = [], active = new Map();
-  const maxActive = IS_MOBILE ? 12 : 40, showDist = IS_MOBILE ? 800 : 1600;
+  const maxActive = IS_MOBILE ? 12 : 40, showDist = IS_MOBILE ? 800 : 1600, KEEP_D = IS_MOBILE ? 450 : 700;
   const BUS_SCALE = VEHICLE_SCALE * 1.2;                                  // buses are 20 % bigger than before so a character fits inside comfortably
   const HW_U = BUS_DIMENSIONS.width / 2 * BUS_SCALE, HL_U = BUS_DIMENSIONS.length / 2 * BUS_SCALE;   // half width / half length of the BODY in world units
   const WHEELBASE = 7.6 * BUS_LEN * BUS_SCALE, REAR_AXLE = 3.3 * BUS_LEN * BUS_SCALE;   // as the wheels are drawn
@@ -506,6 +506,12 @@ export function createBusSystem(ctx) {
     routes.set(route.id, route);
   }
 
+  // front-wheel angle that matches the bend under the bus (tmpA / tmpB / tmpC = 12 ahead, centre, 12 behind)
+  function curveSteer() {
+    let bend = Math.atan2(tmpA.x - tmpB.x, tmpA.z - tmpB.z) - Math.atan2(tmpB.x - tmpC.x, tmpB.z - tmpC.z);
+    bend = Math.atan2(Math.sin(bend), Math.cos(bend));
+    return Math.max(-0.75, Math.min(0.75, Math.atan(WHEELBASE * bend / 12)));
+  }
   // ---- pose of bus m of a route right now
   function pose(route, m, t, o) {
     const st = stateAt(route, m, t), s = st.s;
@@ -513,8 +519,7 @@ export function createBusSystem(ctx) {
     o.x = tmpB.x; o.z = tmpB.z;
     const fx = tmpA.x - tmpC.x, fz = tmpA.z - tmpC.z;
     o.yaw = Math.atan2(fx, fz);
-    let steer = Math.atan2(tmpA.x - tmpB.x, tmpA.z - tmpB.z) - Math.atan2(tmpB.x - tmpC.x, tmpB.z - tmpC.z);
-    steer = Math.atan2(Math.sin(steer), Math.cos(steer)); o.steer = Math.max(-0.55, Math.min(0.55, steer * 1.1));
+    o.steer = curveSteer();
     o.s = s; o.st = st; return o;
   }
   // pose of a bus: the timetable, unless a player has taken the wheel (then the driver's own pose is used)
@@ -535,7 +540,7 @@ export function createBusSystem(ctx) {
     const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
     o.x += dy.lat * cs; o.z -= dy.lat * sn;                               // out in the next lane while overtaking
     o.yaw += dy.yawOff || 0;                                              // the body points where the bus is driving
-    o.steer = Math.max(-0.55, Math.min(0.55, o.steer + (dy.stW || 0)));
+    o.steer = Math.max(-0.75, Math.min(0.75, curveSteer() + (dy.stW || 0)));       // from where the bus IS, not where the timetable has it
     o.st = { s: due, v: dy.v || 0, accel: 0, flag: dy.wait5 > 0 ? 1 : dy.red ? 2 : 0, dwell: dy.wait5 > 0 ? DWELL - dy.wait5 : 0, tau: o.st.tau, dyn: dy };
     return o;
   }
@@ -566,13 +571,15 @@ export function createBusSystem(ctx) {
     for (const route of routes.values()) {
       if (!nearLine(route, px, pz)) continue;
       for (let m = 0; m < route.fleet; m++) {
-        const dy0 = dyns.get(dk(route, m)), st = stateAt(route, m, dy0 ? t - dy0.delay : t, scanSt); pointAt(route, st.s, tmpP);
-        const dx = tmpP.x - px, dz = tmpP.z - pz, d2 = dx * dx + dz * dz;
-        if (d2 < showDist * showDist) cand.push({ route, m, d2 });
+        const dy0 = dyns.get(dk(route, m)); pointAt(route, dy0 ? dy0.s : stateAt(route, m, t, scanSt).s, tmpP);   // a held-up bus is where it stands
+        const dx = tmpP.x - px, dz = tmpP.z - pz, d2 = dx * dx + dz * dz, drawn = active.has(route.id + ':' + m);
+        if (d2 < showDist * showDist * (drawn ? 1.4 : 1)) cand.push({ route, m, d2, drawn, rank: drawn ? d2 * 0.5 : d2 });
       }
     }
-    cand.sort((a, b) => a.d2 - b.d2);
+    cand.sort((a, b) => a.rank - b.rank);
     const want = new Map(); for (let k = 0; k < Math.min(maxActive, cand.length); k++) want.set(cand[k].route.id + ':' + cand[k].m, cand[k]);
+    // a bus in view never vanishes to make place for another (a queue at a stop or a hold-up stays whole)
+    for (const c of cand) if (c.drawn && c.d2 < KEEP_D * KEEP_D && want.size < maxActive * 1.5) want.set(c.route.id + ':' + c.m, c);
     const force = key => { if (!key || want.has(key)) return; const [rid, mm] = key.split(':').map(Number), route = routes.get(rid); if (route) want.set(key, { route, m: mm, d2: 0 }); };
     force(riderKey); for (const key of drivers.keys()) force(key);
     for (const [key, b] of active) if (!want.has(key)) { active.delete(key); release(b); }

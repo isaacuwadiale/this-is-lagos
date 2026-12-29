@@ -59,17 +59,18 @@ export function createTaxiEngine(g, env) {
 
   // ------------------------------------------------------------ shortest road routes (state = the arc being driven, so turns are costed)
   function turnCost(a, b) {
-    if (arcTo[b] === arcFrom[a]) return UTURN_COST;
+    if (arcTo[b] === arcFrom[a]) { const roads = out[arcTo[a]].length; return roads >= 3 || roads === 1 ? UTURN_COST : Infinity; }   // never across a kerb in mid-road
     const cos = (arcDx(a) * arcDx(b) + arcDz(a) * arcDz(b)) / (arcLen(a) * arcLen(b) || 1);
     return cos < 0.9 ? TURN_COST : 0;
   }
   // from the end of arc `from`, to the START of arc `goal` (which is then driven): returns the arcs between them
-  function routeArcs(from, goal) {
+  function routeArcs(from, goal, avoid) {
     if (from === goal) return [];
+    if (avoid?.has(goal)) return null;
     const target = arcFrom[goal], dist = new Map(), prev = new Map(), heap = [];
     let best = Infinity, bestArc = null;
-    const relax = (a, d, p) => { if (d < (dist.get(a) ?? Infinity)) { dist.set(a, d); prev.set(a, p); heapPush(heap, d, a); } };
-    if (arcTo[from] === target) { best = turnCost(from, goal); bestArc = from; }
+    const relax = (a, d, p) => { if (d < (dist.get(a) ?? Infinity) && !avoid?.has(a)) { dist.set(a, d); prev.set(a, p); heapPush(heap, d, a); } };
+    if (arcTo[from] === target && Number.isFinite(turnCost(from, goal))) { best = turnCost(from, goal); bestArc = from; }
     for (const b of out[arcTo[from]] || []) relax(b, arcLen(b) + turnCost(from, b), from);
     while (heap.length) {
       const [d, a] = heapPop(heap);
@@ -150,9 +151,10 @@ export function createTaxiEngine(g, env) {
       marks.push({ u: a.u, v: a.v, len: a.len, s0: mStart, s1: total, q0: qStart, q1: exit });
       if (b) {
         const node = a.v, light = env.lightAt(node);
-        const stopQ = a.len - a.half - 12;
+        const line = light?.lineAt?.([a.dx, a.dz]) ?? a.half + 14;          // far edge of the painted stop line, from the junction centre
+        const stopQ = Math.max(2, a.len - line - 9.5);                        // taxi centre: half a car (8) plus a small gap behind the line
         const sStop = total - (exit - stopQ);
-        if (light && stopQ >= (i ? 0 : a.s0) - 0.5 && sStop > 0.5) holds.push({ s: Math.max(0.6, sStop - 9), open: t => light([a.dx, a.dz], turn, t) });
+        if (light && (i || stopQ >= a.s0 - 0.5) && sStop > 0.5) holds.push({ s: sStop, open: t => light([a.dx, a.dz], turn, t) });
         const next = Math.min(b.len, turn === 'S' ? radius : Math.min(b.half + 4, b.len * 0.45));
         const p0 = at(a, exit, a.drive), p2 = at(b, next, b.drive);
         // control point = where the two lane lines cross
@@ -179,8 +181,8 @@ export function createTaxiEngine(g, env) {
       for (const p of P) { const w = delta(p.s); if (w <= 0) continue; const d = (seg_.bus - seg_.drive) * w; p.x += -seg_.dz * d; p.z += seg_.dx * d; if (w > 0.5) p.bus = 1; }
     };
     if (opt.pullIn) {
-      const to = total - 6, from = Math.max(0, to - 44);
-      shift(from, total, s => s <= from ? 0 : Math.min(1, (s - from) / (to - from || 1)), last);
+      const to = total - 6, from = Math.max(0, to - 110);
+      shift(from, total, s => { const k = clamp((s - from) / (to - from || 1), 0, 1); return k * k * (3 - 2 * k); }, last);
       signals.push({ s0: from - 45, s1: total, side: 'R' });
     }
     if (opt.pullOut) {
@@ -326,8 +328,8 @@ export function createTaxiEngine(g, env) {
     let legs;
     if (a === b && to.along > from.along + 60) legs = [{ u: arcFrom[a], v: arcTo[a], s0: from.along, s1: to.along }];
     else {
-      let mid = routeArcs(a, b);
-      if (a === b) { mid = null; for (const n of out[arcTo[a]]) { if (arcTo[n] === arcFrom[a]) continue; const r = routeArcs(n, b); if (r) { mid = [n, ...r]; break; } } if (!mid) { const n = out[arcTo[a]][0]; const r = routeArcs(n, b); if (r) mid = [n, ...r]; } }
+      let mid = routeArcs(a, b, opt.avoid);
+      if (a === b) { mid = null; for (const n of out[arcTo[a]]) { if (arcTo[n] === arcFrom[a]) continue; if (opt.avoid?.has(n)) continue; const r = routeArcs(n, b, opt.avoid); if (r) { mid = [n, ...r]; break; } } if (!mid) { const n = out[arcTo[a]][0]; const r = !opt.avoid?.has(n) && routeArcs(n, b, opt.avoid); if (r) mid = [n, ...r]; } }
       if (!mid) return null;
       legs = [{ u: arcFrom[a], v: arcTo[a], s0: Math.min(from.along, lenA - 1) }, ...mid.map(x => ({ u: arcFrom[x], v: arcTo[x] })), { u: arcFrom[b], v: arcTo[b], s1: to.along }];
     }
@@ -360,7 +362,7 @@ export function createTaxiEngine(g, env) {
     return list.sort((a, b) => a.dist - b.dist || a.id - b.id);
   }
 
-  return { zoneOf, zoneNodes, homeZone, snap, routeArcs, buildPath, simulate, tripAt, planTrip, patrolLoop, patrolPlan, patrolAt, patrolPosition, tripPosition, homeSpot, nearest, pointAt, comp, main };
+  return { zoneOf, zoneNodes, homeZone, snap, routeArcs, buildPath, simulate, tripAt, planTrip, patrolLoop, patrolPlan, patrolAt, patrolPosition, tripPosition, homeSpot, nearest, pointAt, legAt, arcBetween, comp, main };
 }
 
 // The traffic lights a taxi obeys, built from the same rules the game draws them with.
@@ -384,7 +386,9 @@ export function makeTaxiLights(o) {
     }
     if (!j || j.arms.length < 3) return null;
     const off = D.sigOffset(j.x, j.z);
-    return (h, turn, t) => { const a = armFor(j.arms, h); return D.sigPhase(t + off)[D.sigGroup(j.arms, a)][bulb(turn)] === 2; };
+    const fn = (h, turn, t) => { const a = armFor(j.arms, h); return D.sigPhase(t + off)[D.sigGroup(j.arms, a)][bulb(turn)] === 2; };
+    fn.lineAt = h => { const a = armFor(j.arms, h); return ((a.seg && a.seg[a.end === 'A' ? 'trimA' : 'trimB'].clear) || 24) + 11.6; };
+    return fn;
   }
   function oldCity(x, z) {
     const i = Math.round(x / S), j = Math.round(z / S);
@@ -393,11 +397,14 @@ export function makeTaxiLights(o) {
     const n = !!aN + !!aS + !!aW + !!aE;
     if (n < 3) return null;
     const tH = n === 3 && (!aN || !aS), tV = n === 3 && (!aW || !aE), type = n === 4 ? 0 : 1;
-    return (h, turn, t) => {
+    const fn = (h, turn, t) => {
       const alongX = Math.abs(h[0]) > 0.5;
       const grp = type === 0 ? (alongX ? 1 : 0) : ((tH && !alongX) || (tV && alongX) ? 1 : 0);
       return o.tlStates(t)[type][grp * 3 + bulb(turn)] === 2;
     };
+    // zebra and stop line lie beyond the edge of the road being crossed
+    fn.lineAt = h => (Math.abs(h[0]) > 0.5 ? o.halfAt(i * S, j * S + 50) : o.halfAt(i * S + 50, j * S)) + 14;
+    return fn;
   }
   return u => {
     let v = cache.get(u);

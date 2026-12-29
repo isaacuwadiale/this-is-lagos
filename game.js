@@ -5946,6 +5946,12 @@ const newCityBusCtx = {
     toast, faceAlong, turnView: d => { lookAngle += d; }, cameraMode: () => cameraMode, sigLit,
     isDark: () => darkness() > 0.2,
     deckY: (x, z, yaw) => busDeckY(x, z, yaw),
+    heightAt: (x, z, y) => EXP.heightAt(x, z, y),   // a moving taxi follows ramps like a car: it never jumps to a bridge overhead
+    innerAt: (x, z) => {   // half width of the tram strip or raised median in the middle of the road
+      if (Math.max(Math.abs(x), Math.abs(z)) <= 5250) { const onX = Math.abs(x - Math.round(x / ROAD_SPACING) * ROAD_SPACING) < 1; return stripG(Math.round((onX ? x : z) / ROAD_SPACING) * ROAD_SPACING); }
+      const k = Math.round(z / EXPD.DZ), m = Math.round(x / EXPD.HW_STEP);
+      return (Math.abs(x - m * EXPD.HW_STEP) < 1 ? EXPD.lineInfo('X', m).med : Math.abs(z - k * EXPD.DZ) < 1 ? EXPD.lineInfo('H', k).med : 0) / 2 || 0;
+    },
     walkable: (x, z) => walkerPenetration(x, z) <= 0,
     obstaclesNear: (x, z, rad, level) => {   // everything a taxi must not drive into (other taxis are added by the taxi code)
       const list = [], same = y => Math.abs((y || 0) - level) < 4;

@@ -1,7 +1,7 @@
 // THIS IS LAGOS - LagTaxi in the 3D world: the 140 taxis near the player are drawn (the rest are only numbers, to stay inside the
 // memory budget), they overtake / give way locally, and the passenger boards and leaves them with E, like the BRT buses.
 // Bookings and the wallet charge live in Supabase (lagtaxi-setup.sql). game.js passes everything needed through `ctx`.
-import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, UNIT_KMH } from './taxi-core.js';
+import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, V_PATROL, UNIT_KMH } from './taxi-core.js';
 import { makeGLECoupe } from './vehicles.js';
 
 const FARE_NGN = 50, POLL_MS = 3000, BOARD_SECONDS = 2, AUTO_EXIT_S = 60;
@@ -10,7 +10,7 @@ const code = id => 'Taxi ' + number(id);
 
 export function createTaxiSystem(ctx) {
   const { THREE, scene, player } = ctx;
-  const VS = ctx.VEHICLE_SCALE, POOL = ctx.IS_MOBILE ? 2 : 3, DRAW_R = ctx.IS_MOBILE ? 330 : 460;
+  const VS = ctx.VEHICLE_SCALE, POOL = ctx.IS_MOBILE ? 4 : 6, DRAW_R = ctx.IS_MOBILE ? 330 : 460;
   const sb = () => window.tilSupabase;
   let E = null, uid = null, riding = false, boarding = null, dirty = true;
   let rows = [], byTaxi = new Map(), mine = null, setupMissing = false, pollBusy = false, pollAt = 0, coarseAt = 0, warm = 0;
@@ -20,7 +20,7 @@ export function createTaxiSystem(ctx) {
   // ---------------------------------------------------------------- engine (built when first needed)
   function engine() {
     if (!E) {
-      const g = ctx.graph(), lightAt = makeTaxiLights({ nx: g.nx, nz: g.nz, ...ctx.lights });
+      const g = ctx.graph(), lightAt = makeTaxiLights({ nx: g.nx, nz: g.nz, halfAt: ctx.halfAt, ...ctx.lights });
       E = createTaxiEngine(g, { halfAt: ctx.halfAt, lightAt });
     }
     return E;
@@ -74,8 +74,9 @@ export function createTaxiSystem(ctx) {
     }
     return { kind: 'patrol', offset: offsetOf(id), r: null };
   }
-  // Every taxi keeps to the shared timetable: it is in the same place on every player's screen and only ever stops
-  // where the timetable says (red lights, pickup, destination). Around obstacles it changes lane, it does not stop and start.
+  // The shared timetable says where a taxi is when nobody is near it. A taxi that is being drawn (and always your own) is then
+  // driven here like a car: it obeys the lights on the real clock, stays solid, queues, changes lane, reverses and re-routes.
+  // Because it reacts to what is around it on this screen, two players can see it in slightly different places.
   function poseOf(id, at, out = {}) {
     const a = activity(id, at), e = engine();
     if (a.kind === 'patrol') e.patrolAt(id, a.offset, at, out);
@@ -102,107 +103,272 @@ export function createTaxiSystem(ctx) {
     const brandTex = new THREE.CanvasTexture(brand); brandTex.colorSpace = THREE.SRGBColorSpace; brandTex.anisotropy = 4;
     const mat = new THREE.MeshBasicMaterial({ map: brandTex, transparent: true, alphaTest: 0.2, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
     for (const sg of [1, -1]) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.5), mat);
-      m.position.set(sg * 1.022, 0.72, -0.08); m.rotation.y = sg * Math.PI / 2; root.add(m);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.375), mat);   // on the two doors, clear of the wheel arches
+      m.position.set(sg * 1.022, 0.74, -0.1); m.rotation.y = sg * Math.PI / 2; root.add(m);
     }
     root.scale.setScalar(VS); root.visible = false; scene.add(root);
-    return { root, car, brand, brandTex, isTaxi: true, id: -1, change: { from: 0, to: 0, s0: 0, len: 1 }, path: null, lastS: 0, occ: null, stopped: false, speed: 0 };
+    return { root, car, brand, brandTex, isTaxi: true, id: -1, occ: null, stopped: false, speed: 0 };
   }
   const slotOf = id => pool.find(s => s.id === id);
   function assign() {
-    const px = player.position.x, pz = player.position.z;
-    const want = near.filter(n => n.d < DRAW_R).slice(0, POOL).map(n => n.id);
-    if (mine && mine.completed_at == null) {
-      const p = poseOf(mine.taxi, now());
-      if ((riding || Math.hypot(p.x - px, p.z - pz) < 700) && !want.includes(mine.taxi)) { want.unshift(mine.taxi); want.length = Math.min(want.length, POOL); }
+    const px = player.position.x, pz = player.position.z, me = mine && mine.completed_at == null ? mine.taxi : -1;
+    const dist = id => { const p = livePose(id); return Math.hypot(p.x - px, p.z - pz); };
+    // a taxi that is already drawn stays drawn while it is in range, so cars do not pop in and out in front of the player
+    const want = pool.filter(s => s.id >= 0 && dist(s.id) < DRAW_R * 1.25).map(s => s.id);
+    if (me >= 0 && (riding || dist(me) < 700) && !want.includes(me)) { want.unshift(me); if (want.length > POOL) want.pop(); }
+    for (const n of near) {
+      if (want.length >= POOL || n.d >= DRAW_R) break;
+      if (want.includes(n.id)) continue;
+      const p = livePose(n.id);                                              // never appear inside another vehicle or a person
+      if (!hits(body(p.x, p.z, p.yaw), obstacles(p.x, p.z, null, ctx.deckY(p.x, p.z, p.yaw)))) want.push(n.id);
     }
-    for (const s of pool) if (s.id >= 0 && !want.includes(s.id)) { s.root.visible = false; s.car.userData.setOccupant?.(false); s.occ = null; s.id = -1; }
+    for (const s of pool) if (s.id >= 0 && !want.includes(s.id)) { s.root.visible = false; s.car.userData.setOccupant?.(false); s.occ = null; if (s.id !== me) lives.delete(s.id); s.id = -1; }
     for (const id of want) {
       if (slotOf(id)) continue;
       let s = pool.find(q => q.id < 0);
       if (!s) { if (pool.length >= POOL) continue; s = makeCar(); pool.push(s); }
-      Object.assign(s, { id, change: { from: 0, to: 0, s0: 0, len: 1 }, path: null, lastS: 0, stopped: false, speed: 0 });
+      Object.assign(s, { id, stopped: false, speed: 0 });
       paintBrand(s);
     }
+    for (const id of lives.keys()) if (id !== me && !slotOf(id)) lives.delete(id);
   }
   function coarse() {
-    const e = engine(), px = player.position.x, pz = player.position.z, t = now(), list = [];
-    for (let id = 0; id < warm; id++) { const p = poseOf(id, t); const d = Math.hypot(p.x - px, p.z - pz); if (d < 900) list.push({ id, d }); }
+    const px = player.position.x, pz = player.position.z, list = [];
+    for (let id = 0; id < warm; id++) { const p = livePose(id); const d = Math.hypot(p.x - px, p.z - pz); if (d < 900) list.push({ id, d }); }
     near = list.sort((a, b) => a.d - b.d);
     assign();
   }
 
-  // ---------------------------------------------------------------- driving: look ahead, overtake in another same-direction lane, or slow down
-  function obstacles(x, z, self) {
-    const list = ctx.obstaclesNear(x, z, 90, self.root.position.y - 0.3);
-    for (const s of pool) if (s !== self && s.id >= 0 && Math.abs(s.root.position.x - x) < 90 && Math.abs(s.root.position.z - z) < 90)
-      list.push({ x: s.root.position.x, z: s.root.position.z, yaw: s.root.rotation.y, hw: ctx.HALF_W, hl: ctx.HALF_L });
+  // ---------------------------------------------------------------- the taxi as a solid box, and what is in its way
+  const body = (x, z, yaw) => ({ x, z, yaw, hw: ctx.HALF_W, hl: ctx.HALF_L });
+  const overlap = (a, b) => {   // two turned rectangles (separating axis test)
+    const dx = b.x - a.x, dz = b.z - a.z;
+    for (const o of [a, b]) {
+      const sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
+      for (const [ax, az] of [[cs, -sn], [sn, cs]]) {
+        const reach = q => q.hw * Math.abs(Math.cos(q.yaw) * ax - Math.sin(q.yaw) * az) + q.hl * Math.abs(Math.sin(q.yaw) * ax + Math.cos(q.yaw) * az);
+        if (Math.abs(dx * ax + dz * az) > reach(a) + reach(b)) return false;
+      }
+    }
+    return true;
+  };
+  const hits = (box, list) => list.some(o => overlap(box, o));
+  const fromBox = (o, x, z) => {   // distance from a point to a turned rectangle
+    const dx = x - o.x, dz = z - o.z, sn = Math.sin(o.yaw), cs = Math.cos(o.yaw);
+    return Math.hypot(Math.max(0, Math.abs(dx * cs - dz * sn) - o.hw), Math.max(0, Math.abs(dx * sn + dz * cs) - o.hl));
+  };
+  function obstacles(x, z, self, y) {
+    const list = ctx.obstaclesNear(x, z, 190, y);
+    for (const s of pool) if (s !== self && s.id >= 0 && s.root.visible && Math.abs(s.root.position.x - x) < 190 && Math.abs(s.root.position.z - z) < 190)
+      list.push(body(s.root.position.x, s.root.position.z, s.root.rotation.y));
     return list;
   }
-  // free distance in front, in the lane `shift` units to the right of where the taxi is now (negative = left)
-  function gapIn(list, p, shift, from, to) {
-    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = -fz, rz = fx; let gap = Infinity;
-    for (const o of list) {
-      const dx = o.x - p.x, dz = o.z - p.z, along = dx * fx + dz * fz, side = dx * rx + dz * rz;
-      const cos = Math.abs(Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz), ext = o.hl * cos + o.hw * (1 - cos), wide = o.hw * cos + o.hl * (1 - cos);
-      if (Math.abs(side - shift) > wide + ctx.HALF_W + 0.6) continue;
-      const g = along - ext - ctx.HALF_L;
-      if (along + ext + ctx.HALF_L > from && g < to && along > -ctx.HALF_L) gap = Math.min(gap, Math.max(0, g));
-    }
-    return gap;
-  }
-  // ---- moving like a real car: the front wheels lead along the line, the rear wheels follow, so the body swings after them
-  const WHEELBASE = 2.92 * VS;
+
+  // ---------------------------------------------------------------- lanes: only real lanes of the same direction
+  const WHEELBASE = 2.92 * VS, ACC = 14, BRAKE = 18, TURN_V = 15, REVERSE_V = 9;
   const offsetAt = (c, q) => { const k = Math.max(0, Math.min(1, (q - c.s0) / c.len)); return c.from + (c.to - c.from) * k * k * (3 - 2 * k); };
-  function axle(path, change, q) {   // where an axle is, `q` units along the route (including the lane change under way)
+  function laneOk(p, o) {   // is there a lane `o` units beside the normal one, here? (never the tram strip, median or walkway)
+    if (o === 0) return true;
+    if (p.half < 24) return false;
+    const x = p.half - 18 + o;
+    return x + 6 <= p.half + 0.5 && x - 6 >= (ctx.innerAt?.(p.x, p.z) || 0) - 0.5;
+  }
+  const laneAlong = (path, o, from, to) => { for (let q = from; q <= to + 7; q += 8) if (!laneOk(engine().pointAt(path, Math.min(path.len, q)), o)) return false; return true; };
+  function place(path, change, q) {   // a point of the route, `q` units along it, including the lane the taxi is in there
     const e = engine(), inside = Math.max(0, Math.min(path.len, q)), p = e.pointAt(path, inside), over = q - inside, lat = offsetAt(change, q);
     return { x: p.x + Math.sin(p.yaw) * over - Math.cos(p.yaw) * lat, z: p.z + Math.cos(p.yaw) * over + Math.sin(p.yaw) * lat };
   }
-  function drive(s, dt) {
-    const t = now(), id = s.id;
-    const p = poseOf(id, t), a = p.a, path = p.path;
-    let c = s.change;
-    // a new route, or a new lap: keep the lane the car is in
-    if (path !== s.path || p.s < s.lastS - 5) { const here = s.path ? offsetAt(c, s.lastS) : 0; c = s.change = { from: here, to: here, s0: 0, len: 1 }; s.path = path; }
-    s.lastS = p.s;
-    const remaining = a.trip ? path.len - p.s : 1e9;
-    const changing = p.s < c.s0 + c.len && c.from !== c.to;
-
-    // look ahead and pick a lane; the change is spread over distance, so a standing taxi never slides sideways
-    if (!changing && p.v > 4) {
-      const lat = c.to, here = { x: p.x - Math.cos(p.yaw) * lat, z: p.z + Math.sin(p.yaw) * lat, yaw: p.yaw };
-      const list = obstacles(here.x, here.z, s), look = 25 + p.v * 1.2;
-      const len = Math.max(36, p.v * 1.1), s0 = p.s + Math.max(5, p.v * 0.45);      // indicator first, then steer
-      const start = to => { c = s.change = { from: lat, to, s0, len }; };
-      const canChange = p.half >= 24 && !p.bus && remaining > 130;
-      if (canChange && gapIn(list, here, 0, -2, look + 20) < look) {
-        const lanes = p.half >= 36 ? [0, -12, 12] : [0, 12];                        // further in on wide roads, otherwise borrow the bus lane
-        for (const o of lanes) if (o !== lat && gapIn(list, here, o - lat, -28, look + 20) === Infinity) { start(o); break; }
-      } else if (lat !== 0 && (!canChange || gapIn(list, here, -lat, -28, look + 20) === Infinity)) start(0);
+  function pose(path, change, s) {
+    const front = place(path, change, s + WHEELBASE / 2), rear = place(path, change, s - WHEELBASE / 2);
+    return { x: (front.x + rear.x) / 2, z: (front.z + rear.z) / 2, yaw: Math.atan2(front.x - rear.x, front.z - rear.z), front };
+  }
+  // free road ahead (or behind, dir = -1) along the line the taxi would follow; returns { gap, what }
+  function clear(path, change, s, list, dist, dir = 1) {
+    let what = null;
+    for (let d = 2; d <= dist + ctx.HALF_L; d += 3) {
+      const q = s + dir * d;
+      if (q > path.len + ctx.HALF_L || q < -ctx.HALF_L) break;
+      const p = place(path, change, q);
+      what = list.find(o => fromBox(o, p.x, p.z) < ctx.HALF_W + 0.5);
+      if (what) return { gap: Math.max(0, d - ctx.HALF_L), what };
     }
+    return { gap: Infinity, what };
+  }
+  // is the lane `o` empty beside and in front of the taxi?
+  const laneFree = (path, o, s, list, ahead) => { const c = { from: o, to: o, s0: 0, len: 1 }; return clear(path, c, s, list, ahead).gap === Infinity && clear(path, c, s, list, 22, -1).gap === Infinity; };
 
-    const front = axle(path, c, p.s + WHEELBASE / 2), rear = axle(path, c, p.s - WHEELBASE / 2), ahead = axle(path, c, p.s + WHEELBASE / 2 + 2);
-    const x = (front.x + rear.x) / 2, z = (front.z + rear.z) / 2, yaw = Math.atan2(front.x - rear.x, front.z - rear.z);
-    const turn = Math.atan2(ahead.x - front.x, ahead.z - front.z) - yaw;
-    const steer = Math.max(-0.62, Math.min(0.62, Math.atan2(Math.sin(turn), Math.cos(turn)) * 1.5));   // drawn a little larger, so it can be seen
-    s.stopped = p.v < 0.5; s.speed = p.v;
+  // ---------------------------------------------------------------- the live driver
+  const lives = new Map();   // taxi -> { base, trip, loop, s, v, change, y, ... }
+  const straight = (o = 0) => ({ from: o, to: o, s0: 0, len: 1 });
+  function livePose(id, at = now()) {
+    const L = lives.get(id);
+    if (!L) return poseOf(id, at);
+    const a = activity(id, at), path = L.trip.path, p = engine().pointAt(path, L.s), q = pose(path, L.change, L.s);
+    const done = !L.loop && (a.kind === 'patrol' || a.trip.path === L.base) && (L.stopHere || path.len - L.s < 4 || (path.len - L.s < 30 && L.v < 0.5));
+    return { x: q.x, z: q.z, yaw: q.yaw, s: L.s, v: L.v, bus: p.bus, half: p.half, path, kind: a.kind, a, done, live: L };
+  }
+  function goTo(L, trip, loop) { Object.assign(L, { trip, loop, s: 0, change: straight(), hold: null, going: null, back: null, wait: 0, stopHere: false }); }
+  // bring the taxi up to date with its booking: a new job starts from where the car really is, never with a jump
+  function sync(id, t) {
+    const e = engine(), p = poseOf(id, t), a = p.a, base = p.path;
+    let L = lives.get(id);
+    if (!L) {
+      L = { base, trip: a.kind === 'patrol' ? { path: base } : a.trip, loop: a.kind === 'patrol', s: p.s, v: p.v, change: straight(), y: ctx.deckY(p.x, p.z, p.yaw), wait: 0 };
+      lives.set(id, L); return L;
+    }
+    if (L.base === base) return L;
+    const loop = a.kind === 'patrol', here = pose(L.trip.path, L.change, L.s);
+    L.base = base; L.then = null;
+    // where does the new route pass the car, going the same way?
+    const nearest = (path, upTo) => {
+      let best = null;
+      for (let s = 0; s <= Math.min(path.len, upTo); s += 1) {
+        const q = e.pointAt(path, s), d = Math.hypot(q.x - here.x, q.z - here.z);
+        if ((!best || d < best.d) && Math.cos(q.yaw - here.yaw) > 0.5) best = { s, d, q, along: Math.abs((here.x - q.x) * Math.sin(q.yaw) + (here.z - q.z) * Math.cos(q.yaw)) };
+      }
+      return best && best.d < 22 && best.along < 3 ? best : null;
+    };
+    const join = (trip, isLoop, at) => {
+      const lat = -(here.x - at.q.x) * Math.cos(at.q.yaw) + (here.z - at.q.z) * Math.sin(at.q.yaw);
+      goTo(L, trip, isLoop); L.s = at.s;
+      if (Math.abs(lat) > 0.5) L.change = { from: lat, to: 0, s0: at.s + 4, len: 60 };
+    };
+    const direct = nearest(base, 260);
+    if (direct) join(loop ? { path: base } : a.trip, loop, direct);
+    else {
+      const goal = loop ? e.homeSpot(id) : e.legAt(base, base.len);
+      const trip = e.planTrip(e.legAt(L.trip.path, L.s), goal, { start: t, vmax: V_BOOKED, pullIn: !loop && a.kind !== 'return' });
+      const at = trip && nearest(trip.path, 80);
+      if (at) { join(trip, false, at); if (loop) L.then = base; }
+      else if (trip) { goTo(L, trip, false); if (loop) L.then = base; }
+      else { goTo(L, loop ? { path: base } : a.trip, loop); L.s = p.s; }
+    }
+    return L;
+  }
+  function turnAhead(path, s) { let d = Infinity; for (const q of path.turns) if (q.s1 > s) d = Math.min(d, Math.max(0, q.s0 - s)); return d; }
+  // one step of driving; list = what is solid around it (empty when the taxi is too far away to be drawn)
+  function step(id, dt, list) {
+    const e = engine(), t = now(), L = sync(id, t), path = L.trip.path;
+    if (dt <= 0) return L;
+    const vmax = L.loop ? V_PATROL : V_BOOKED, end = L.loop ? Infinity : path.len - L.s, seen = list.length > 0;
+    const before = pose(path, L.change, L.s), s0 = L.s;
 
-    s.root.position.set(x, 0.3 + ctx.deckY(x, z, yaw), z);
-    s.root.rotation.y = yaw;
+    if (L.back != null) {   // reversing: slowly, along its own track, and only if nothing is behind
+      const room = clear(path, L.change, L.s, list, 16, -1).gap;
+      L.v = room < 4 ? 0 : Math.min(REVERSE_V, L.v + ACC * 0.4 * dt);
+      L.s = Math.max(L.back, L.s - L.v * dt);
+      if (L.s <= L.back + 0.1) { L.back = null; L.v = 0; L.wait = 0; if (L.reroute) reroute(id, L); }
+    } else {
+      let lim = vmax;
+      if (!L.loop) lim = Math.min(lim, L.then ? V_PATROL : Math.sqrt(2 * BRAKE * Math.max(0, end)));   // no stop before rejoining the patrol
+      for (const q of path.turns) if (q.s1 > L.s && q.s0 < L.s + 260) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * BRAKE * Math.max(0, q.s0 - L.s)));
+      // red lights, on the clock as it is now
+      const hold = path.holds.find(h => h.s >= L.s - 1.5);
+      let atLight = false;
+      if (hold) {
+        const d = hold.s - L.s;
+        if (L.going !== hold && d < L.v * L.v / (2 * BRAKE) + 40) {
+          const stopDist = L.v * L.v / (2 * BRAKE), reach = Math.max(0, d + 9) / Math.max(L.v, 14);
+          if (hold.open(t) && hold.open(t + reach)) { L.hold = null; if (stopDist + 3 >= d) L.going = hold; }
+          else if (L.hold === hold || stopDist <= d + 3) L.hold = hold;
+          else L.going = hold;
+          if (L.hold === hold) { const bd = BRAKE * dt; lim = Math.min(lim, Math.max(0, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd)); atLight = d < 90; }
+        }
+      }
+      // what is in the way, and which lane to use
+      if (seen) {
+        const c = L.change, changing = c.from !== c.to && L.s < c.s0 + c.len;
+        const look = 40 + L.v * 2.2, ahead = clear(path, c, L.s, list, look);
+        if (changing) lim = Math.min(lim, 24);                                   // change lane at a calm pace
+        else {
+          const lane = c.to;
+          if (lane !== 0 && !laneAlong(path, lane, L.s, L.s + 90)) {             // this lane ends ahead (narrower road or corner): move back
+            if (laneFree(path, 0, L.s, list, 50)) L.change = { from: lane, to: 0, s0: L.s + 3, len: 60 };
+            else lim = Math.min(lim, Math.sqrt(2 * BRAKE * 20));
+          } else if (ahead.gap < look && end > 90 && ahead.gap >= 20) {          // go round, if a real lane beside is free
+            const len = Math.max(34, Math.min(70, (ahead.gap - 2) / 0.65));
+            for (const o of [0, 12, -12]) if (Math.abs(o - lane) === 12 && laneAlong(path, o, L.s, L.s + len + 40) && turnAhead(path, L.s) > len && laneFree(path, o, L.s, list, Math.max(70, ahead.gap + 30))) { L.change = { from: lane, to: o, s0: L.s + 3, len }; L.wait = 0; break; }
+          } else if (lane !== 0 && laneFree(path, 0, L.s, list, look + 30)) L.change = { from: lane, to: 0, s0: L.s + 6, len: 66 };
+        }
+        const gap = clear(path, L.change, L.s, list, look).gap;
+        lim = Math.min(lim, Math.sqrt(2 * BRAKE * Math.max(0, gap - 4)));        // queue behind it; off again as soon as it is clear
+        // stuck behind something that does not move: make room to change lane, or go back and take another road
+        const what = ahead.what;
+        if (what && ahead.gap < 26 && L.v < 1 && !atLight) {
+          if (!L.still || Math.hypot(what.x - L.still[0], what.z - L.still[1]) > 2) { L.still = [what.x, what.z]; L.wait = 0; }
+          L.wait += dt;
+          if (L.wait > 5) {
+            if (end < 90 && !L.loop) L.stopHere = true;                          // nearly there: stop here and let the passenger walk over
+            else if (ahead.gap < 22 && [12, -12].some(o => laneAlong(path, L.change.to + o, L.s - 20, L.s + 70) && Math.abs(L.change.to + o) <= 12 && laneFree(path, L.change.to + o, L.s - 20, list, 70))) { L.back = Math.max(0, L.s - (30 - ahead.gap)); L.reroute = null; }
+            else if (L.wait > 9) planBack(L);
+          }
+        } else L.wait = 0;
+      }
+      if (L.stopHere) { lim = 0; if (seen && clear(path, L.change, L.s, list, 30).gap === Infinity) L.stopHere = false; }
+      L.v = lim > L.v ? Math.min(lim, L.v + ACC * dt) : Math.max(lim, L.v - BRAKE * 1.6 * dt);
+      L.s = Math.min(path.len, L.s + L.v * dt);
+    }
+    // collision guard: never move into anything solid
+    if (seen && L.s !== s0) {
+      const after = pose(path, L.change, L.s), a = body(after.x, after.z, after.yaw), b = body(before.x, before.z, before.yaw);
+      if (list.some(o => overlap(a, o) && !overlap(b, o))) { L.s = s0; L.v = 0; }
+    }
+    if (L.loop && L.s >= path.len - 0.5) { L.s = 0; L.change = straight(); L.hold = L.going = null; }
+    else if (!L.loop && L.then && path.len - L.s < 0.5) { const loop = L.then; goTo(L, { path: loop }, true); L.then = null; }
+    const at = pose(L.trip.path, L.change, L.s);
+    L.y = ctx.heightAt ? ctx.heightAt(at.x, at.z, L.y) : ctx.deckY(at.x, at.z, at.yaw);
+    return L;
+  }
+  function planBack(L) {   // the road is blocked with no way round: back up to the last junction
+    const M = L.trip.path.marks, e = engine();
+    let i = 0; while (i < M.length - 1 && L.s > M[i].s1) i++;
+    if (i < 1 || L.s - M[i - 1].s1 > 260) return;
+    const prev = M[i - 1], here = e.arcBetween(M[i].u, M[i].v), back = e.arcBetween(M[i].v, M[i].u);
+    L.back = Math.max(0, prev.s1 - 6);
+    L.reroute = { from: { arc: e.arcBetween(prev.u, prev.v), along: Math.max(1, prev.q1 - 6) }, avoid: new Set([here, back]) };
+  }
+  function reroute(id, L) {
+    const e = engine(), r = L.reroute, loop = L.loop || !!L.then, goal = loop ? e.homeSpot(id) : e.legAt(L.trip.path, L.trip.path.len);
+    const kind = activity(id).kind, trip = e.planTrip(r.from, goal, { start: now(), vmax: V_BOOKED, avoid: r.avoid, pullIn: !loop && kind !== 'return' });
+    L.reroute = null;
+    if (!trip) return;   // no other road: stay put until it clears
+    const then = loop ? (L.then || L.trip.path) : null, y = L.y;
+    goTo(L, trip, false); L.then = then; L.y = y;
+  }
+
+  function drive(s, dt) {
+    const id = s.id;
+    let L = sync(id, now());
+    const list = obstacles(s.root.visible ? s.root.position.x : pose(L.trip.path, L.change, L.s).x, s.root.visible ? s.root.position.z : pose(L.trip.path, L.change, L.s).z, s, L.y);
+    if (!list.length) list.push({ x: 1e9, z: 1e9, yaw: 0, hw: 0, hl: 0 });
+    L = step(id, dt, list);
+    const path = L.trip.path, q = pose(path, L.change, L.s), p = engine().pointAt(path, L.s);
+    const back = L.back != null, v = back ? -L.v : L.v;
+    // the front wheels point the way the front of the car is going
+    const nose = place(path, L.change, L.s + WHEELBASE / 2 + 3);
+    const turn = Math.atan2(nose.x - q.front.x, nose.z - q.front.z) - q.yaw;
+    const steer = Math.max(-0.62, Math.min(0.62, Math.atan2(Math.sin(turn), Math.cos(turn)) * 1.5));
+    s.stopped = L.v < 0.5; s.speed = v;
+
+    s.root.position.set(q.x, 0.3 + L.y, q.z);
+    s.root.rotation.y = q.yaw;
     s.root.visible = true;
 
     const wh = s.car.userData.wheels;
-    for (const w of wh.spin) w.rotation.x += p.v / VS / wh.radius * dt;
+    for (const w of wh.spin) w.rotation.x += v / VS / wh.radius * dt;
     for (const w of wh.steer) w.rotation.y = steer;
-    const signalling = p.s < c.s0 + c.len && c.from !== c.to;
-    const sig = signalling ? (c.to > c.from ? 2 : 1) : p.sig;
-    s.car.userData.setLights({ head: ctx.isDark(), brake: p.brake, reverse: false, ...ctx.sigLit(sig || 0) });
+    const c = L.change;
+    let sig = c.from !== c.to && L.s < c.s0 + c.len ? (c.to > c.from ? 2 : 1) : 0;
+    if (!sig) for (const g of path.signals || []) if (L.s >= g.s0 && L.s <= g.s1) { sig = g.side === 'L' ? 1 : 2; break; }
+    if (L.wait > 3 || back) sig = 3;
+    s.car.userData.setLights({ head: ctx.isDark(), brake: !back && (L.v < 0.6 || (L.lastV ?? 0) - L.v > 4 * dt), reverse: back, ...ctx.sigLit(sig) });
+    L.lastV = L.v;
 
     // only my own taxi builds a driver and cabin: building them for passing taxis made the game stutter
     const own = !!mine && mine.taxi === id, inside = riding && own;
     const occ = !own ? 'off' : inside && (ctx.cameraMode() === 1 || ctx.cameraMode() === 3) ? 'open' : 'on';
     if (occ !== s.occ) { s.occ = occ; s.car.userData.setOccupant?.(occ !== 'off', false, occ === 'open'); }
-    if (own) { s.car.userData.setSteer?.(steer * 3); s.car.userData.setSpeed?.(p.v * UNIT_KMH); }
+    if (own) { s.car.userData.setSteer?.(steer * 3); s.car.userData.setSpeed?.(Math.abs(v) * UNIT_KMH); }
   }
 
   // ---------------------------------------------------------------- server
@@ -270,7 +436,8 @@ export function createTaxiSystem(ctx) {
     try {
       const tr = tripsFor(mine), a = activity(mine.taxi);
       const base = a.trip || tr.dispatch, t = now();
-      const back = makeReturn(mine.taxi, base, Math.max(0, Math.min(base.dur, a.t)), t);
+      const L = lives.get(mine.taxi), e = engine();
+      const back = L ? e.planTrip(e.legAt(L.trip.path, L.s), e.homeSpot(mine.taxi), { start: t, vmax: V_BOOKED }) : makeReturn(mine.taxi, base, Math.max(0, Math.min(base.dur, a.t)), t);
       const res = await rpc('til_taxi_finish', { p_booking: mine.id, p_return_seconds: Math.ceil(back?.dur || 60) });
       await poll();
       if (res?.refunded) { try { window.tilRefreshPlayerData?.(); } catch (_) {} }
@@ -280,10 +447,10 @@ export function createTaxiSystem(ctx) {
   }
 
   // ---------------------------------------------------------------- boarding and leaving (E), like the bus
-  function myPose() { return mine ? poseOf(mine.taxi, now()) : null; }
+  function myPose() { return mine ? livePose(mine.taxi) : null; }
   function arrived(p, slot) {
     if (!p || p.kind !== 'dispatch') return false;
-    return p.done || (p.a.trip.path.len - p.s < 30 && !!slot && slot.stopped);
+    return !!p.done && !!slot;
   }
   function side(slot, dist, along = 0) {   // a point beside the car: dist > 0 = the kerb side (right), along > 0 = forward
     const r = slot.root, yaw = r.rotation.y, fx = Math.sin(yaw), fz = Math.cos(yaw);
@@ -353,11 +520,19 @@ export function createTaxiSystem(ctx) {
   document.body.appendChild(ui);
   ui.querySelector('button').addEventListener('click', () => interact());
   const mmss = s => { s = Math.max(0, Math.round(s)); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; };
+  function timeLeft(p) {   // driving time still to go along the route the car is really on
+    if (!p) return 0;
+    const trip = p.live ? p.live.trip : p.a.trip, S = trip?.samples;
+    if (!S) return p.a.trip ? Math.max(0, p.a.trip.dur - Math.max(0, p.a.t)) : 0;
+    if (p.done) return 0;
+    let i = 0; while (i < S.length - 1 && S[i] < p.s) i++;
+    return Math.max(0, trip.dur - i * 0.25);
+  }
   function status() {
     if (!mine) return { state: 'none', setupMissing };
-    const p = myPose(), slot = slotOf(mine.taxi), left = p?.a.trip ? Math.max(0, p.a.trip.dur - Math.max(0, p.a.t)) : 0;
+    const p = myPose(), slot = slotOf(mine.taxi), left = timeLeft(p);
     const base = { taxi: code(mine.taxi), dest: mine.dest_label || 'your destination', eta: left, pose: p };
-    if (riding) return { ...base, state: left <= 0.5 || (p.a.trip && p.a.trip.path.len - p.s < 30 && slot?.stopped) ? 'completing' : 'occupied' };
+    if (riding) return { ...base, state: p.kind === 'ride' && p.done ? 'completing' : 'occupied' };
     if (boarding) return { ...base, state: 'boarding' };
     return { ...base, state: arrived(p, slot) || (p?.done) ? 'arrived' : 'dispatched' };
   }
@@ -376,7 +551,7 @@ export function createTaxiSystem(ctx) {
   function update(dt) {
     const id = ctx.getUserId();
     if (id !== uid) {
-      uid = id; rows = []; byTaxi = new Map(); mine = null; trips.clear(); near = [];
+      uid = id; rows = []; byTaxi = new Map(); mine = null; trips.clear(); lives.clear(); near = [];
       if (riding) finishRiding(null);
       for (const s of pool) { s.root.visible = false; s.id = -1; }
       ui.classList.remove('on');
@@ -388,6 +563,7 @@ export function createTaxiSystem(ctx) {
     if (ms - pollAt > POLL_MS) poll();
     if (ms - coarseAt > 700 || dirty) { coarseAt = ms; dirty = false; coarse(); updateUi(); }
     for (const s of pool) if (s.id >= 0) drive(s, dt);
+    if (mine && mine.completed_at == null && !slotOf(mine.taxi)) step(mine.taxi, dt, []);   // out of sight: my taxi still drives on
     if (boarding && !riding) {   // walk to the rear door before getting in
       boarding.t = Math.min(1, boarding.t + dt / 0.9);
       const k = boarding.t, x = boarding.from[0] + (boarding.to[0] - boarding.from[0]) * k, z = boarding.from[1] + (boarding.to[1] - boarding.from[1]) * k;
@@ -419,7 +595,8 @@ export function createTaxiSystem(ctx) {
       const trip = e.planTrip(from, to, { start: now(), vmax: V_BOOKED, pullIn: true });
       return trip ? { pts: trip.path.P.map(p => [p.x, p.z]), seconds: trip.dur, meters: trip.path.len * 0.31 } : null;
     },
-    taxiXZ() { const p = myPose(); return p ? [p.x, p.z] : null; }
+    taxiXZ() { const p = myPose(); return p ? [p.x, p.z] : null; },
+    live: id => lives.get(id), livePose
   };
   return api;
 }
