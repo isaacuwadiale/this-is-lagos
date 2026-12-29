@@ -150,7 +150,7 @@ function lightsFor(ctx, rs, L, s0, cache, ring) {
         if (Math.abs(t - back) > ds / 2 + 0.01 || o > 0 || o < -hw) continue;
         const h = heading(k); if (h[0] * a.dx + h[1] * a.dz > -0.9) continue;                   // must be driving INTO the junction on this arm
         const after = heading((k + Math.ceil((back + g.clear + 45) / ds)) % N);
-        found.push({ s: k * ds, span: back + g.clear + BUS_LEN_HALF, clear: Math.min(130, back + g.clear + BUS_LEN_HALF), turn: turnOf(h, after), ph: D.sigPhase, per: D.SIG_CYCLE, off: D.sigOffset(j.x, j.z), grp: D.sigGroup(j.arms, a) });
+        found.push({ s: k * ds, span: back + g.clear + BUS_LEN_HALF, clear: Math.min(130, back + g.clear + BUS_LEN_HALF), turn: turnOf(h, after), free: D.unsignalled(j, a), ph: D.sigPhase, per: D.SIG_CYCLE, off: D.sigOffset(j.x, j.z), grp: D.sigGroup(j.arms, a) });
       }
     }
   }

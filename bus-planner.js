@@ -173,6 +173,7 @@ function ownTab(h) {
 }
 const ownBin = (h, t) => Math.floor((((t + h.off) % h.per) + h.per) % h.per * 4);
 function goAt(env, h, t) {   // may a bus make this movement at absolute time t (seconds)?  straight: main green. right: right bulb green. left / U-turn: left bulb green only
+  if (h.free) return true;                                       // no light on this approach (the bus still keeps the junction clear)
   if (h.ph) return ownTab(h)[ownBin(h, t)][h.grp][h.turn === 'S' ? 0 : h.turn === 'R' ? 2 : 1] === 2;
   const tm = ((t % 80) + 80) % 80; return ltab(env).go[h.jType][h.grp][Math.floor(tm * 4)][h.turn];
 }
@@ -185,7 +186,7 @@ function deadline(env, h, t) {   // the moment the crossing road gets a green or
   for (let k = 0; k < 324; k++) if (T[(k0 + k) % 320] || (O && O[(k0 + k) % 320])) return k === 0 ? t : t - (tm - k0 * 0.25) + k * 0.25;
   return t + 81;
 }
-function canGo(env, h, t, tc) { return goAt(env, h, t) && deadline(env, h, t) - t >= tc; }
+function canGo(env, h, t, tc) { return h.free || (goAt(env, h, t) && deadline(env, h, t) - t >= tc); }
 const restTime = h => Math.max(Math.sqrt(2 * h.clear / 16), h.turn === 'S' ? 0 : h.clear / TURN_V) + 0.5;   // 16 = live pull-away
 const passTime = (h, v) => h.clear / (h.turn === 'S' ? Math.max(v, 6) : Math.min(Math.max(v, 6), TURN_V)) + 0.3;
 

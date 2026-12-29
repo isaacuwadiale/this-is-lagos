@@ -399,7 +399,7 @@ export function makeTaxiLights(o) {
     }
     if (!j || j.arms.length < 3) return null;
     const off = D.sigOffset(j.x, j.z);
-    const fn = (h, turn, t) => { const a = armFor(j.arms, h); return D.sigPhase(t + off)[D.sigGroup(j.arms, a)][bulb(turn)] === 2; };
+    const fn = (h, turn, t) => { const a = armFor(j.arms, h); if (D.unsignalled?.(j, a)) return true; return D.sigPhase(t + off)[D.sigGroup(j.arms, a)][bulb(turn)] === 2; };
     fn.lineAt = h => { const a = armFor(j.arms, h); return ((a.seg && a.seg[a.end === 'A' ? 'trimA' : 'trimB'].clear) || 24) + 11.6; };
     return fn;
   }

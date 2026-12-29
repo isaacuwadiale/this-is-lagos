@@ -417,7 +417,7 @@ export function signals(st, j, maxHW) {
   const jr = { x: j.x, z: j.z, off: D.sigOffset(j.x, j.z), groups: [[], []], turn: [{ L: [], R: [] }, { L: [], R: [] }], last: [-1, -1] };
   for (const a of j.arms) {
     const info = a.info, nx = -a.dz, nz = a.dx, half = Math.max(1, info.lanes / 2), grp = D.sigGroup(j.arms, a), g = approachLight(j, a);
-    if (!g) continue;
+    if (!g || D.unsignalled(j, a)) continue;
     const { bx, bz, px, pz, hwd, medH } = g;
     st.inst.pole.push({ x: px, y: 0, z: pz, sx: 1.1, sy: SIG_POLE_H, sz: 1.1 });
     st.colliders.push({ minX: px - 0.8, maxX: px + 0.8, minZ: pz - 0.8, maxZ: pz + 0.8 });
