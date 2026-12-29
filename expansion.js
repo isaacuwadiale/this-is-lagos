@@ -365,7 +365,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
         const q2 = D.riverQuery(x, z); if (!q2 || q2.sd < 8) continue;
         for (let n = 0; n < 3; n++) st.inst.bush.push({ x: x + (D.hash(n, r1 * 99, 1) - 0.5) * 10, y: -0.3, z: z + (D.hash(n, r1 * 99, 2) - 0.5) * 10, ry: n, sx: 0.8 + r1, sy: 1.2 + r1, sz: 0.8 + r1, r: 0.7, g: 0.95, b: 0.6 });
-        if (r1 > 0.55) st.S.box(x - 1.5, x + 1.5, -0.4, 0.9, z - 1.2, z + 1.2, [0.45, 0.45, 0.43]);
+        if (r1 > 0.55 && !(D.decksAt(x, z) || []).some(d => d.sp.fixed)) st.S.box(x - 1.5, x + 1.5, -0.4, 0.9, z - 1.2, z + 1.2, [0.45, 0.45, 0.43]);
       }
     }
   }
@@ -394,11 +394,12 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         if (ya < 0.02 && yb < 0.02) continue;   // still level with the road (e.g. through a junction): no walls there
         for (const sd of [-1, 1]) {
           const pa = P(a, sd * outer), pb = P(b, sd * outer), ta = ya + 0.22, tb = yb + 0.22;
-          const ba = hl ? Math.max(-0.2, ya - 2.8) : -0.3, bb = hl ? Math.max(-0.2, yb - 2.8) : -0.3;
+          const low = sp.fixed ? -3.4 : -0.3, ba = hl ? Math.max(-0.2, ya - 2.8) : low, bb = hl ? Math.max(-0.2, yb - 2.8) : low;   // fixed bridge: sides reach the river bed, no gap
+          const ha = sp.fixed ? 1.6 * Math.min(1, ya / 1.8) : 1.6, hb = sp.fixed ? 1.6 * Math.min(1, yb / 1.8) : 1.6;   // fixed bridge: walls rise gradually from the road
           S.quad([pa[0], ba, pa[1]], [pb[0], bb, pb[1]], [pb[0], tb, pb[1]], [pa[0], ta, pa[1]], [sd * nx, 0, sd * nz], CONC);
           const ia = P(a, sd * (outer - 0.8)), ib = P(b, sd * (outer - 0.8));   // parapet: inner face + top
-          S.quad([ia[0], ta, ia[1]], [ib[0], tb, ib[1]], [ib[0], tb + 1.6, ib[1]], [ia[0], ta + 1.6, ia[1]], [-sd * nx, 0, -sd * nz], PAR);
-          S.quad([ia[0], ta + 1.6, ia[1]], [ib[0], tb + 1.6, ib[1]], [pb[0], tb + 1.6, pb[1]], [pa[0], ta + 1.6, pa[1]], [0, 1, 0], PAR);
+          S.quad([ia[0], ta, ia[1]], [ib[0], tb, ib[1]], [ib[0], tb + hb, ib[1]], [ia[0], ta + ha, ia[1]], [-sd * nx, 0, -sd * nz], PAR);
+          S.quad([ia[0], ta + ha, ia[1]], [ib[0], tb + hb, ib[1]], [pb[0], tb + hb, pb[1]], [pa[0], ta + ha, pa[1]], [0, 1, 0], PAR);
         }
         if (hl) { const a1 = P(a, -outer), a2 = P(a, outer), b1 = P(b, -outer), b2 = P(b, outer); S.quad([a1[0], Math.max(-0.2, ya - 2.8), a1[1]], [b1[0], Math.max(-0.2, yb - 2.8), b1[1]], [b2[0], Math.max(-0.2, yb - 2.8), b2[1]], [a2[0], Math.max(-0.2, ya - 2.8), a2[1]], [0, -1, 0], [0.4, 0.41, 0.43]); }
       }
@@ -600,7 +601,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       if (-dip < y - 2.5) pen = Math.max(pen, y + dip - 2.5);
       if (y < -2 && -dip > y + CLIMB_RISE) pen = Math.max(pen, -dip - y - CLIMB_RISE);
       const sea = D.seaDepth(x, z); if (sea > 0) pen = Math.max(pen, sea);
-      const q = D.riverQuery(x, z), onDeck = !!dk && dk.some(d => d.y >= 1.5 && Math.abs(d.y - y) < 3.4 && Math.abs(d.o) < d.sp.hwid - 3);   // a probe already over the carriageway of a bridge is not in the river
+      const q = D.riverQuery(x, z), onDeck = !!dk && dk.some(d => (d.y >= 1.5 || d.sp.fixed) && Math.abs(d.y - y) < 3.4 && Math.abs(d.o) < d.sp.hwid - 3);   // a probe already over the carriageway of a bridge is not in the river
       if (q && q.sd < D.RIVER_BLOCK && !onDeck) pen = Math.max(pen, D.RIVER_BLOCK - q.sd);
       if (dk && dip < 0.5) for (const d of dk) if (d.y - y > CLIMB_RISE && d.y <= (d.sp.solid || 11.2)) pen = Math.max(pen, d.y - y - 0.5);     // embankment of a ramp: solid at ground level (a car's probes reach ~8 units ahead, so a gentle ramp must read as 'climbable', not as a wall)
     } else if (dk) {

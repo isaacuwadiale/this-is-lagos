@@ -476,6 +476,8 @@ export function initExpansion(usedNames, seed = 4242) {
   FLYS = spans.filter(x => x.kind === 'flyover');
   for (const x of FLYS) lowerFlyover(x, false);
   for (let i = 0; i < spans.length; i++) spans[i] = trimBridge(spans[i]);
+  // Lagos-Ibadan Expressway river bridge north of Gani Fawehinmi Highway (this one only): equal 90-unit ramps, no level stretch
+  for (const sp of spans) if (sp.line === 'X-6' && Math.abs(sp.pz + 582) < 2) Object.assign(sp, { g0: 0, g1: 0, rl0: 90, rl1: 90, h: BRG_LOW, fixed: true });
   // spans of the road lines that were chosen get registered; every other river-touching edge is closed at the river
   const bridged = new Set();
   for (const sp of spans) { addSpan(sp); for (let u = sp.u0; u <= sp.u1; u += 10) { const [x, z] = linePoint(sp.t, sp.idx, u); const kk = Math.floor(z / DZ); bridged.add(sp.t === 'H' ? 'H' + Math.floor((x - sp.idx * SHIFT) / SX) + ':' + sp.idx : sp.t === 'V' ? 'V' + sp.idx + ':' + kk : 'X' + sp.idx + ':' + kk); } }
