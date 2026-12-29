@@ -1192,8 +1192,8 @@ export const SIG_CYCLE = 80;
 // 40 s per road group: left 8 s green + 1 s amber, then everything red until 18 so turners clear before oncoming traffic; straight and right 18-31, amber, then red so the last bus clears.
 const sigSlot = r => [r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0, r < 8 ? 2 : r < 9 ? 1 : 0, r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0];   // [main, left, right]
 export const sigPhase = t => { t = ((t % SIG_CYCLE) + SIG_CYCLE) % SIG_CYCLE; return t < 40 ? [sigSlot(t), [0, 0, 0]] : [[0, 0, 0], sigSlot(t - 40)]; };
-// Approaches that have NO traffic light: Gani Fawehinmi Highway, both directions, where it meets Tafawa Balewa Lane.
+// Approaches that have NO traffic light: Tafawa Balewa Lane, both directions, where it meets Gani Fawehinmi Highway.
 // Nothing is drawn there and buses and taxis do not stop there. To put the lights back, empty this function (return false).
-export const unsignalled = (j, a) => Math.hypot(j.x + 8300.6, j.z) < 30 && Math.abs(a.dx) > 0.9;
+export const unsignalled = (j, a) => Math.hypot(j.x + 8300.6, j.z) < 30 && Math.abs(a.dx) < 0.9;
 export const sigOffset = (x, z) => Math.floor(hash(Math.round(x), Math.round(z), 17) * SIG_CYCLE * 4) / 4;
 export const sigGroup = (arms, a) => { let d = Math.abs(((a.ang - arms[0].ang) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d; return d < 0.5 ? 0 : 1; };
