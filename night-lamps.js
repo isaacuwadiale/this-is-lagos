@@ -51,32 +51,44 @@ const own = m => {
 };
 export const lampObject = root => root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); });
 export const lampPaint = m => { if (!m.defines || !('LAMP_BASIC' in m.defines)) { m.defines = { ...m.defines, LAMP_BASIC: '' }; m.needsUpdate = true; } };   // unlit road paint
-let last = '';
-/** spots: [{ x, z, ux, uz, w, l }] ; night 0..1 ; (px, pz) only picks which part of the city is painted */
-export function setLamps(spots, night, px, pz) {
-  U.uLampNight.value = night;
-  if (!spots) return;
+// Two canvases: the next map is painted a little at a time on the hidden one, then swapped in, so no frame pays for the whole city.
+let back = document.createElement('canvas'), front = cv, last = '';
+back.width = back.height = SIZE;
+// each soft glow is drawn once and then stamped, which is far cheaper than a new gradient for every lamp
+const sprite = stops => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'), r = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, col] of stops) r.addColorStop(at, col);
+  x.fillStyle = r; x.fillRect(0, 0, 128, 128); return c;
+};
+const ROAD = sprite([[0, 'rgb(0,0,170)'], [0.55, 'rgb(0,0,110)'], [1, '#000']]), GLOW = sprite([[0, 'rgb(0,85,0)'], [0.55, 'rgb(0,45,0)'], [1, '#000']]);
+export function setNight(night) { U.uLampNight.value = night; }
+/** spots: [{ x, z, ux, uz, w, l }] ; (px, pz) only picks which part of the city is painted ; late() true = continue next frame */
+export function* paintLamps(spots, px, pz, late) {
   const x0 = Math.round(px / 140) * 140 - AREA / 2, z0 = Math.round(pz / 140) * 140 - AREA / 2, k = SIZE / AREA;
-  const sig = x0 + ',' + z0 + ',' + spots.length;
+  let sum = 0;   // does not depend on the order of the spots
+  for (const q of spots) sum += Math.round(q.x * 7 + q.z * 13);
+  const sig = x0 + ',' + z0 + ',' + spots.length + ',' + sum;
   if (sig === last) return;
-  last = sig;
-  g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
+  const g = back.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
   g.globalCompositeOperation = 'lighten';
+  let done = 0;
   for (const q of spots) {   // one spot for one bulb: a soft-edged patch straight under it
+    if (++done % 300 === 0 || (done % 32 === 0 && late())) yield;   // the count limit matters: canvas drawing is partly deferred
     g.save(); g.translate((q.x - x0) * k, (q.z - z0) * k); g.rotate(Math.atan2(q.uz, q.ux));
     if (q.road) {   // road lamp: long soft oval, wide enough to meet the next lamp's
       g.scale((q.r || 30) * k, (q.r || 44) * k);   // q.r: round pool in the middle of a junction
-      const r = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-      r.addColorStop(0, 'rgb(0,0,170)'); r.addColorStop(0.55, 'rgb(0,0,110)'); r.addColorStop(1, '#000');
-      g.fillStyle = r; g.fillRect(-1, -1, 2, 2); g.restore(); continue;
+      g.drawImage(ROAD, -1, -1, 2, 2); g.restore(); continue;
     }
     g.save(); g.scale(Math.max(q.w, 2.5) * 3 * k, Math.max(q.l, 2.5) * 4 * k);   // weak, short glow around the spot
-    const h = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    h.addColorStop(0, 'rgb(0,85,0)'); h.addColorStop(0.55, 'rgb(0,45,0)'); h.addColorStop(1, '#000');
-    g.fillStyle = h; g.fillRect(-1, -1, 2, 2); g.restore();
+    g.drawImage(GLOW, -1, -1, 2, 2); g.restore();
     if (q.round) { g.fillStyle = 'rgb(0,110,0)'; g.beginPath(); g.arc(0, 0, q.w * k + 1.5, 0, 7); g.fill(); g.fillStyle = '#0f0'; g.beginPath(); g.arc(0, 0, q.w * k, 0, 7); g.fill(); g.restore(); continue; }
     g.fillStyle = 'rgb(0,110,0)'; g.fillRect(-q.w * k - 1, -q.l * k - 1, 2 * q.w * k + 2, 2 * q.l * k + 2);
     g.fillStyle = '#0f0'; g.fillRect(-q.w * k, -q.l * k, 2 * q.w * k, 2 * q.l * k); g.restore();
   }
+  yield;   // the upload gets a frame of its own
+  last = sig;
+  [front, back] = [back, front]; map.image = front;
   U.uLampBox.value.set(x0, z0, AREA); map.needsUpdate = true;
 }

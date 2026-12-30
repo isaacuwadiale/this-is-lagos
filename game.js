@@ -1,5 +1,5 @@
 import { onRoad } from './expansion-data.js';
-import { setLamps, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
+import { paintLamps, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -3851,7 +3851,8 @@ function darkness(ms = LT.nowMs()) {
 const NIGHT_BLACK = new THREE.Color(0x010103);
 let skyLight = null;
 // One bulb, one spot: light comes only from bulbs that are drawn (street heads, door bulbs, wall bulbs).
-let bulbs = null, lampAt = 0, lampJob = null;
+let bulbs = null, lampAt = 0, lampJob = null, lampKey = '', lampBuiltAt = 0, lampCarsAt = 0, lampEnd = 0, lampSpare = null;
+const lampLate = () => performance.now() > lampEnd;   // this frame's share of lamp work is used up
 const LAMP_REACH = LAMP_AREA / 2 + 40, BULB_MAX = IS_MOBILE ? 7000 : 12000;   // lights reach everything streamed in that can be seen
 const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 function updateNightSpots(n) {
@@ -3867,25 +3868,44 @@ function updateNightSpots(n) {
   bulbs[2].visible = n > 0.01;   // fixtures stay on the walls all day; they only shine at night
   bulbs[1].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * n);
   const px = player.position.x, pz = player.position.z;
-  setLamps(null, n, px, pz);
-  if (lampJob || performance.now() - lampAt < 1500) return;
-  lampAt = performance.now();
-  lampJob = lampStages(n);   // run by stepLamps(), one stage per frame, so it never stalls a frame
+  setLampNight(n);
+  const now = performance.now();
+  if (now - lampCarsAt > 1500) {   // cars that have just streamed in
+    lampCarsAt = now;
+    forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
+    if (activeVehicle) lampObject(activeVehicle.root);
+  }
+  if (lampJob || now - lampAt < 1500) return;
+  lampAt = now;
+  // rebuild only when the city around the player changed (and every 12 s as a safety net)
+  const key = [Math.round(px / 140), Math.round(pz / 140), lastPcx, lastPcz, loadedChunks.size, taskQueue.length > 0, dealerShops.length, parkSpots.length, n > 0].join();
+  if (key === lampKey && now - lampBuiltAt < 12000) return;
+  lampKey = key; lampBuiltAt = now;
+  lampJob = lampStages();   // run by stepLamps(), a couple of milliseconds per frame
 }
-function* lampStages(n) {
+function* lampStages() {
   const px = player.position.x, pz = player.position.z;
   const spots = [], near = (x, z, d = LAMP_REACH) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
   const head = (x, z, ux, uz) => spots.push({ x: x + ux * 5, z: z + uz * 5, ux, uz, road: true });   // wide white pool, thrown toward the road
   const junction = t => spots.push({ x: t.tx, z: t.tz, ux: 1, uz: 0, road: true, r: t.tr });   // a round pool on the centre of the junction
   const specs = new Set();   // every building on screen
-  scene.traverse(o => {   // old-city street lamps: exactly the heads that are on screen
-    if (o.userData.specs && shown(o)) for (const b of o.userData.specs) specs.add(b);
-    if (o.geometry === juncHeadGeo && o.userData.targets && shown(o)) for (const t of o.userData.targets) if (near(t.tx, t.tz)) junction(t);
-    if (!o.isInstancedMesh || (o.geometry !== headGeo && o.geometry !== topHeadGeo) || !shown(o)) return;
+  const stack = [scene]; let seen = 0;
+  const visit = o => {   // old-city street lamps: exactly the heads that are on screen
+    if (o.userData.specs) for (const b of o.userData.specs) specs.add(b);
+    if (o.geometry === juncHeadGeo && o.userData.targets) for (const t of o.userData.targets) if (near(t.tx, t.tz)) junction(t);
+    if (!o.isInstancedMesh || (o.geometry !== headGeo && o.geometry !== topHeadGeo)) return;
     const e = o.instanceMatrix.array;
     for (let i = 0; i < o.count; i++) { const k = i * 16, l = Math.hypot(e[k], e[k + 2]) || 1; if (near(e[k + 12], e[k + 14])) head(e[k + 12], e[k + 14], e[k] / l, e[k + 2] / l, o.geometry === topHeadGeo); }
-  });
-  for (const mesh of EXP.lampHeads || []) {   // new-city street lamps
+  };
+  while (stack.length) {
+    const o = stack.pop();
+    if (!o.visible) continue;   // hidden things hide their children too
+    visit(o);
+    for (const c of o.children) stack.push(c);
+    if (++seen % 64 === 0 && lampLate()) yield;
+  }
+  for (const mesh of [...(EXP.lampHeads || [])]) {   // new-city street lamps
+    if (lampLate()) yield;
     if (!mesh.parent) { EXP.lampHeads.delete(mesh); continue; }
     if (!shown(mesh)) continue;
     if (mesh.userData.targets) { for (const t of mesh.userData.targets) if (near(t.tx, t.tz)) junction(t); continue; }
@@ -3895,26 +3915,39 @@ function* lampStages(n) {
   yield;
   const live = EXP.loaded ? [...EXP.loaded()] : [], rects = [], doors = [];
   for (const b of specs) if (near(b.x, b.z)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
-  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ)) rects.push(c);
+  const corners = new Map(), cell = v => Math.floor(v / 3);   // lookup by corner, so duplicates are found without scanning every building
+  const note = r => { const k = cell(r.minX) + ',' + cell(r.minZ); let l = corners.get(k); if (!l) corners.set(k, l = []); l.push(r); };
+  const known = c => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (corners.get((cell(c.minX) + i) + ',' + (cell(c.minZ) + j))?.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3)) return true; return false; };
+  rects.forEach(note);
+  for (const st of live) {
+    for (const c of st.colliders) if (c.bld && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ) && !known(c)) { rects.push(c); note(c); }
+    if (lampLate()) yield;
+  }
   const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
-  for (const b of specs) { const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
+  let built = 0;
+  for (const b of specs) { if (++built % 64 === 0 && lampLate()) yield; const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
   for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
   for (const st of live) { doors.push(...(st.doors || [])); }
   yield;
-  const m = new THREE.Matrix4(); let count = 0;   // no yield while the bulbs are being rewritten
+  const m = new THREE.Matrix4(); let count = 0;   // written to spare arrays first, so the bulbs on screen stay whole meanwhile
+  const next = lampSpare ||= bulbs.map(() => new Float32Array(BULB_MAX * 16));   // reused, so no memory clean-up pauses
   const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
     if (count >= BULB_MAX || !near(x, z)) return;
     const bx = x + dx * 2.1, bz = z + dz * 2.1, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
-    m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m); bulbs[3].setMatrixAt(count, m);
-    m.makeScale(1, y - 0.5, 1).setPosition(bx, gy + y, bz); bulbs[2].setMatrixAt(count++, m);
+    m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); m.toArray(next[0], count * 16); m.toArray(next[1], count * 16); m.toArray(next[3], count * 16);
+    m.makeScale(1, y - 0.5, 1).setPosition(bx, gy + y, bz); m.toArray(next[2], count++ * 16);
     spots.push({ x: x + dx * 3, z: z + dz * 3, ux: dx, uz: dz, w: 2.8, l: 2.4 });
   };
   // nearest first (so any limit only ever drops the farthest), and a grid so the wall test stays quick with many more buildings
   const far = r => Math.hypot((r.minX + r.maxX) / 2 - px, (r.minZ + r.maxZ) / 2 - pz); rects.sort((a, b) => far(a) - far(b));
+  yield;
   const grid = new Map(), G = 100;
   for (const r of rects) for (let i = Math.floor(r.minX / G); i <= Math.floor(r.maxX / G); i++) for (let j = Math.floor(r.minZ / G); j <= Math.floor(r.maxZ / G); j++) { let l = grid.get(i + ',' + j); if (!l) grid.set(i + ',' + j, l = []); l.push(r); }
   for (const d of doors) bulb(d.x, d.z, d.dx, d.dz, 12.8);
+  yield;
+  let walls = 0;
   for (const r of rects) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (++walls % 32 === 0 && lampLate()) yield;
     const len = dx ? r.maxZ - r.minZ : r.maxX - r.minX, num = Math.max(3, Math.ceil(len / 30));
     for (let i = 0; i < num; i++) {
       const t = (i + 0.5) / num, x = dx ? (dx > 0 ? r.maxX : r.minX) : r.minX + len * t, z = dz ? (dz > 0 ? r.maxZ : r.minZ) : r.minZ + len * t;
@@ -3922,16 +3955,17 @@ function* lampStages(n) {
       bulb(x, z, dx, dz, 12.8);
     }
   }
-  for (const b of bulbs) { b.count = count; b.instanceMatrix.needsUpdate = true; }
   yield;
-  forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
-  if (activeVehicle) lampObject(activeVehicle.root);
+  bulbs.forEach((b, i) => { b.instanceMatrix.array.set(next[i].subarray(0, count * 16)); b.count = count; b.instanceMatrix.needsUpdate = true; });
   yield;
   for (const s of parkSpots) spots.push(s);
-  setLamps(spots, darkness(), px, pz);
+  if (darkness() > 0) yield* paintLamps(spots, px, pz, lampLate);   // by day the light map is not used
 }
 function stepLamps() {
-  if (lampJob && lampJob.next().done) lampJob = null;
+  if (lampJob) {
+    lampEnd = performance.now() + (IS_MOBILE ? 1.5 : 2.5);
+    do if (lampJob.next().done) { lampJob = null; break; } while (!lampLate());
+  }
   stepParkLamps();
 }
 // Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
