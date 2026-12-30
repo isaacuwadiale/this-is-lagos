@@ -365,7 +365,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
         if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
         const q2 = D.riverQuery(x, z); if (!q2 || q2.sd < 8) continue;
         for (let n = 0; n < 3; n++) st.inst.bush.push({ x: x + (D.hash(n, r1 * 99, 1) - 0.5) * 10, y: -0.3, z: z + (D.hash(n, r1 * 99, 2) - 0.5) * 10, ry: n, sx: 0.8 + r1, sy: 1.2 + r1, sz: 0.8 + r1, r: 0.7, g: 0.95, b: 0.6 });
-        if (r1 > 0.55 && !(D.decksAt(x, z) || []).some(d => d.sp.fixed)) st.S.box(x - 1.5, x + 1.5, -0.4, 0.9, z - 1.2, z + 1.2, [0.45, 0.45, 0.43]);
+        if (r1 > 0.55 && !D.onRoad(x, z, 2.5) && !(D.decksAt(x, z) || []).some(d => d.sp.fixed)) st.S.box(x - 1.5, x + 1.5, -0.4, 0.9, z - 1.2, z + 1.2, [0.45, 0.45, 0.43]);
       }
     }
   }
@@ -602,7 +602,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       if (y < -2 && -dip > y + CLIMB_RISE) pen = Math.max(pen, -dip - y - CLIMB_RISE);
       const sea = D.seaDepth(x, z); if (sea > 0) pen = Math.max(pen, sea);
       const q = D.riverQuery(x, z), onDeck = !!dk && dk.some(d => (d.y >= 1.5 || d.sp.fixed) && Math.abs(d.y - y) < 3.4 && Math.abs(d.o) < d.sp.hwid - 3);   // a probe already over the carriageway of a bridge is not in the river
-      if (q && q.sd < D.RIVER_BLOCK && !onDeck) pen = Math.max(pen, D.RIVER_BLOCK - q.sd);
+      if (q && q.sd < D.RIVER_BLOCK && !onDeck && !D.onRoad(x, z, 1)) pen = Math.max(pen, D.RIVER_BLOCK - q.sd);
       if (dk && dip < 0.5) for (const d of dk) if (d.y - y > CLIMB_RISE && d.y <= (d.sp.solid || 11.2)) pen = Math.max(pen, d.y - y - 0.5);     // embankment of a ramp: solid at ground level (a car's probes reach ~8 units ahead, so a gentle ramp must read as 'climbable', not as a wall)
     } else if (dk) {
       let on = null, bd = 1e9; for (const d of dk) { const df = Math.abs(d.y - y); if (df < bd) { bd = df; on = d; } }
