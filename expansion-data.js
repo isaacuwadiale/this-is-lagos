@@ -497,6 +497,8 @@ export function initExpansion(usedNames, seed = 4242) {
       const u0 = iv.a - 64, u1 = iv.b + 64, [px, pz] = tramPoint(L, u0), len = u1 - u0;
       const sp = { kind: 'bridge', tram: true, river: true, line: L.id, t: 'T', idx: L.n, u0, u1, px, pz, dx: L.dx, dz: L.dz, len, cx: px + L.dx * len / 2, cz: pz + L.dz * len / 2,
                    hwid: TRAM.HALF + 4, info: { id: L.id, t: 'T', idx: L.n, hw: TRAM.HALF, walk: 3, hwy: false }, h: 3.6, rl: 64 };
+      // tram crossing on the Lagos-Ibadan Expressway (this one only): the track stays flat and wall-free across the whole road, the ramp starts past the kerb
+      if (L.id === 'T2' && Math.abs(px + 10082) < 8) Object.assign(sp, { g0: -10000 - px, rl0: 30, fixed: true });
       addSpan(sp); tramSpans.push(sp); STATS.tramBridges++;
     }
   }

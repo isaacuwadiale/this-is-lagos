@@ -54,6 +54,9 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
   const busPoleMat = new THREE.MeshStandardMaterial({ color: 0x8b9096, roughness: 0.6, metalness: 0.4 }); keepVisible(busPoleMat, { extX: 0.28, extZ: 0.28, key: 'xbus' });   // the 0.28-wide bar under the round bus-stop sign
   const headBodyMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.7 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const haloCv = document.createElement('canvas'); haloCv.width = haloCv.height = 64;
+  { const g = haloCv.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(90,180,255,0.9)'); r.addColorStop(0.35, 'rgba(50,140,255,0.45)'); r.addColorStop(1, 'rgba(30,110,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }
+  const haloMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(haloCv), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const lampDiscGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24); lampDiscGeo.rotateX(Math.PI / 2); lampDiscGeo.translate(0, 0.5, 0);   // round signal lamp
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xd5d9e0 });
   mipmapped(signAtlas);   // mip-mapped atlas: lettering stays calm at a distance
@@ -514,6 +517,7 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
     const I = st.inst;
     inst(BOXB, poleMat, I.pole, group); inst(BOXB, lampPoleMat, I.lampPole, group); inst(lampArmGeo, lampPoleMat, I.lampArm, group); inst(BOXB, poleMat, I.arm, group); { const hm = inst(lampHeadGeo, lampHeadMat, I.head, group); if (hm) (EXP.lampHeads ||= new Set()).add(hm); } inst(BOXB, poleMat, I.beam, group); { const jm = inst(lampHeadGeo, lampHeadMat, I.junctionHead, group); if (jm) { jm.userData.targets = I.junctionHead; (EXP.lampHeads ||= new Set()).add(jm); } } inst(BOXB, wireMat, I.wire, group); inst(BOXB, headBodyMat, I.hanger, group);
     inst(BOXB, headBodyMat, I.sigHead, group);
+    for (const x of st.xs) if (x.halos) x.glow = x.halos.map(([hx, hy, hz]) => { const s = new THREE.Sprite(haloMat); s.position.set(hx, hy, hz); s.scale.set(7, 7, 1); s.visible = false; group.add(s); return s; });
     for (let i = 0; i < I.sigLamp.length; i++) { const r = I.sigLamp[i], q = r.q; if (r.fixed) continue; if (r.grp === -1) { const c = q === 2 ? GRN_ON : q === 0 ? RED_OFF : YEL_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } else { const c = q === 0 ? RED_ON : q === 1 ? YEL_OFF : GRN_OFF; r.r = c[0]; r.g = c[1]; r.b = c[2]; } }
     st.lampMesh = inst(lampDiscGeo, lampMat, I.sigLamp, group, true);
     for (const jr of st.sig) jr.last = [-1, -1];
@@ -563,8 +567,8 @@ export function createExpansion({ scene, IS_MOBILE = false, palmGeos = null, use
       }
       // level-crossing lights: road RED + tram signal BLUE while a tram is within 6 s of the crossing or on it; otherwise road GREEN, tram signal dark
       for (const x of st.xs) {
-        const on = crossingActive(x.cr, now); if (on === x.on) continue; x.on = on;
-        for (const l of x.lamps) { const c = l.k === 'r' ? (on ? XC.RED_ON : XC.RED_OFF) : l.k === 'g' ? (on ? XC.GRN_OFF : XC.GRN_ON) : (on ? XC.BLU_ON : XC.BLU_OFF); st.lampMesh.setColorAt(l.i, _c.setRGB(c[0], c[1], c[2])); }
+        const on = crossingActive(x.cr, now); if (x.glow) for (const s of x.glow) s.visible = on; if (on === x.on) continue; x.on = on;
+        for (const l of x.lamps) { const c = l.k === 'r' ? (on ? XC.RED_ON : XC.RED_OFF) : l.k === 'g' ? (on ? XC.GRN_OFF : XC.GRN_ON) : (on ? (x.glow ? [0.2, 0.65, 1] : XC.BLU_ON) : XC.BLU_OFF); st.lampMesh.setColorAt(l.i, _c.setRGB(c[0], c[1], c[2])); }
         dirty = true;
       }
       if (dirty && st.lampMesh.instanceColor) st.lampMesh.instanceColor.needsUpdate = true;

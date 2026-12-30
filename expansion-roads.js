@@ -369,7 +369,7 @@ function lampAssembly(inst, x, y, z, arms) {
 }
 
 // ---------------------------------------------------------------- overhead lane-control gantry on highways: a green lamp hangs above EVERY lane
-const SIG_POLE_H = 29.4 * 0.8, SIG_BEAM_Y = 28.5 * 0.8, SIG_HEAD_Y = SIG_BEAM_Y - 7.6;   // traffic-light bars 20% lower; head (7.2 tall) hangs 0.4 under the beam as before
+export const SIG_POLE_H = 29.4 * 0.8, SIG_BEAM_Y = 28.5 * 0.8, SIG_HEAD_Y = SIG_BEAM_Y - 7.6;   // traffic-light bars 20% lower; head (7.2 tall) hangs 0.4 under the beam as before
 function gantry(st, s, a, base) {
   const info = s.info, nx = -s.dz, nz = s.dx, x = s.ax + s.dx * a, z = s.az + s.dz * a, hwd = info.hw + 4, half = info.lanes / 2, medH = info.med / 2;
   for (let o = -hwd; o <= hwd; o += 4) if (D.onRoad(x + nx * o, z + nz * o, 6, s.line)) return;   // never over a junction or where another road meets
@@ -381,7 +381,7 @@ function gantry(st, s, a, base) {
     head(st, hx, hz, fx, fz, -1, 0);
   }
 }
-function head(st, x, z, fx, fz, group, hi, turns) {   // one signal head hanging from the beam; group -1 = static green; turns = { L, R }: add a turn bulb beside the amber lamp
+export function head(st, x, z, fx, fz, group, hi, turns) {   // one signal head hanging from the beam; group -1 = static green; turns = { L, R }: add a turn bulb beside the amber lamp
   const ry = Math.atan2(fx, fz), Y0 = SIG_HEAD_Y;
   st.inst.sigHead.push({ x, y: Y0, z, ry, sx: 3, sy: 7.2, sz: 2 });
   st.inst.hanger.push({ x, y: Y0 + 7.2, z, ry, sx: 0.5, sy: 0.7, sz: 0.5 });

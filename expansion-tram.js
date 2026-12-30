@@ -1,6 +1,7 @@
 // This Is Lagos - TRAM lines. Two north-south and two east-west corridors, each a PAIR of tracks (one per direction),
 // running through the old city (on its avenues) and across the whole expansion, over the rivers on tram bridges.
 // Track is built per chunk like everything else; the trains are 8 instanced cars-sets shared by the whole map (no per-chunk memory).
+import { head, SIG_POLE_H, SIG_BEAM_Y } from './expansion-roads.js';
 import * as THREE from 'three';
 import * as D from './expansion-data.js';
 import { MB } from './expansion-gfx.js';
@@ -27,6 +28,7 @@ export function buildTram(st, net) {
     const pt = (u, o, y) => along ? [c + nx * o, y, u] : [u, y, c + nz * o];
     const spans = D.spansOnLine(L.id), elev = u => { if (!spans.length) return 0; const p = L.ax === 'z' ? [c, u] : [u, c]; return D.elevOnLine(L.id, p[0], p[1]); };
     const elevated = spans.length && spans.some(sp => { const a = sp.u0, b = sp.u1; return b > u0 && a < u1; });
+    const cabled = !elevated || spans.some(sp => sp.fixed);
     // level crossings of this line: the track is BURIED there (asphalt all across, only the flat top of each rail shows, level with the road)
     const crs = D.tramCrossings(L), zones = crs.map(q => [q.u - q.hu - 1.5, q.u + q.hu + 1.5]).filter(z => z[1] > u0 - RMP - 1 && z[0] < u1 + RMP + 1);
     // v57: inside the old city and on the feeder roads to the ring the rails lie on the avenue asphalt: buried flush the whole way (no ballast, no sleepers), like at every crossing
@@ -79,15 +81,20 @@ export function buildTram(st, net) {
         inst.arm.push({ x: px, y: y + 18, z: pz, ry, sx: T.TRACK * 2 + 4, sy: 0.5, sz: 0.5 });
         colliders.push({ minX: px - 0.7, maxX: px + 0.7, minZ: pz - 0.7, maxZ: pz + 0.7 });
         // v54: attach each contact wire to the pole arm: a short hanger rod from the arm down to the wire, plus a clamp block on the wire
-        if (!elevated) for (const o of [-T.TRACK, T.TRACK]) {
-          const hx = px + nx * o, hz = pz + nz * o, top = y + 18.1;
-          inst.wire.push({ x: hx, y: (17.1 + top) / 2, z: hz, ry, sx: 0.22, sy: top - 17.1 + 0.3, sz: 0.22 });   // rod, overlaps the arm and the wire
-          inst.wire.push({ x: hx, y: 17.1, z: hz, ry, sx: 0.6, sy: 0.55, sz: 0.6 });                              // clamp on the wire
+        if (cabled) for (const o of [-T.TRACK, T.TRACK]) {
+          const hx = px + nx * o, hz = pz + nz * o, top = y + 18.1, wy = y + 17.1;
+          inst.wire.push({ x: hx, y: (wy + top) / 2, z: hz, ry, sx: 0.22, sy: top - wy + 0.3, sz: 0.22 });   // rod, overlaps the arm and the wire
+          inst.wire.push({ x: hx, y: wy, z: hz, ry, sx: 0.6, sy: 0.55, sz: 0.6 });                              // clamp on the wire
         }
       }
       for (const o of [-T.TRACK, T.TRACK]) {
         const mu = (u0 + u1) / 2, len = u1 - u0, px = along ? c + nx * o : mu, pz = along ? mu : c + nz * o;
         if (!elevated) inst.wire.push({ x: px, y: 17.1, z: pz, ry: along ? -Math.PI / 2 : 0, sx: len, sy: 0.25, sz: 0.25 });
+        else if (cabled) for (let k = 0; k < us.length - 1; k++) {   // sloping wire over the bridge ramp
+          const a = us[k], b = us[k + 1], ya = 17.1 + elev(a), yb = 17.1 + elev(b);
+          for (const sd of [-1, 1]) S.quad(pt(a, o + sd * 0.12, ya - 0.12), pt(b, o + sd * 0.12, yb - 0.12), pt(b, o + sd * 0.12, yb + 0.12), pt(a, o + sd * 0.12, ya + 0.12), [sd * nx, 0, sd * nz], RAIL);
+          S.quad(pt(a, o - 0.12, ya - 0.12), pt(b, o - 0.12, yb - 0.12), pt(b, o + 0.12, yb - 0.12), pt(a, o + 0.12, ya - 0.12), [0, -1, 0], RAIL);
+        }
       }
     }
     // stations: two platforms (one beside each track), canopy + bench outside the old city, a name board, a yellow safety line
@@ -129,7 +136,24 @@ export function buildTram(st, net) {
     for (const q of crs) {
       if (q.px < x0 || q.px >= x1 || q.pz < z0 || q.pz >= z1) continue;
       const xs = { cr: q, lamps: [], on: false };
-      if (q.kind !== 'old' && !q.lit) {
+      const big = Math.abs(q.px + 10080) < 2 && Math.abs(q.pz + 1680) < 2;   // Lagos-Ibadan Expressway crossing: overhead lane lights + stop lines
+      if (big) {
+        const info = D.lineInfo('X', -6), medH = info.med / 2, half = info.lanes / 2, hwd = info.hw + 3;
+        for (const sg of [1, -1]) {   // one gantry for each direction of road traffic, a head over every lane
+          const hx = q.rdx * sg, hz = q.rdz * sg, rx = -hz, rz = hx, back = T.BALLAST / q.perp;
+          const at = (a, o) => [q.px - hx * a + rx * o, q.pz - hz * a + rz * o];
+          const [ox, oz] = at(back + 8, hwd), [mx, mz] = at(back + 8, (hwd + medH) / 2);
+          inst.pole.push({ x: ox, y: 0, z: oz, sx: 1.1, sy: SIG_POLE_H, sz: 1.1 }); colliders.push({ minX: ox - 0.8, maxX: ox + 0.8, minZ: oz - 0.8, maxZ: oz + 0.8 });
+          inst.beam.push({ x: mx, y: SIG_BEAM_Y, z: mz, ry: Math.atan2(-rz, rx), sx: hwd - medH, sy: 1, sz: 1 });
+          for (let l = 0; l < half; l++) {
+            const [lx, lz] = at(back + 8, medH + (l + 0.5) * 12), ids = head(st, lx, lz, -hx, -hz, -1, 0);
+            ['r', 'y', 'g'].forEach((k, n) => { const c = k === 'r' ? XC.RED_OFF : k === 'y' ? [0.1, 0.07, 0.01] : XC.GRN_ON; Object.assign(inst.sigLamp[ids[n]], { fixed: true, r: c[0], g: c[1], b: c[2] }); if (k !== 'y') xs.lamps.push({ i: ids[n], k }); });
+          }
+          const p = (a, o) => { const [x, z] = at(a, o); return [x, 0.14, z]; }, a0 = back + 18, a1 = back + 21, o0 = medH + 0.6, o1 = medH + half * 12;   // thick stop line
+          P.quad(p(a0, o0), p(a1, o0), p(a1, o1), p(a0, o1), [0, 1, 0], ZEBRA_WHITE);
+          const [wx, wz] = at(back + 30, hwd); inst.sign[SIGN_CELLS.warn].push({ x: wx, y: 9, z: wz, ry: Math.atan2(-hx, -hz) });
+        }
+      } else if (q.kind !== 'old' && !q.lit) {
         for (const sg of [1, -1]) {   // one light for each direction of road traffic, on its right-hand roadside, before the rails
           const hx = q.rdx * sg, hz = q.rdz * sg, rx = -hz, rz = hx, fx = -hx, fz = -hz, ry = Math.atan2(fx, fz);
           let along2 = T.BALLAST / q.perp + 10, ox, oz;
@@ -170,6 +194,7 @@ export function buildTram(st, net) {
         if (!found) continue;   // no clear spot: better no signal than one on the road
         inst.pole.push({ x: sx, y: 0, z: sz, sx: 0.5, sy: 5.2, sz: 0.5 }); colliders.push({ minX: sx - 0.5, maxX: sx + 0.5, minZ: sz - 0.5, maxZ: sz + 0.5 });
         inst.sigHead.push({ x: sx, y: 3.9, z: sz, ry, sx: 1.9, sy: 3.4, sz: 1.2 });
+        if (big) (xs.halos ||= []).push([sx + fx * 1.4, 5.55, sz + fz * 1.4]);   // soft blue glow, shown while a tram approaches
         xs.lamps.push({ i: inst.sigLamp.length, k: 'b' }); inst.sigLamp.push({ x: sx + fx * 0.8, y: 4.8, z: sz + fz * 0.8, ry, sx: 1.5, sy: 1.5, sz: 0.4, fixed: true, r: XC.BLU_OFF[0], g: XC.BLU_OFF[1], b: XC.BLU_OFF[2] });
       }
       st.xs.push(xs);
