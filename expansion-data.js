@@ -133,6 +133,8 @@ function genRivers(seed) {
     else { const L2 = { x: last.x + Math.cos(th) * 70, z: last.z + Math.sin(th) * 70, w: last.w * 2.1 }; pts.push(L2, { x: L2.x + Math.cos(th) * 60, z: L2.z + Math.sin(th) * 60, w: last.w * 1.5 }); }   // ends in a pond
     RIVERS.push({ id: n, pts, sea });
   }
+  // Majidun Creek is bent away from the Lagos-Ibadan Expressway bus shelter at z = -1575, so the shelter stands on solid ground
+  for (const r of RIVERS) for (const p of r.pts) if (Math.hypot(p.x + 10000, p.z + 1551) < 5) { p.x = -9895; p.z = -1535; }
   RIVERS.forEach((r, ri) => {
     r.segs = [];
     for (let s = 0; s < r.pts.length - 1; s++) {
