@@ -1,5 +1,5 @@
 import { onRoad } from './expansion-data.js';
-import { setLamps, lampPaint, lampObject } from './night-lamps.js';   // first: patches the shaders before anything compiles
+import { setLamps, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -3852,10 +3852,11 @@ const NIGHT_BLACK = new THREE.Color(0x010103);
 let skyLight = null;
 // One bulb, one spot: light comes only from bulbs that are drawn (street heads, door bulbs, wall bulbs).
 let bulbs = null, lampAt = 0, lampJob = null;
+const LAMP_REACH = LAMP_AREA / 2 + 40, BULB_MAX = IS_MOBILE ? 7000 : 12000;   // lights reach everything streamed in that can be seen
 const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 function updateNightSpots(n) {
   if (!bulbs) {
-    const make = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, 5000); m.frustumCulled = false; scene.add(m); return m; };
+    const make = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, BULB_MAX); m.frustumCulled = false; scene.add(m); return m; };
     bulbs = [
       make(new THREE.BoxGeometry(0.6, 0.6, 2.4).translate(0, 1.1, -1.0), new THREE.MeshBasicMaterial({ color: 0x0b0b0c })),       // black bracket
       make(new THREE.SphereGeometry(0.95, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false })),             // bulb
@@ -3873,7 +3874,7 @@ function updateNightSpots(n) {
 }
 function* lampStages(n) {
   const px = player.position.x, pz = player.position.z;
-  const spots = [], near = (x, z, d = 420) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
+  const spots = [], near = (x, z, d = LAMP_REACH) => Math.abs(x - px) < d && Math.abs(z - pz) < d;
   const head = (x, z, ux, uz) => spots.push({ x: x + ux * 5, z: z + uz * 5, ux, uz, road: true });   // wide white pool, thrown toward the road
   const junction = t => spots.push({ x: t.tx, z: t.tz, ux: 1, uz: 0, road: true, r: t.tr });   // a round pool on the centre of the junction
   const specs = new Set();   // every building on screen
@@ -3893,8 +3894,8 @@ function* lampStages(n) {
   }
   yield;
   const live = EXP.loaded ? [...EXP.loaded()] : [], rects = [], doors = [];
-  for (const b of specs) if (near(b.x, b.z, 380)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
-  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ, 330)) rects.push(c);
+  for (const b of specs) if (near(b.x, b.z)) rects.push({ minX: b.x - b.w / 2 - 2, maxX: b.x + b.w / 2 + 2, minZ: b.z - b.d / 2 - 2, maxZ: b.z + b.d / 2 + 2 });   // the ground-floor podium is the outer wall
+  for (const st of live) for (const c of st.colliders) if (c.bld && !rects.some(r => Math.abs(r.minX - c.minX) < 3 && Math.abs(r.minZ - c.minZ) < 3) && c.maxX - c.minX > 6 && c.maxZ - c.minZ > 6 && near(c.minX, c.minZ)) rects.push(c);
   const addDoor = r => { const along = (r.a0 + r.a1) / 2, face = r.rAxis === 'z' ? (r.side < 0 ? r.minZ : r.maxZ) : (r.side < 0 ? r.minX : r.maxX); doors.push(r.rAxis === 'z' ? { x: along, z: face, dx: 0, dz: -r.side } : { x: face, z: along, dx: -r.side, dz: 0 }); };
   for (const b of specs) { const r = doorCorridorOfBuilding(b); addDoor({ ...r, minX: r.minX - 2, maxX: r.maxX + 2, minZ: r.minZ - 2, maxZ: r.maxZ + 2 }); }
   for (const f of dealerShops) addDoor(doorCorridorOfGarage(f));
@@ -3902,18 +3903,22 @@ function* lampStages(n) {
   yield;
   const m = new THREE.Matrix4(); let count = 0;   // no yield while the bulbs are being rewritten
   const bulb = (x, z, dx, dz, y) => {   // on the wall at (x, z), facing (dx, dz)
-    if (count >= 5000 || !near(x, z, 330)) return;
+    if (count >= BULB_MAX || !near(x, z)) return;
     const bx = x + dx * 2.1, bz = z + dz * 2.1, gy = EXP.heightAt ? EXP.heightAt(bx, bz, 0) : 0;
     m.makeRotationY(Math.atan2(dx, dz)).setPosition(bx, gy + y, bz); bulbs[0].setMatrixAt(count, m); bulbs[1].setMatrixAt(count, m); bulbs[3].setMatrixAt(count, m);
     m.makeScale(1, y - 0.5, 1).setPosition(bx, gy + y, bz); bulbs[2].setMatrixAt(count++, m);
     spots.push({ x: x + dx * 3, z: z + dz * 3, ux: dx, uz: dz, w: 2.8, l: 2.4 });
   };
+  // nearest first (so any limit only ever drops the farthest), and a grid so the wall test stays quick with many more buildings
+  const far = r => Math.hypot((r.minX + r.maxX) / 2 - px, (r.minZ + r.maxZ) / 2 - pz); rects.sort((a, b) => far(a) - far(b));
+  const grid = new Map(), G = 100;
+  for (const r of rects) for (let i = Math.floor(r.minX / G); i <= Math.floor(r.maxX / G); i++) for (let j = Math.floor(r.minZ / G); j <= Math.floor(r.maxZ / G); j++) { let l = grid.get(i + ',' + j); if (!l) grid.set(i + ',' + j, l = []); l.push(r); }
   for (const d of doors) bulb(d.x, d.z, d.dx, d.dz, 12.8);
   for (const r of rects) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const len = dx ? r.maxZ - r.minZ : r.maxX - r.minX, num = Math.max(3, Math.ceil(len / 30));
     for (let i = 0; i < num; i++) {
       const t = (i + 0.5) / num, x = dx ? (dx > 0 ? r.maxX : r.minX) : r.minX + len * t, z = dz ? (dz > 0 ? r.maxZ : r.minZ) : r.minZ + len * t;
-      if (rects.some(o => o !== r && x + dx > o.minX && x + dx < o.maxX && z + dz > o.minZ && z + dz < o.maxZ)) continue;   // that wall is inside another block
+      if ((grid.get(Math.floor((x + dx) / G) + ',' + Math.floor((z + dz) / G)) || []).some(o => o !== r && x + dx > o.minX && x + dx < o.maxX && z + dz > o.minZ && z + dz < o.maxZ)) continue;   // that wall is inside another block
       bulb(x, z, dx, dz, 12.8);
     }
   }
