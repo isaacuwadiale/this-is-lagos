@@ -13,13 +13,14 @@ import * as TR from './transit.js';   // journey planner on the real bus timetab
 import * as LT from './lagos-time.js';   // real Lagos time: game time IS Lagos time (see lagos-time.js)
 import { PIXEL_K, updatePixelK, keepVisible, mipmapped, nearFor } from './render-fixes.js';   // anti-flicker: thin paint / poles stay >= 1.6 px wide, mip-mapped signs, better depth precision
 import { createExpansion } from './expansion.js';   // 7x bigger city: new blocks, rivers, bridges, flyovers, trams (see expansion*.js)
+import { createDeckRide } from './deck-ride.js';   // buses stay on bridges and flyovers
 import { DEALER_SITES, lotsInChunk as expLots, cellsOf as expCells, isBuilt as expBuilt } from './expansion-data.js';
 import * as XD from './expansion-data.js';   // new-city addresses + street index (same house-number rules as the old city)
 import { buildNewCityLines } from './new-city-buses.js';
 import * as EXPD from './expansion-data.js';
 import * as UNDER from './underpass.js';
 import { createWorldGraph } from './world-graph.js';   // one road graph for the whole map: old grid + feeders + perimeter ring + new city
-import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z } from './buses.js';
+import { createBusSystem, BUS_INTERIOR, BUS_DOOR_Z, BUS_LEN, BUS_DIMENSIONS } from './buses.js';
 import { createTaxiSystem } from './taxi-world.js';   // LagTaxi: 140 white Mercedes taxis (see taxi-world.js, taxi-core.js)
 import { createPhone } from './phone.js';   // the on-screen phone: Message and LagTaxi apps
 import { sampleAt } from './bus-planner.js';   // BRT buses (see buses.js + bus-planner.js)
@@ -3342,7 +3343,7 @@ function createWorldCar(info) {
   if (have) return have;
   const myId = window.tilGetUserId?.() || null, mine = !!info.owner && info.owner === myId;
   const root = makeVehicleVisual(colorInt(info.color), 1, info.name || '');
-  root.position.set(Number(info.x) || 0, 0.3, Number(info.z) || 0); root.rotation.y = Number(info.yaw) || 0; scene.add(root);
+  root.rotation.y = Number(info.yaw) || 0; root.position.set(Number(info.x) || 0, 0, Number(info.z) || 0); root.position.y = carRestY(root, root.position.x, root.position.z, root.rotation.y); scene.add(root);
   const row = mine ? (window.tilPlayerData?.ownedVehicles || []).find(r => r.id === info.id) : null;
   const car = { id: info.id, name: info.name || 'Car', root, carId: null, color: info.color, pin: mine ? (row?.start_pin || null) : null, catalogId: info.catalogId,
                 specs: vehicleSpecs.get(info.catalogId), ownerId: info.owner || null, foreign: !mine, world: true, temp: !!info.temp };
@@ -3394,10 +3395,15 @@ function applyRemoteCar(car, s, dt, final) {   // wheels, steering wheel, lamps 
   u.setSpeed?.(Math.abs(e.v || 0) * 1.125);
   u.setLights?.({ head: !!e.h, brake: !!e.b, reverse: (e.v || 0) < -0.3, ...sigLit(e.g || 0) });
 }
-function tiltCar(v) {   // pitch a car to the slope under its front and back wheels
-  const r = v.root, p = r.position, y = p.y - 0.3, hx = Math.sin(r.rotation.y) * 2.4, hz = Math.cos(r.rotation.y) * 2.4;
-  const dy = EXP.heightAt(p.x + hx, p.z + hz, y) - EXP.heightAt(p.x - hx, p.z - hz, y);
-  r.rotation.order = 'YXZ'; r.rotation.x = Math.abs(dy) < 1.8 ? -Math.atan2(dy, 4.8) : 0;
+function tiltCar(v) {   // rest a car on its wheels on a ramp: pitch it, and raise it enough that neither bumper nor floor goes into the road
+  const r = v.root, p = r.position, u = r.userData, y = p.y - 0.3 - (p.y === u.liftedY ? u.lift : 0);
+  const sx = Math.sin(r.rotation.y), cz = Math.cos(r.rotation.y), axle = 1.46 * VEHICLE_SCALE;
+  const at = l => { const h = EXP.heightAt(p.x + sx * l, p.z + cz * l, y); return Math.abs(h - y) < 3 ? h : y; };
+  const hf = at(axle), hr = at(-axle), slope = (hf - hr) / (2 * axle), mid = (hf + hr) / 2;
+  let top = mid;
+  for (const l of [-VEHICLE_HALF_L, -0.8 * VEHICLE_HALF_L, -axle, -0.4 * axle, 0, 0.4 * axle, axle, 0.8 * VEHICLE_HALF_L, VEHICLE_HALF_L]) top = Math.max(top, mid + at(l) - (mid + slope * l) - (Math.abs(l) > axle ? 0.3 : 0));
+  r.rotation.order = 'YXZ'; r.rotation.x = -Math.atan(slope);
+  if (Math.abs(top - y) > 0.01) { p.y = 0.3 + top; u.lift = top - y; u.liftedY = p.y; } else { p.y = 0.3 + y; u.lift = 0; u.liftedY = p.y; }
 }
 function enterVehicle(v) { if(!v)return;if(v.root.userData)v.root.userData.driven=true;activeVehicle=v;v.engineOn=!v.pin;vehicleSpeed=0;vehSteer=0;v.escaping=undefined;player.position.set(v.root.position.x,v.root.position.y-0.3,v.root.position.z);player.rotation.y=v.root.rotation.y;chaseCamBehind(player.rotation.y);player.visible=false;setCameraMode(cameraMode);if(v.display){v.testEndsAt=Date.now()+TEST_DRIVE_MS;v.timedOut=false;toast('Test drive: you have 5 minutes. WASD to drive · E to exit.');}else if(v.pin)askStartPin(v);else toast('Engine started · WASD to drive · E to exit'); }
 function createOwnedCar(v, x, z, yaw) {   // a car the player owns, placed in the city (parked)
@@ -3412,8 +3418,8 @@ function restCarsOnDecks() {
     if (v === activeVehicle || v.display || !v.root) continue;
     const p = v.root.position; let h = null;
     try { const m = JSON.parse(localStorage.getItem(CAR_H + v.id)); if (m && Math.hypot(m.x - p.x, m.z - p.z) < 2) h = m.h; } catch (_) {}
-    if (h === null) h = busDeckY(p.x, p.z, v.root.rotation.y);
-    if (Math.abs(h) > 0.5) p.y = 0.3 + h;
+    if (h === null) h = carDeckY(p.x, p.z, v.root.rotation.y);
+    if (Math.abs(h) > 0.05 && Math.abs(p.y - 0.3 - h) > 1.5) p.y = 0.3 + h;   // (small differences are tiltCar's job)
   }
 }
 setInterval(restCarsOnDecks, 500);
@@ -4703,7 +4709,7 @@ function transitSheetHtml(p) {
   const rows = [];
   for (const l of p.legs) {
     if (l.kind === 'walk') { rows.push(`🚶 Walk ${navFmtDist(l.len)} · ${navFmtDur(l.len / TR.WALK_SPEED)}`); continue; }
-    const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * line.H) * 1000)).join(', ');
+    const line = trLine(p, l), later = [1, 2].map(k => LT.fmt12((l.t0 + k * line.T / line.fleet) * 1000)).join(', ');
     rows.push(`${trChip(line)} <b>BUS ${line.id}</b> from ${l.onboard ? 'your bus' : trStopName(p, l, l.i)} · arrives <b>${LT.fmt12(l.t0 * 1000, true)}</b> (${LT.fmtIn(Math.max(0, l.t0 - LT.nowSec()))})${trLate(l.late)} ${l.onboard ? '' : `<small>(next: ${later})</small>`}<br>&nbsp;&nbsp;&nbsp;→ get off at <b>${trStopName(p, l, l.j)}</b> ${LT.fmt12(l.t1 * 1000)} · ${l.nStops} stop${l.nStops === 1 ? '' : 's'}`);
   }
   const sum = TR.summary(p);
@@ -5802,7 +5808,7 @@ mp = createMultiplayer({
   busDynOut: () => busSysRef ? busSysRef.dynOut() : null,
   busDynIn: (l, u) => busSysRef && busSysRef.dynIn(l, u),
   getCar: id => parkedVehicles.find(c => c.id === id) || null,
-  createWorldCar, pruneWorldCars, applyRemoteCar, createRemoteAvatar, removeTempCar, setDisplayRemote,
+  createWorldCar, pruneWorldCars, applyRemoteCar, carRestY, createRemoteAvatar, removeTempCar, setDisplayRemote,
   realAvatarLimit: IS_MOBILE ? { max: 4, dist: 110 } : { max: 10, dist: 220 }   // how many other players get the full character model at once
 });
 {
@@ -5874,36 +5880,34 @@ function drawCabMap(c, W, H, p) {
   }
 }
 // height of the bridge / flyover a vehicle at (x, z) heading yaw is driving ON (0 = ground): its own road only, same direction (within ~8 degrees) and inside the deck width
-const busThrough = new WeakMap(), gtTmp = {};
-// A bus route only needs to use the part of a deck that it actually travels over.
-// Requiring it to cover the complete flyover incorrectly leaves buses at ground level
-// when a route joins or leaves the elevated road part-way along the span.
-function deckRouteRanges(route, sp) {
-  let m = busThrough.get(route); if (!m) busThrough.set(route, m = new Map());
-  if (m.has(sp.id)) return m.get(sp.id);
-  const n = route.N, w = Math.min((sp.info?.hw ?? 12) + 5, 22), ranges = [];
-  let start = -1, last = -1, startS = 0, lastS = 0;
-  for (let k = 0; k <= n; k++) {
-    sampleAt(route, k % n, gtTmp);
-    const rx = gtTmp.x - sp.px, rz = gtTmp.z - sp.pz;
-    const along = rx * sp.dx + rz * sp.dz, across = rz * sp.dx - rx * sp.dz;
-    const inside = along >= 0 && along <= sp.len && Math.abs(across) <= w;
-    if (inside) { if (start < 0 || k - last > 2) { if (start >= 0 && last - start >= 5) ranges.push([Math.min(startS, lastS), Math.max(startS, lastS)]); startS = along; start = k; } last = k; lastS = along; }
-    else if (start >= 0) { if (last - start >= 5) ranges.push([Math.min(startS, lastS), Math.max(startS, lastS)]); start = -1; last = -1; }
-  }
-  if (start >= 0 && last - start >= 5) ranges.push([Math.min(startS, lastS), Math.max(startS, lastS)]);
-  m.set(sp.id, ranges); return ranges;
-}
-function goesThrough(route, sp, s) {
-  return deckRouteRanges(route, sp).some(r => s >= r[0] - 10 && s <= r[1] + 10);
-}
+const deckRide = createDeckRide({ D: EXPD, U: UNDER, sampleAt }), busFit = {};
+const BUS_AXLES = () => ({ rear: -3.3 * BUS_LEN * BUS_SC, front: 4.3 * BUS_LEN * BUS_SC, half: BUS_DIMENSIONS.length / 2 * BUS_SC });
+let busAxles = null;
+// A bus on a timetable follows the decks of its own line (deck-ride.js). Anything else: the deck it lines up with (within ~14 degrees), inside the deck width.
 function busDeckY(x, z, yaw, route) {
+  if (route) return deckRide.heightAt(x, z, yaw, route);
   let h = 0; const sn = Math.sin(yaw), cs = Math.cos(yaw);
   for (const d of EXPD.decksAt(x, z) || []) {
     const aligned = Math.abs(sn * d.sp.dx + cs * d.sp.dz) > 0.97;
-    if (!d.sp.tram && aligned && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 3 && d.y > h && (!route || goesThrough(route, d.sp, d.s))) h = d.y;
+    if (!d.sp.tram && aligned && Math.abs(d.o) < (d.sp.info?.hw ?? 12) + 3 && d.y > h) h = d.y;
   }
   return h || -UNDER.depthAt(x, z);
+}
+// a parked car: also stays on a deck when it stands across it, wherever there is no room for it to be underneath (a low deck, or water below)
+function carDeckY(x, z, yaw) {
+  const h = busDeckY(x, z, yaw); if (h > 0) return h;
+  let top = 0;
+  for (const d of EXPD.decksAt(x, z) || []) {
+    const river = EXPD.riverQuery(x, z);
+    if (!d.sp.tram && d.y > top && Math.abs(d.o) < d.sp.hwid - 2 && (d.y < 9 || (river && river.sd < 0))) top = d.y;
+  }
+  return top || h;
+}
+// height for a car that somebody else is moving: it follows the ramps from where it was a moment ago
+function carRestY(root, x, z, yaw) {
+  const u = root.userData, m = u.deckAt;
+  const h = m && Math.hypot(m.x - x, m.z - z) < 12 ? EXP.heightAt(x, z, m.h) : carDeckY(x, z, yaw);
+  u.deckAt = { x, z, h }; return 0.3 + h;
 }
 function busBlockedBy(o) {   // anything a bus must not drive into: the player (on foot / in his car), other players, parked and remote cars - at the bus's own height (a car parked under a bridge is no obstacle on the bridge)
   const by = busDeckY(o.x, o.z, o.yaw), same = y => Math.abs((y || 0) - by) < 2.5;
@@ -5942,6 +5946,7 @@ const busSystem = createBusSystem({
   routeEnds: r => brtRouteEnds(r),                                                      // front board: street of the first stop <-> street of the last stop
   stopLocations: () => { const o = []; for (const axis of ['x', 'z']) for (let gI = -24; gI <= 24; gI++) for (let c = -24; c <= 23; c++) if (segOpen(axis, gI, c) && furnBlock(axis, gI, c).stop != null) o.push(axis + ',' + gI + ',' + c); return o; },
   deckY: (x, z, yaw, route) => busDeckY(x, z, yaw, route),   // only the bridge on its own road
+  fitBus: (x, z, yaw, route) => deckRide.fit(x, z, yaw, route, busAxles || (busAxles = BUS_AXLES()), busFit),
   onRouteReady: () => { brtBuildLegend(); brtNoticeSoon(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
@@ -6067,7 +6072,7 @@ function rideStep(dt, forward, side, moving, running) {
     if (body) body.position.y = 1.05 + Math.sin(performance.now() * 0.012) * 0.045;
   }
   busSystem.localToWorld(bp, ride.lx, ride.lz, rideW);
-  player.position.set(rideW.x, RIDE_Y + bp.y, rideW.z);
+  player.position.set(rideW.x, RIDE_Y + bp.y + bp.slope * ride.lz, rideW.z);
   player.rotation.y = bp.yaw + ride.rel;
   lookAngle += wrapPi(bp.yaw - ride.prevYaw); ride.prevYaw = bp.yaw;   // the view turns with the bus, like sitting in it
 }
@@ -6185,7 +6190,7 @@ function showBrtNotice(seconds = 20) {
   } else {
     brtNoticeEl.innerHTML = '<b class="t">🚌 BRT buses are running</b>' + [...busSystem.routes.values()].map(r => {
       const [a, b] = brtRouteEnds(r), hex = '#' + r.color.toString(16).padStart(6, '0');
-      return `<div class="r"><span class="c" style="background:${hex}"></span><b>${r.name}</b> · ${r.colorName} · ${r.fleet} buses · ${r.stops.length} stops<small>A bus every ${r.H / 60} min at each stop, doors open 5 s · ${a} ⇄ ${b}</small></div>`;
+      return `<div class="r"><span class="c" style="background:${hex}"></span><b>${r.name}</b> · ${r.colorName} · ${r.fleet} buses · ${r.stops.length} stops<small>A bus about every ${+(r.T / r.fleet / 60).toFixed(1)} min at each stop, doors open 5 s · ${a} ⇄ ${b}</small></div>`;
     }).join('') + '<small>Console: tilBuses.toBus(10, 0) takes you next to a bus.</small><button aria-label="Close">×</button>';
   }
   brtNoticeEl.style.display = 'block';

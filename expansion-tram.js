@@ -220,7 +220,7 @@ export function createTrains(scene) {
   const col = new THREE.Color();
   T.LINES.forEach((Ln, li) => { for (let k = 0; k < 2; k++) { trains.push({ Ln, phase: k * 0.5, idx: trains.length }); for (let car = 0; car < 3; car++) mesh.setColorAt((trains.length - 1) * 3 + car, col.setHex(Ln.col).lerp(new THREE.Color(0xffffff), 0.35)); } });
   mesh.instanceColor.needsUpdate = true;
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), AY = new THREE.Vector3(0, 1, 0), HIDE = new THREE.Matrix4().makeScale(0, 0, 0);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), E = new THREE.Euler(), HIDE = new THREE.Matrix4().makeScale(0, 0, 0);
   const boxes = [];   // the cars drawn this frame, as solid boxes
   function update(now, px, pz) {
     boxes.length = 0;
@@ -232,8 +232,12 @@ export function createTrains(scene) {
         const idx = tr.idx * 3 + car, u = head - dir * (car * 31.5 + 15);
         const [x, z] = D.tramPoint(Ln, u), vx = x + nx * side * T.TRACK, vz = z + nz * side * T.TRACK;
         if (Math.abs(vx - px) > 1400 || Math.abs(vz - pz) > 1400) { mesh.setMatrixAt(idx, HIDE); continue; }
-        let y = 0.55; const sp = D.spansOnLine(Ln.id); if (sp.length) y += D.elevOnLine(Ln.id, x, z);
-        q.setFromAxisAngle(AY, Math.atan2(dir * Ln.dx, dir * Ln.dz)); p.set(vx, y, vz); s.set(1, 1, 1);
+        let y = 0.55, tip = 0; const sp = D.spansOnLine(Ln.id);
+        if (sp.length) {   // on a tram bridge: tipped with the ramp, and never lower than the deck under its middle
+          const front = D.elevOnLine(Ln.id, x + dir * Ln.dx * 11, z + dir * Ln.dz * 11), back = D.elevOnLine(Ln.id, x - dir * Ln.dx * 11, z - dir * Ln.dz * 11);
+          y += Math.max((front + back) / 2, D.elevOnLine(Ln.id, x, z)); tip = -Math.atan((front - back) / 22);
+        }
+        q.setFromEuler(E.set(tip, Math.atan2(dir * Ln.dx, dir * Ln.dz), 0, 'YXZ')); p.set(vx, y, vz); s.set(1, 1, 1);
         mesh.setMatrixAt(idx, m.compose(p, q, s));
         boxes.push({ x: vx, z: vz, y, hw: W + 0.3, hl: L / 2 + 0.6, yaw: Math.atan2(dir * Ln.dx, dir * Ln.dz) });
       }

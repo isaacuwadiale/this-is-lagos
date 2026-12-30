@@ -16,6 +16,14 @@
 export const HEADWAY = 240;   // seconds between two buses of one route = arrival interval at every stop
 export const DWELL = 5;       // seconds a bus stands at a stop with its doors open
 export const DT = 0.1;        // timetable resolution (seconds)
+export const BUS_SHARE = 0.4;    // share of each line's buses that is put on the road (0.4 = 60% fewer, so that they do not hold up the traffic)
+// Take buses off a line. The ones that stay keep their own timetable places (evenly picked), so they still meet the same traffic lights.
+export function thinLine(route, share = BUS_SHARE) {
+  if (route.slots) return route;
+  const all = route.fleet, keep = Math.max(1, Math.round(all * share));
+  route.slots = Array.from({ length: keep }, (_, m) => Math.round(m * all / keep)); route.fleet = keep;
+  return route;
+}
 export const DS = 2;          // route polyline resolution (world units)
 
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
@@ -636,14 +644,14 @@ export function sampleAt(r, k, out) {   // path sample k (0 .. N-1) of a compact
 // ---------------------------------------------------------------- reading the timetable
 export function stateAt(route, m, now, o = {}) {   // bus number m of the route at absolute time `now` (seconds)
   if (!route.TK) return rawStateAt(route, m, now, o);
-  const T = route.T, tau = (((now - route.phase - m * (route.H || HEADWAY)) % T) + T) % T, dt = route.dt || DT, f = Math.min(tau / dt, route.samples), K = route.TK;
+  const T = route.T, tau = (((now - route.phase - (route.slots ? route.slots[m] : m) * (route.H || HEADWAY)) % T) + T) % T, dt = route.dt || DT, f = Math.min(tau / dt, route.samples), K = route.TK;
   const j = segment(K, f), span = K[j + 1] - K[j], u = (f - K[j]) / span, v0 = route.V[j] / 4, v1 = route.V[j + 1] / 4, d0 = route.D[j] / 10, d1 = route.D[j + 1] / 10;
   o.s = (route.S[j] + (route.S[j + 1] - route.S[j]) * u) % route.L; o.v = v0 + (v1 - v0) * u; o.accel = (v1 - v0) / (span * dt); o.flag = route.F[j];
   o.dwell = d1 >= d0 ? d0 + (d1 - d0) * u : d0 + (f - K[j]) * dt; o.tau = tau;
   return o;
 }
 function rawStateAt(route, m, now, o) {   // full-resolution timetable (only while a line is being planned)
-  const T = route.T, tau = (((now - route.phase - m * (route.H || HEADWAY)) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
+  const T = route.T, tau = (((now - route.phase - (route.slots ? route.slots[m] : m) * (route.H || HEADWAY)) % T) + T) % T, dt = route.dt || DT, f = tau / dt, i = Math.floor(f), u = f - i, n = route.S.length, i2 = (i + 1) % n;
   let a = route.S[i], b = route.S[i2]; if (b < a - route.L / 2) b += route.L;           // wrapped past the end of the loop
   const s = (a + (b - a) * u) % route.L;
   const v0 = route.V[i], v1 = route.V[i2];

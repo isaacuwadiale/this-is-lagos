@@ -190,7 +190,7 @@ export function createMultiplayer(ctx) {
   }
   function finishCar(rec) {
     const car = rec.car, s = rec.track.s[rec.track.s.length - 1];
-    if (car && s) { car.root.position.set(s.x, 0.3, s.z); car.root.rotation.y = s.r; ctx.applyRemoteCar(car, { x: s.x, z: s.z, r: s.r, e: { v: 0, s: 0, h: false, b: false } }, 0, true); }
+    if (car && s) { car.root.position.set(s.x, ctx.carRestY(car.root, s.x, s.z, s.r), s.z); car.root.rotation.y = s.r; ctx.applyRemoteCar(car, { x: s.x, z: s.z, r: s.r, e: { v: 0, s: 0, h: false, b: false } }, 0, true); }
     if (car) { car.remoteDriver = null; car.dbDriver = null; }
     if (rec.dsp) ctx.setDisplayRemote(rec.dsp, false);
     if (car && car.temp) ctx.removeTempCar(car);   // a test-drive car goes back to the showroom: nothing stays parked in the street
@@ -237,7 +237,7 @@ export function createMultiplayer(ctx) {
       if (rec.track.sample(now, tmp)) {
         if (!Number.isFinite(rec.sx) || Math.hypot(tmp.x - rec.sx, tmp.z - rec.sz) > SNAP_DIST) { rec.sx = tmp.x; rec.sz = tmp.z; rec.sr = tmp.r; }
         else { rec.sx = ease(rec.sx, tmp.x, k); rec.sz = ease(rec.sz, tmp.z, k); rec.sr += rad(rec.sr, tmp.r) * k; }
-        rec.car.root.position.set(rec.sx, 0.3, rec.sz); rec.car.root.rotation.y = rec.sr;
+        rec.car.root.position.set(rec.sx, ctx.carRestY(rec.car.root, rec.sx, rec.sz, rec.sr), rec.sz); rec.car.root.rotation.y = rec.sr;
         ctx.applyRemoteCar(rec.car, tmp, dt, false);
       }
     }
@@ -349,7 +349,7 @@ export function createMultiplayer(ctx) {
         const car = ctx.getCar(r.id);
         if (row && !(car && (car.claimed || car.remoteDriver))) { row.park_x = r.x; row.park_z = r.z; row.park_yaw = r.yaw; }
         if (car && !car.claimed && !car.remoteDriver && !carRecs.has(r.id) && Math.hypot(car.root.position.x - r.x, car.root.position.z - r.z) > 0.8) {
-          car.root.position.set(r.x, 0.3, r.z); car.root.rotation.y = r.yaw || 0;
+          car.root.position.set(r.x, ctx.carRestY(car.root, r.x, r.z, r.yaw || 0), r.z); car.root.rotation.y = r.yaw || 0;
         }
         if (car && r.driver_id && r.driver_id !== uid) car.dbDriver = r.driver_id; else if (car) car.dbDriver = null;
         continue;
@@ -359,7 +359,7 @@ export function createMultiplayer(ctx) {
       if (!car || car.claimed) continue;
       car.dbDriver = r.driver_id && r.driver_id !== uid ? r.driver_id : null;
       if (!carRecs.has(r.id) && !car.remoteDriver && Math.hypot(car.root.position.x - r.x, car.root.position.z - r.z) > 0.8) {
-        car.root.position.set(r.x, 0.3, r.z); car.root.rotation.y = r.yaw || 0;
+        car.root.position.set(r.x, ctx.carRestY(car.root, r.x, r.z, r.yaw || 0), r.z); car.root.rotation.y = r.yaw || 0;
       }
     }
     ctx.pruneWorldCars(me.x, me.z, 1000, seen);

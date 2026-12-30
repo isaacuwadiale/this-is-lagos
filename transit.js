@@ -26,8 +26,9 @@ const manhattan = (ax, az, bx, bz) => Math.abs(ax - bx) + Math.abs(az - bz);
 
 /** first time >= t at which some bus of the line reaches stop i, and which bus it is (0 .. fleet-1) */
 export function nextArrival(line, i, t) {
-  const base = line.phase + line.stops[i].arr, k = Math.ceil((t - base) / line.H - 1e-9), time = base + k * line.H;
-  return { time, m: mod(k, line.fleet) };                        // bus m: (time - phase - arr) = m*H (mod T)
+  let time = Infinity, m = 0;
+  for (let n = 0; n < line.fleet; n++) { const at = nextArrivalOfBus(line, i, n, t); if (at < time) { time = at; m = n; } }
+  return { time, m };
 }
 /** seconds a bus needs from stop i to stop j of its lap (going forward, wrapping round the loop) */
 export function rideSeconds(line, i, j) { return mod(line.stops[j].arr - line.stops[i].arr, line.T); }
@@ -151,7 +152,7 @@ function planCore(net, opts, targets) {
 }
 // the bus that is `m` laps-of-headway behind: when does bus m (of this line) next reach stop j at or after t?
 function nextArrivalOfBus(line, j, m, t) {
-  const base = line.phase + m * line.H + line.stops[j].arr, k = Math.ceil((t - base) / line.T - 1e-9);
+  const base = line.phase + (line.slots ? line.slots[m] : m) * line.H + line.stops[j].arr, k = Math.ceil((t - base) / line.T - 1e-9);
   return base + k * line.T;
 }
 

@@ -21,6 +21,8 @@ export function buildUnderpasses() {   // only reads the ready-made layout
   for (const s of segments) bucket(s, true);
   for (const s of unpack(LEVEL)) bucket(s, false);
   dipLowCrossings();
+  // three flyovers where the roof of a bus still touched the underside at the deck's edge: raised by just enough
+  for (const [line, px, pz, add] of [['X-5', -8400, 4400, 0.4], ['X-9', -15120, 8832, 1.1], ['X-3', -5040, -12593, 1.8]]) for (const sp of D.spansOnLine(line)) if (Math.hypot(sp.px - px, sp.pz - pz) < 3) sp.h += add;
 }
 // Bridges / flyovers still too low for a bus: raise the deck a little and cut the road underneath down until the bus fits.
 const BUS_ROOM = 14.3, DECK_T = 2.8, SLOPE = 0.14;   // bus is 13.8 tall

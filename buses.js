@@ -10,7 +10,7 @@ import { lampObject } from './night-lamps.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeLampRig } from './vehicles.js';
-import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt } from './bus-planner.js';
+import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt, thinLine } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb, obbMtv } from './collision.js';
 import { newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
@@ -495,6 +495,7 @@ export function createBusSystem(ctx) {
   function finishRoute(route, spec) {
     route.colorName = spec.colorName; route.color2 = spec.color2;
     compactRoute(route);                                                 // memory budget: keep only the points where something changes
+    thinLine(route);                                                     // fewer buses on the road
     route.paint = paintOf(spec.color); route.paint2 = paintOf(spec.color2);
     route.paint.side = route.paint2.side = THREE.DoubleSide;                          // the roof and walls are seen from inside too (passenger eye camera)
     route.ends = route.ends || (ctx.routeEnds ? ctx.routeEnds(route) : ['Start', 'End']);            // street of the first stop / street of the last stop before the loop closes
@@ -594,11 +595,11 @@ export function createBusSystem(ctx) {
       }
       if (b.fresh) makeRoom(c.route, c.m, key, t);
       let o = poseOf(c.route, c.m, t, poseTmp), st = o.st;
-      b.root.position.set(o.x, c.route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, c.route) : 0, o.z); b.root.rotation.y = o.yaw;
+      b.root.position.set(o.x, 0, o.z); b.root.rotation.y = o.yaw;
       if (!b.lit) { b.lit = true; lampObject(b.root); }
-      if (c.route.newCity && ctx.deckY) {                                 // nose up / down with the road
-        const hx = Math.sin(o.yaw) * 6, hz = Math.cos(o.yaw) * 6, dy = ctx.deckY(o.x + hx, o.z + hz, o.yaw, c.route) - ctx.deckY(o.x - hx, o.z - hz, o.yaw, c.route);
-        b.root.rotation.order = 'YXZ'; b.root.rotation.x = Math.abs(dy) < 4 ? -Math.atan2(dy, 12) : 0;
+      if (c.route.newCity && ctx.fitBus) {                                // on the deck or road, nose up / down with it
+        const f = ctx.fitBus(o.x, o.z, o.yaw, c.route);
+        b.root.position.y = f.y; b.root.rotation.order = 'YXZ'; b.root.rotation.x = -Math.atan(f.slope);
       }
       b.box = b.box || {}; Object.assign(b.box, { s: o.s, x: o.x, z: o.z, yaw: o.yaw, hw: HW_U + PAD_W, hl: HL_U + PAD_L, routeId: c.route.id, m: c.m, key, v: st.v, driven: !!o.driven });
       b.box.y = b.root.position.y;                                       // deck height: a bus on a flyover does not touch what is under it
@@ -898,7 +899,7 @@ export function createBusSystem(ctx) {
   function getBusPose(routeId, m, out = {}) {
     const route = routes.get(routeId); if (!route) return null;
     const o = poseOf(route, m, now(), TMP_POSE), st = o.st;
-    out.y = route.newCity && ctx.deckY ? ctx.deckY(o.x, o.z, o.yaw, route) : 0; out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
+    const f = route.newCity && ctx.fitBus ? ctx.fitBus(o.x, o.z, o.yaw, route) : null; out.y = f ? f.y : 0; out.slope = f ? f.slope : 0; out.x = o.x; out.z = o.z; out.yaw = o.yaw; out.v = st.v; out.dwell = st.dwell;
     out.atStop = st.flag === 1 && st.v < 0.5 && st.dwell < DWELL; out.doorOpen = doorFraction(st);
     out.secondsOfDoors = out.atStop ? Math.max(0, DWELL - st.dwell) : 0;
     return out;
@@ -920,7 +921,7 @@ export function createBusSystem(ctx) {
     if (tlCache && tlSize === routes.size) return tlCache;
     tlSize = routes.size; const q = {};
     tlCache = [...routes.values()].map(r => ({
-      id: r.id, name: r.name, color: r.color, fleet: r.fleet, H: r.H, phase: r.phase || 0, T: r.T, ends: r.ends,
+      id: r.id, name: r.name, color: r.color, fleet: r.fleet, slots: r.slots, H: r.H, phase: r.phase || 0, T: r.T, ends: r.ends,
       stops: r.stops.map((s, k) => { pointAt(r, s.rel, q); return { x: q.x, z: q.z, arr: r.arr[k], ref: s }; })
     }));
     return tlCache;
@@ -994,7 +995,7 @@ export function createBusSystem(ctx) {
     forEachBox, getBusPose, boardable, nextStop, eta, transitLines, routePath, setRider, setRiderOutside, setDriver, isDriven, localToWorld, HW_U, HL_U, FLOOR_Y: BUS_FLOOR_Y * BUS_SCALE, SCALE: BUS_SCALE, dynOut, dynIn, dynState,
     get ready() { return routes.size > 0; },
     get drawn() { return active.size; },                       // how many buses are being drawn right now (for testing)
-    describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: r.H / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },
+    describe() { return [...routes.values()].map(r => ({ id: r.id, name: r.name, colour: r.colorName, fleet: r.fleet, stops: r.stops.length, lapMinutes: r.T / 60, headwayMinutes: r.T / r.fleet / 60, dwellSeconds: DWELL, loopKm: +(r.L * 0.3125 / 1000).toFixed(1), from: r.ends[0], to: r.ends[1] })); },
     // which stop locations have a bus (needs ctx.stopLocations: ['x,-3,6', ...] = axis, road index, block)
     coverage() {
       const all = ctx.stopLocations ? ctx.stopLocations() : [], have = new Set(); for (const r of routes.values()) for (const st of r.stops) have.add(st.axis + ',' + st.gi + ',' + st.c);
