@@ -3979,9 +3979,21 @@ const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
 const PARK_RANGE = LOAD_RADIUS - 10;   // as far out as ground is loaded, where the fog hides new poles
 let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0;
 // number = height of green ground, null = not green, undefined = no ground there (yet)
+let parkGround = [];
+function listGround() {
+  parkGround = [];
+  scene.traverseVisible(o => {
+    if (!o.isMesh || o.isSkinnedMesh || o.userData.park) return;
+    if (o.isInstancedMesh) {
+      const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox();
+      if (g.boundingBox.max.y - g.boundingBox.min.y > 3) return;
+    }
+    parkGround.push(o);
+  });
+}
 function greenAt(x, z) {
   parkRay.set(new THREE.Vector3(x, 8, z), new THREE.Vector3(0, -1, 0)); parkRay.far = 12; parkRay.camera = camera;
-  const h = parkRay.intersectObjects(scene.children, true).find(i => i.object.isMesh && i.face && shown(i.object) && !i.object.userData.park);
+  const h = parkRay.intersectObjects(parkGround, false).find(i => i.face && shown(i.object));
   if (!h) return undefined;
   const o = h.object, mt = [o.material].flat()[h.face.materialIndex || 0] || o.material, c = new THREE.Color().copy(mt.color || new THREE.Color(1, 1, 1));
   const vc = mt.vertexColors && o.geometry.attributes.color;
@@ -4027,6 +4039,7 @@ function parkKeep(i, j) {
   return found + unknown <= 4;
 }
 function refreshParkLamps(px, pz) {
+  listGround();
   if (!park) {
     const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, max); m.frustumCulled = false; m.userData.park = true; m.count = 0; scene.add(m); return m; };
     const dark = new THREE.MeshLambertMaterial({ color: 0x1b1d20 });
@@ -4084,6 +4097,7 @@ function setDay() {
   SKY.lerpColors(NIGHT_BLACK, SKY_DAY, day);
   if (elev < 12 && n > 0 && n < 0.8) SKY.lerp(SKY_DUSK, 0.3 * day);
   scene.fog.color.copy(SKY);
+  scene.fog.near = FOG_FAR * 0.4 + n * (LOAD_RADIUS * 0.85 - FOG_FAR * 0.4);   // at night the fog is black: keep it at the far edge only
   skyLight ||= scene.children.find(o => o.isHemisphereLight);
   skyLight.intensity = 0.03 + 1.97 * day;
   sun.intensity = 0.02 + 2.4 * day;
@@ -5584,38 +5598,9 @@ let uiUpdateElapsed = 1, fpsSampleTime = 0, fpsFrames = 0, slowSamples = 0, fast
 const clock = new THREE.Clock();
 const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); updatePixelK(camera, renderer); };   // also resizes the buffer
 
-// ---- skip counter: only with ?skip at the end of the address. One line at the top of the screen.
-const SKIP = /[?&]skip/.test(location.search), spent = {};
-let skipEl = null, skipPrev = 0, skipCount = 0, skipWorst = 0, skipCause = '';
-const skipStart = performance.now();
-function timed(name, fn) {
-  if (!SKIP) return fn();
-  const t = performance.now(); fn(); spent[name] = (spent[name] || 0) + performance.now() - t;
-}
-function reportSkip() {
-  if (!SKIP) return;
-  if (!skipEl) {
-    skipEl = document.body.appendChild(document.createElement('div'));
-    skipEl.style.cssText = 'position:fixed;left:50%;top:6px;transform:translateX(-50%);z-index:2147483647;background:#000;color:#ff0;font:bold 14px monospace;padding:6px 12px;border-radius:6px;pointer-events:none;white-space:nowrap';
-  }
-  const now = performance.now(), gap = skipPrev ? now - skipPrev : 0, loading = now - skipStart < 20000;
-  skipPrev = document.hidden ? 0 : now;   // time spent on another tab is not a skip
-  if (!loading && !document.hidden && gap > 40) {
-    skipCount++;
-    if (gap > skipWorst) {
-      skipWorst = gap;
-      const top = Object.entries(spent).sort((a, b) => b[1] - a[1])[0];
-      skipCause = top && top[1] > gap / 2 ? top[0] : 'other';
-    }
-  }
-  skipEl.textContent = loading ? 'Skip counter: wait...' : `Skips: ${skipCount}  |  Longest: ${skipWorst.toFixed(0)} ms  |  Cause: ${skipCause || 'none yet'}`;
-  for (const k in spent) delete spent[k];
-}
-
 function animate() {
   requestAnimationFrame(animate);
-  reportSkip();
-  timed('lamps', stepLamps);
+  stepLamps();
   if (document.hidden) return;
   tilFrameT = LT.nowSec();   // one shared instant per frame: buses, riders and the camera all use it
   const rawDt = clock.getDelta(), frameDt = Math.min(rawDt, 0.25), uiDt = Math.min(rawDt, 0.1);
@@ -5631,7 +5616,7 @@ function animate() {
   }
 
   worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)
-  timed('signals/trams', () => EXP.update(uiDt, player.position.x, player.position.z));   // rivers, signals, trams
+  EXP.update(uiDt, player.position.x, player.position.z);   // rivers, signals, trams
   uiUpdateElapsed += uiDt;
   if (nav.active) updateNav(uiDt);
   if (cityMapOpen) updateCityMap(uiDt);
@@ -5647,14 +5632,14 @@ function animate() {
     updateDealerWindow();
     updateVehicleActionButton();
     updateBusUi();
-    timed('day/night', setDay);
+    setDay();
   }
 
   const forward = (keys.w || keys.arrowup || touchDirs.up ? 1 : 0) - (keys.s || keys.arrowdown || touchDirs.down ? 1 : 0);
   const side = Math.max(-1, Math.min(1, (keys.d || keys.arrowright || touchDirs.right ? 1 : 0) - (keys.a || keys.arrowleft || touchDirs.left ? 1 : 0) + (touchDirs.steer || 0)));   // touchDirs.steer = analog steering slider (-1 left .. +1 right)
   const moving = !!(forward || side), running = moving && !!(keys.shift || touchDirs.run);
   netAnim = moving ? (running ? 2 : 1) : 0;
-  timed('players', () => mp?.update(frameDt));   // other players and their cars: interpolate, animate, update their collision circles
+  mp?.update(frameDt);   // other players and their cars: interpolate, animate, update their collision circles
 
   if (avatarMixer && !activeVehicle) {
     const names = Object.keys(avatarActions);
@@ -5804,14 +5789,14 @@ function animate() {
     rainGeo.attributes.position.needsUpdate = true;
   }
 
-  timed('load city', updateStreamedChunks);
-  timed('build city', () => pumpChunks(IS_MOBILE ? 3 : 6, 1));
-  timed('buses', () => busSystem.update());
-  timed('taxis', () => taxiSys?.update(frameDt));   // taxis drive, the passenger rides with his taxi
+  updateStreamedChunks();
+  pumpChunks(IS_MOBILE ? 3 : 6, 1);
+  busSystem.update();
+  taxiSys?.update(frameDt);   // taxis drive, the passenger rides with his taxi
   updateTrafficLights();
   updateCamera();
   if (EXP.heightAt) { forEachSolidCar(player.position.x, player.position.z, 300, activeVehicle, tiltCar); if (activeVehicle) tiltCar(activeVehicle); }
-  if (!contextLost) timed('drawing', () => renderer.render(scene, camera));
+  if (!contextLost) renderer.render(scene, camera);
 }
 
 // ============================================================================
