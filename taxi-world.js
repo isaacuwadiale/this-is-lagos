@@ -96,6 +96,55 @@ export function createTaxiSystem(ctx) {
     g.font = '900 76px "DM Sans", system-ui, sans-serif'; g.fillStyle = '#2b2100'; g.fillText(number(s.id), 434, 70, 124);
     s.brandTex.needsUpdate = true;
   }
+  // ---------------------------------------------------------------- the yellow TAXI sign on the roof, glowing day and night
+  // One set of shapes, textures and materials shared by every taxi, and no real light, so it costs almost no memory.
+  let signParts = null;
+  function makeSignParts() {
+    const curved = (w, top, h, r, depth, bevel) => {   // wide at the bottom, narrower at the top, rounded top corners
+      const q = new THREE.Shape();
+      q.moveTo(-w / 2, 0); q.lineTo(w / 2, 0); q.lineTo(top / 2 + r * 0.2, h - r);
+      q.quadraticCurveTo(top / 2, h, top / 2 - r, h); q.lineTo(-top / 2 + r, h);
+      q.quadraticCurveTo(-top / 2, h, -top / 2 - r * 0.2, h - r); q.closePath();
+      const g = new THREE.ExtrudeGeometry(q, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 6 });
+      g.translate(0, 0, -depth / 2);
+      return g;
+    };
+    const canvas = (w, h, draw) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'));
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    };
+    const text = canvas(256, 80, g => {
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#0b0b0b';
+      g.font = '900 72px "DM Sans", system-ui, sans-serif'; g.fillText('TAXI', 128, 44, 244);
+    });
+    const halo = canvas(64, 64, g => {
+      const f = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+      f.addColorStop(0, 'rgba(255,214,0,.75)'); f.addColorStop(0.5, 'rgba(255,200,0,.3)'); f.addColorStop(1, 'rgba(255,190,0,0)');
+      g.fillStyle = f; g.fillRect(0, 0, 64, 64);
+    });
+    return {
+      body: curved(0.50, 0.40, 0.19, 0.06, 0.13, 0.018),
+      base: new THREE.BoxGeometry(0.56, 0.06, 0.20),
+      label: new THREE.PlaneGeometry(0.36, 0.1125),
+      yellow: new THREE.MeshBasicMaterial({ color: 0xffd400, toneMapped: false }),
+      side: new THREE.MeshBasicMaterial({ color: 0xe6ad00, toneMapped: false }),
+      dark: new THREE.MeshBasicMaterial({ color: 0x17181a }),
+      text: new THREE.MeshBasicMaterial({ map: text, transparent: true, alphaTest: 0.3, toneMapped: false }),
+      halo: new THREE.SpriteMaterial({ map: halo, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0.7 }),
+    };
+  }
+  function makeRoofSign() {
+    const P = signParts || (signParts = makeSignParts()), sign = new THREE.Group();
+    const base = new THREE.Mesh(P.base, P.dark); base.position.y = 0.03;
+    const body = new THREE.Mesh(P.body, [P.yellow, P.side]); body.position.y = 0.075;
+    sign.add(base, body);
+    for (const sg of [1, -1]) {   // TAXI on the front and on the back
+      const m = new THREE.Mesh(P.label, P.text); m.position.set(0, 0.17, sg * 0.085); m.rotation.y = sg > 0 ? 0 : Math.PI; sign.add(m);
+    }
+    const glow = new THREE.Sprite(P.halo); glow.position.y = 0.17; glow.scale.set(0.95, 0.55, 1); sign.add(glow);
+    sign.position.set(0, 1.65, -0.05);   // front of the roof, in the middle
+    return sign;
+  }
   function makeCar() {
     const root = new THREE.Group(), car = makeGLECoupe(0xffffff);
     root.add(car);
@@ -106,6 +155,7 @@ export function createTaxiSystem(ctx) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.375), mat);   // on the two doors, clear of the wheel arches
       m.position.set(sg * 1.022, 0.74, -0.1); m.rotation.y = sg * Math.PI / 2; root.add(m);
     }
+    root.add(makeRoofSign());
     root.scale.setScalar(VS); root.visible = false; scene.add(root);
     return { root, car, brand, brandTex, isTaxi: true, id: -1, occ: null, stopped: false, speed: 0 };
   }
