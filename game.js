@@ -3881,7 +3881,7 @@ function updateNightSpots(n) {
     forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
     if (activeVehicle) lampObject(activeVehicle.root);
   }
-  if (lampJob || now - lampAt < 1500) return;
+  if (lampJob || now - lampAt < 4000) return;   // repainting and uploading the light map causes a skip: not too often
   lampAt = now;
   // rebuild only when the city around the player changed (and every 12 s as a safety net)
   const key = [Math.round(px / 140), Math.round(pz / 140), lastPcx, lastPcz, loadedChunks.size, taskQueue.length > 0, dealerShops.length, parkSpots.length, n > 0].join();
@@ -4064,9 +4064,14 @@ function refreshParkLamps(px, pz) {
     if (Math.hypot(i * PARK_GAP - px, j * PARK_GAP - pz) > PARK_RANGE * 3) parkSeen.delete(key);
   }
 }
+let parkLastX = 0, parkLastZ = 0, parkMovedAt = 0;
 function stepParkLamps() {   // every frame: a few milliseconds of ground checks at most
   const now = performance.now();
   if (now - parkAt > 500) { parkAt = now; refreshParkLamps(player.position.x, player.position.z); }
+  // a ground check casts a ray through the whole scene and can take a long frame: none while the player is travelling
+  if (Math.hypot(player.position.x - parkLastX, player.position.z - parkLastZ) > 0.05) parkMovedAt = now;
+  parkLastX = player.position.x; parkLastZ = player.position.z;
+  if (now > 20000 && now - parkMovedAt < 600) return;
   const budget = now < 20000 ? 6 : 2;   // a bit more while the city is first loading
   do {
     if (!parkTest) {
@@ -5598,7 +5603,7 @@ function animate() {
     fpsSampleTime = 0; fpsFrames = 0;
     if (fps < 26) { slowSamples++; fastSamples = 0; } else if (fps > 45) { fastSamples++; slowSamples = 0; } else slowSamples = fastSamples = 0;
     if (slowSamples >= 2 && renderScale > MIN_SCALE) { renderScale = Math.max(MIN_SCALE, renderScale - 0.1); applyResolution(); slowSamples = 0; }
-    else if (fastSamples >= 3 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
+    else if (fastSamples >= 10 && renderScale < 1) { renderScale = Math.min(1, renderScale + 0.1); applyResolution(); fastSamples = 0; }
   }
 
   worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)

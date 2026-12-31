@@ -1,7 +1,7 @@
 // THIS IS LAGOS - LagTaxi in the 3D world: the 140 taxis near the player are drawn (the rest are only numbers, to stay inside the
 // memory budget), they overtake / give way locally, and the passenger boards and leaves them with E, like the BRT buses.
 // Bookings and the wallet charge live in Supabase (lagtaxi-setup.sql). game.js passes everything needed through `ctx`.
-import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, V_PATROL, UNIT_KMH, BRAKE, HARD_BRAKE, TURN_V, accelAt } from './taxi-core.js';
+import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, V_PATROL, UNIT_KMH, BRAKE, HARD_BRAKE, TURN_V, TURN_BRAKE, accelAt } from './taxi-core.js';
 import { makeGLECoupe } from './vehicles.js';
 
 const FARE_NGN = 50, POLL_MS = 3000, BOARD_SECONDS = 2, AUTO_EXIT_S = 60;
@@ -222,7 +222,7 @@ export function createTaxiSystem(ctx) {
     // where the car is. A car on screen is never moved to another place.
     const ms = performance.now();
     if (L.next === base && ms < L.retryAt) return L;
-    L.next = base; L.retryAt = ms + 250;
+    L.next = base; L.retryAt = ms + 1500;
     const loop = a.kind === 'patrol', here = pose(L.trip.path, L.change, L.s);
     // where does the new route pass the car, going the same way?
     const nearest = (path, upTo) => {
@@ -269,7 +269,7 @@ export function createTaxiSystem(ctx) {
     } else {
       let lim = vmax;
       if (!L.loop) lim = Math.min(lim, L.then ? V_PATROL : Math.sqrt(2 * BRAKE * Math.max(0, end)));   // no stop before rejoining the patrol
-      for (const q of path.turns) if (q.s1 > L.s && q.s0 < L.s + 260) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * BRAKE * Math.max(0, q.s0 - L.s)));
+      for (const q of path.turns) if (q.s1 > L.s && q.s0 < L.s + 260) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * TURN_BRAKE * Math.max(0, q.s0 - L.s)));
       // red lights, on the clock as it is now. The taxi waits BEHIND the stop line, and only goes on if it can clear the junction.
       const hold = path.holds.find(h => h.s >= L.s - 1.5);
       let atLight = false;

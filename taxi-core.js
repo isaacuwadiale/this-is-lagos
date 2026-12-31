@@ -8,7 +8,7 @@ export const TAXI_COUNT = 140, ZONE_COUNT = 35, TAXIS_PER_ZONE = 4;
 export const UNIT_KMH = 1.125;                                   // 1 world unit / s on the speedometer (same rule as the cars)
 export const V_PATROL = 40 / UNIT_KMH, V_BOOKED = 60 / UNIT_KMH;
 // pulling away is gentle and builds up with speed; braking for lights and corners starts early. HARD_BRAKE is for sudden dangers only.
-export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 14;
+export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 9, TURN_BRAKE = 7;
 export const accelAt = v => 4 + 6 * Math.min(1, v / 25);
 const SIM_DT = 0.125, SAMPLE = 0.25;
 const ZONE_CELL = 300, UTURN_COST = 400, TURN_COST = 70;
@@ -179,6 +179,12 @@ export function createTaxiEngine(g, env) {
       if (p.turn !== q.turn && p.turn !== 'U' && q.turn !== 'U' && q.s0 - p.s1 < 45 && p.ix * q.ox + p.iz * q.oz > 0.9) p.show = q.show = false;
     }
     const signals = turns.filter(t => t.show).map(t => ({ s0: t.s0 - 70, s1: t.s1 + 6, side: t.turn === 'R' ? 'R' : 'L', turn: true }));
+    const yawAt = s => pointAt({ P, len: total }, s).yaw, bends = [];
+    for (let s = 18; s < total - 18; s += 6) {
+      const d = yawAt(s + 18) - yawAt(s - 18);
+      if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > 0.45 && !turns.some(t => s >= t.s0 && s <= t.s1)) bends.push({ s0: s - 6, s1: s + 6, turn: 'B', show: false });
+    }
+    turns.push(...bends); turns.sort((a, b) => a.s0 - b.s0);
     // pull in to the bus lane at the end (beside the passenger) and / or pull out of it at the start
     const last = seg[seg.length - 1], first = seg[0];
     const shift = (from, to, delta, seg_) => {   // move the line sideways by delta * ramp between two distances
@@ -222,7 +228,7 @@ export function createTaxiEngine(g, env) {
     while (s < path.len - 0.3 && t < 7200) {
       let lim = rolling ? vmax : Math.min(vmax, Math.sqrt(2 * BRAKE * (path.len - s)) + 1);
       while (k < slow.length && slow[k].s1 < s) k++;
-      for (let i = k; i < slow.length && slow[i].s0 < s + 250; i++) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * BRAKE * Math.max(0, slow[i].s0 - s)));
+      for (let i = k; i < slow.length && slow[i].s0 < s + 250; i++) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * TURN_BRAKE * Math.max(0, slow[i].s0 - s)));
       while (h < path.holds.length && path.holds[h].s < s - 1.5) h++;
       const hold = path.holds[h];
       if (hold) {
@@ -269,7 +275,7 @@ export function createTaxiEngine(g, env) {
     for (let tries = 0; tries < 40 && len < 4200; tries++) {
       const u = pick(), a = out[u][Math.floor(R() * out[u].length)];
       if (Math.hypot(nx[u] - nx[arcTo[arcs[arcs.length - 1]]], nz[u] - nz[arcTo[arcs[arcs.length - 1]]]) > 2600) continue;
-      const r = routeArcs(arcs[arcs.length - 1], a);
+      const r = a === arcs[arcs.length - 1] ? null : routeArcs(arcs[arcs.length - 1], a);
       if (!r) continue;
       for (const x of [...r, a]) { arcs.push(x); len += arcLen(x); }
     }
@@ -279,6 +285,7 @@ export function createTaxiEngine(g, env) {
     const half = arcLen(first) / 2;
     const legs = arcs.map(a => ({ u: arcFrom[a], v: arcTo[a] }));
     legs[0] = { ...legs[0], s0: half };
+    if (arcs.length > 1 && arcs[arcs.length - 1] === first) legs.pop();
     legs.push({ u: arcFrom[first], v: arcTo[first], s1: half });
     return (loops[id] = { legs, path: buildPath(legs), arc: first, along: half });
   }
@@ -342,7 +349,7 @@ export function createTaxiEngine(g, env) {
     if (a === b && to.along > from.along + 60) legs = [{ u: arcFrom[a], v: arcTo[a], s0: from.along, s1: to.along }];
     else {
       let mid = routeArcs(a, b, opt.avoid);
-      if (a === b) { mid = null; for (const n of out[arcTo[a]]) { if (arcTo[n] === arcFrom[a]) continue; if (opt.avoid?.has(n)) continue; const r = routeArcs(n, b, opt.avoid); if (r) { mid = [n, ...r]; break; } } if (!mid) { const n = out[arcTo[a]][0]; const r = !opt.avoid?.has(n) && routeArcs(n, b, opt.avoid); if (r) mid = [n, ...r]; } }
+      if (a === b) { mid = null; for (const n of out[arcTo[a]]) { if (arcTo[n] === arcFrom[a]) continue; if (opt.avoid?.has(n)) continue; const r = routeArcs(n, b, opt.avoid); if (r) { mid = [n, ...r]; break; } } if (!mid) for (const n of out[arcTo[a]]) { if (!Number.isFinite(turnCost(a, n)) || opt.avoid?.has(n)) continue; const r = routeArcs(n, b, opt.avoid); if (r) { mid = [n, ...r]; break; } } }
       if (!mid) return null;
       legs = [{ u: arcFrom[a], v: arcTo[a], s0: Math.min(from.along, lenA - 1) }, ...mid.map(x => ({ u: arcFrom[x], v: arcTo[x] })), { u: arcFrom[b], v: arcTo[b], s1: to.along }];
     }

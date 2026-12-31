@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // The map covers the whole visible streamed area (game.js LOAD_RADIUS) at the same 1.28 pixels per unit as before.
 const MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 export const LAMP_AREA = MOBILE ? 1125 : 1600;
-const SIZE = MOBILE ? 1440 : 2048, AREA = LAMP_AREA, cv = document.createElement('canvas');
+const SIZE = MOBILE ? 1024 : 1536, AREA = LAMP_AREA, cv = document.createElement('canvas');
 cv.width = cv.height = SIZE;
 const g = cv.getContext('2d'), map = new THREE.CanvasTexture(cv);
 map.flipY = false; map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
