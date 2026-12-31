@@ -1,5 +1,5 @@
 import { onRoad } from './expansion-data.js';
-import { paintLamps, initLampMap, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
+import { paintLamps, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -60,7 +60,6 @@ renderer.setPixelRatio(MAX_DPR * renderScale);
 renderer.setSize(innerWidth, innerHeight);
 renderer.localClippingEnabled = true;   // the car body is clipped open around the cabin so the interior shows in driver view
 renderer.shadowMap.enabled = false;
-initLampMap(renderer);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 mount.appendChild(renderer.domElement);
@@ -3882,7 +3881,7 @@ function updateNightSpots(n) {
     forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
     if (activeVehicle) lampObject(activeVehicle.root);
   }
-  if (lampJob || now - lampAt < 4000) return;   // repainting and uploading the light map causes a skip: not too often
+  if (lampJob || now - lampAt < 1500) return;
   lampAt = now;
   // rebuild only when the city around the player changed (and every 12 s as a safety net)
   const key = [Math.round(px / 140), Math.round(pz / 140), lastPcx, lastPcz, loadedChunks.size, taskQueue.length > 0, dealerShops.length, parkSpots.length, n > 0].join();
@@ -3971,13 +3970,13 @@ function* lampStages() {
 function stepLamps() {
   if (lampJob) {
     lampEnd = performance.now() + (IS_MOBILE ? 1.5 : 2.5);
-    do { const r = lampJob.next(); if (r.done) { lampJob = null; break; } if (r.value === 'frame') break; } while (!lampLate());
+    do if (lampJob.next().done) { lampJob = null; break; } while (!lampLate());
   }
   stepParkLamps();
 }
 // Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
 const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
-const PARK_RANGE = LOAD_RADIUS * 0.6;   // as far out as ground is loaded, where the fog hides new poles
+const PARK_RANGE = LOAD_RADIUS - 10;   // as far out as ground is loaded, where the fog hides new poles
 let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0;
 // number = height of green ground, null = not green, undefined = no ground there (yet)
 function greenAt(x, z) {
@@ -4065,14 +4064,9 @@ function refreshParkLamps(px, pz) {
     if (Math.hypot(i * PARK_GAP - px, j * PARK_GAP - pz) > PARK_RANGE * 3) parkSeen.delete(key);
   }
 }
-let parkLastX = 0, parkLastZ = 0, parkMovedAt = 0;
 function stepParkLamps() {   // every frame: a few milliseconds of ground checks at most
   const now = performance.now();
   if (now - parkAt > 500) { parkAt = now; refreshParkLamps(player.position.x, player.position.z); }
-  // a ground check casts a ray through the whole scene and can take a long frame: none while the player is travelling
-  if (Math.hypot(player.position.x - parkLastX, player.position.z - parkLastZ) > 0.05) parkMovedAt = now;
-  parkLastX = player.position.x; parkLastZ = player.position.z;
-  if (now > 20000 && now - parkMovedAt < 600) return;
   const budget = now < 20000 ? 6 : 2;   // a bit more while the city is first loading
   do {
     if (!parkTest) {
@@ -5590,25 +5584,31 @@ let uiUpdateElapsed = 1, fpsSampleTime = 0, fpsFrames = 0, slowSamples = 0, fast
 const clock = new THREE.Clock();
 const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); updatePixelK(camera, renderer); };   // also resizes the buffer
 
-// ---- skip recorder: open the game with ?skip at the end of the address to see what each long frame was spent on
-const SKIP = /[?&]skip/.test(location.search), spent = {}, skipLog = [];
-let skipEl = null, skipPrev = 0, skipSeen = [0, 0, 0];
+// ---- skip counter: only with ?skip at the end of the address. One line at the top of the screen.
+const SKIP = /[?&]skip/.test(location.search), spent = {};
+let skipEl = null, skipPrev = 0, skipCount = 0, skipWorst = 0, skipCause = '';
+const skipStart = performance.now();
 function timed(name, fn) {
   if (!SKIP) return fn();
   const t = performance.now(); fn(); spent[name] = (spent[name] || 0) + performance.now() - t;
 }
 function reportSkip() {
   if (!SKIP) return;
-  const now = performance.now(), gap = now - skipPrev, i = renderer.info;
-  const seen = [i.programs?.length || 0, i.memory.geometries, i.memory.textures];
-  if (skipPrev && gap > 70) {
-    const parts = Object.entries(spent).filter(e => e[1] > 4).sort((a, b) => b[1] - a[1]).map(e => `${e[0]} ${e[1].toFixed(0)}`);
-    skipLog.unshift(`${(now / 1000).toFixed(1)}s  gap ${gap.toFixed(0)}ms | ${parts.join(', ') || 'outside the game loop'} | new shaders ${seen[0] - skipSeen[0]}, shapes ${seen[1] - skipSeen[1]}, pictures ${seen[2] - skipSeen[2]}`);
-    skipLog.length = Math.min(skipLog.length, 8);
-    if (!skipEl) { skipEl = document.body.appendChild(document.createElement('div')); skipEl.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:13000;background:rgba(0,0,0,.8);color:#ff9;font:11px/1.4 monospace;padding:6px 8px;pointer-events:none;white-space:pre-wrap;max-width:96vw'; }
-    skipEl.textContent = skipLog.join('\n');
+  if (!skipEl) {
+    skipEl = document.body.appendChild(document.createElement('div'));
+    skipEl.style.cssText = 'position:fixed;left:50%;top:6px;transform:translateX(-50%);z-index:2147483647;background:#000;color:#ff0;font:bold 14px monospace;padding:6px 12px;border-radius:6px;pointer-events:none;white-space:nowrap';
   }
-  skipPrev = now; skipSeen = seen;
+  const now = performance.now(), gap = skipPrev ? now - skipPrev : 0, loading = now - skipStart < 20000;
+  skipPrev = document.hidden ? 0 : now;   // time spent on another tab is not a skip
+  if (!loading && !document.hidden && gap > 40) {
+    skipCount++;
+    if (gap > skipWorst) {
+      skipWorst = gap;
+      const top = Object.entries(spent).sort((a, b) => b[1] - a[1])[0];
+      skipCause = top && top[1] > gap / 2 ? top[0] : 'other';
+    }
+  }
+  skipEl.textContent = loading ? 'Skip counter: wait...' : `Skips: ${skipCount}  |  Longest: ${skipWorst.toFixed(0)} ms  |  Cause: ${skipCause || 'none yet'}`;
   for (const k in spent) delete spent[k];
 }
 
