@@ -4,10 +4,12 @@ import * as THREE from 'three';
 // The map covers the whole visible streamed area (game.js LOAD_RADIUS) at the same 1.28 pixels per unit as before.
 const MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 export const LAMP_AREA = MOBILE ? 1125 : 1600;
-const SIZE = MOBILE ? 1440 : 2048, AREA = LAMP_AREA, cv = document.createElement('canvas');
+const SIZE = MOBILE ? 1440 : 2048, N = 8, P = SIZE / N, AREA = LAMP_AREA, cv = document.createElement('canvas');
 cv.width = cv.height = SIZE;
 const g = cv.getContext('2d'), map = new THREE.CanvasTexture(cv);
 map.flipY = false; map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
+map.wrapS = map.wrapT = THREE.RepeatWrapping;   // each patch of city keeps its own place in the map
+export const LAMP_TILE = AREA / N;
 const U = { uLampMap: { value: map }, uLampBox: { value: new THREE.Vector3(0, 0, AREA) }, uLampNight: { value: 0 } };
 export function lampUniforms(sh) {   // hand the same live objects to each shader
   sh.uniforms.uLampMap = U.uLampMap; sh.uniforms.uLampBox = U.uLampBox; sh.uniforms.uLampNight = U.uLampNight;
@@ -25,8 +27,9 @@ if (length(modelMatrix[3].xz) > 0.01) { vLampW = modelMatrix[3].xyz; vLampObj = 
 C.fog_pars_fragment += `
 varying vec3 vLampW; varying float vLampObj; uniform sampler2D uLampMap; uniform vec3 uLampBox; uniform float uLampNight;
 vec3 lampLight() {
-  vec2 uv = (vLampW.xz - uLampBox.xy) / uLampBox.z;
-  if (uLampNight <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
+  vec2 at = (vLampW.xz - uLampBox.xy) / uLampBox.z;
+  if (uLampNight <= 0.0 || at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) return vec3(0.0);
+  vec2 uv = fract(vLampW.xz / uLampBox.z);
   vec3 t = texture2D(uLampMap, uv).rgb;   // g: warm door / park lamps, b: white road lamps
   if (vLampObj > 0.5) {   // soft average around the object: no patch edges on its body, true colour at most
     vec2 d = vec2(7.0 / uLampBox.z);
@@ -51,9 +54,9 @@ const own = m => {
 };
 export const lampObject = root => root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); });
 export const lampPaint = m => { if (!m.defines || !('LAMP_BASIC' in m.defines)) { m.defines = { ...m.defines, LAMP_BASIC: '' }; m.needsUpdate = true; } };   // unlit road paint
-// Two canvases: the next map is painted a little at a time on the hidden one, then swapped in, so no frame pays for the whole city.
-let back = document.createElement('canvas'), front = cv, last = '';
-back.width = back.height = SIZE;
+// Only the patches (tiles) whose lamps changed are painted and sent to the graphics card, never the whole map.
+const tile = document.createElement('canvas'), painted = new Array(N * N).fill('');
+tile.width = tile.height = P;
 // each soft glow is drawn once and then stamped, which is far cheaper than a new gradient for every lamp
 const sprite = stops => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -63,32 +66,48 @@ const sprite = stops => {
 };
 const ROAD = sprite([[0, 'rgb(0,0,170)'], [0.55, 'rgb(0,0,110)'], [1, '#000']]), GLOW = sprite([[0, 'rgb(0,85,0)'], [0.55, 'rgb(0,45,0)'], [1, '#000']]);
 export function setNight(night) { U.uLampNight.value = night; }
-/** spots: [{ x, z, ux, uz, w, l }] ; (px, pz) only picks which part of the city is painted ; late() true = continue next frame */
-export function* paintLamps(spots, px, pz, late) {
-  const x0 = Math.round(px / 140) * 140 - AREA / 2, z0 = Math.round(pz / 140) * 140 - AREA / 2, k = SIZE / AREA;
-  let sum = 0;   // does not depend on the order of the spots
-  for (const q of spots) sum += Math.round(q.x * 7 + q.z * 13);
-  const sig = x0 + ',' + z0 + ',' + spots.length + ',' + sum;
-  if (sig === last) return;
-  const g = back.getContext('2d');
-  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
-  g.globalCompositeOperation = 'lighten';
+/** spots: [{ x, z, ux, uz, w, l }] ; (px, pz) picks the window of tiles ; late() true = continue next frame */
+export function* paintLamps(spots, px, pz, late, renderer) {
+  const T = AREA / N, k = SIZE / AREA, i0 = Math.round(px / T) - N / 2, j0 = Math.round(pz / T) - N / 2;
+  const lists = Array.from({ length: N * N }, () => []), sums = new Array(N * N).fill(0);
   let done = 0;
-  for (const q of spots) {   // one spot for one bulb: a soft-edged patch straight under it
-    if (++done % 300 === 0 || (done % 32 === 0 && late())) yield;   // the count limit matters: canvas drawing is partly deferred
-    g.save(); g.translate((q.x - x0) * k, (q.z - z0) * k); g.rotate(Math.atan2(q.uz, q.ux));
-    if (q.road) {   // road lamp: long soft oval, wide enough to meet the next lamp's
-      g.scale((q.r || 30) * k, (q.r || 44) * k);   // q.r: round pool in the middle of a junction
-      g.drawImage(ROAD, -1, -1, 2, 2); g.restore(); continue;
-    }
-    g.save(); g.scale(Math.max(q.w, 2.5) * 3 * k, Math.max(q.l, 2.5) * 4 * k);   // weak, short glow around the spot
-    g.drawImage(GLOW, -1, -1, 2, 2); g.restore();
-    if (q.round) { g.fillStyle = 'rgb(0,110,0)'; g.beginPath(); g.arc(0, 0, q.w * k + 1.5, 0, 7); g.fill(); g.fillStyle = '#0f0'; g.beginPath(); g.arc(0, 0, q.w * k, 0, 7); g.fill(); g.restore(); continue; }
-    g.fillStyle = 'rgb(0,110,0)'; g.fillRect(-q.w * k - 1, -q.l * k - 1, 2 * q.w * k + 2, 2 * q.l * k + 2);
-    g.fillStyle = '#0f0'; g.fillRect(-q.w * k, -q.l * k, 2 * q.w * k, 2 * q.l * k); g.restore();
+  for (const q of spots) {   // which tiles each glow touches
+    if (++done % 256 === 0 && late()) yield;
+    const R = q.road ? (q.r || 44) : Math.max(q.w, q.l, 2.5) * 4, h = Math.round(q.x * 7 + q.z * 13 + (q.r || 0));
+    for (let i = Math.max(i0, Math.floor((q.x - R) / T)); i <= Math.min(i0 + N - 1, Math.floor((q.x + R) / T)); i++)
+      for (let j = Math.max(j0, Math.floor((q.z - R) / T)); j <= Math.min(j0 + N - 1, Math.floor((q.z + R) / T)); j++) {
+        const n = (j - j0) * N + (i - i0); lists[n].push(q); sums[n] += h;
+      }
   }
-  yield;   // the upload gets a frame of its own
-  last = sig;
-  [front, back] = [back, front]; map.image = front;
-  U.uLampBox.value.set(x0, z0, AREA); map.needsUpdate = true;
+  U.uLampBox.value.set(i0 * T, j0 * T, AREA);
+  renderer.initTexture(map);
+  const gl = renderer.getContext(), t = tile.getContext('2d'), main = cv.getContext('2d');
+  const order = [...lists.keys()].sort((a, b) => Math.hypot(a % N - 3.5, (a / N | 0) - 3.5) - Math.hypot(b % N - 3.5, (b / N | 0) - 3.5));   // nearest first
+  for (const n of order) {
+    const i = i0 + n % N, j = j0 + (n / N | 0), sx = ((i % N) + N) % N, sy = ((j % N) + N) % N, slot = sy * N + sx;
+    const sig = i + ',' + j + ',' + lists[n].length + ',' + sums[n];
+    if (painted[slot] === sig) continue;
+    const g = t;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, P, P);
+    g.setTransform(1, 0, 0, 1, -i * P, -j * P); g.globalCompositeOperation = 'lighten';
+    for (const q of lists[n]) {
+      g.save(); g.translate(q.x * k, q.z * k); g.rotate(Math.atan2(q.uz, q.ux));
+    if (q.road) {   // road lamp: long soft oval, wide enough to meet the next lamp's
+        g.scale((q.r || 30) * k, (q.r || 44) * k);   // q.r: round pool in the middle of a junction
+        g.drawImage(ROAD, -1, -1, 2, 2); g.restore(); continue;
+      }
+      g.save(); g.scale(Math.max(q.w, 2.5) * 3 * k, Math.max(q.l, 2.5) * 4 * k);   // weak, short glow around the spot
+      g.drawImage(GLOW, -1, -1, 2, 2); g.restore();
+      if (q.round) { g.fillStyle = 'rgb(0,110,0)'; g.beginPath(); g.arc(0, 0, q.w * k + 1.5, 0, 7); g.fill(); g.fillStyle = '#0f0'; g.beginPath(); g.arc(0, 0, q.w * k, 0, 7); g.fill(); g.restore(); continue; }
+      g.fillStyle = 'rgb(0,110,0)'; g.fillRect(-q.w * k - 1, -q.l * k - 1, 2 * q.w * k + 2, 2 * q.l * k + 2);
+      g.fillStyle = '#0f0'; g.fillRect(-q.w * k, -q.l * k, 2 * q.w * k, 2 * q.l * k); g.restore();
+    }
+    main.drawImage(tile, sx * P, sy * P);   // kept so the map can be restored if the graphics context is lost
+    renderer.state.activeTexture(gl.TEXTURE0);
+    renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(map).__webglTexture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, sx * P, sy * P, gl.RGBA, gl.UNSIGNED_BYTE, tile);
+    painted[slot] = sig;
+    if (late()) yield;
+  }
 }

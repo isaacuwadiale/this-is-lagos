@@ -1,5 +1,5 @@
 import { onRoad } from './expansion-data.js';
-import { paintLamps, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
+import { paintLamps, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA, LAMP_TILE } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -3857,7 +3857,7 @@ function darkness(ms = LT.nowMs()) {
 const NIGHT_BLACK = new THREE.Color(0x010103);
 let skyLight = null;
 // One bulb, one spot: light comes only from bulbs that are drawn (street heads, door bulbs, wall bulbs).
-let bulbs = null, lampAt = 0, lampJob = null, lampKey = '', lampBuiltAt = 0, lampCarsAt = 0, lampEnd = 0, lampSpare = null;
+let bulbs = null, lampAt = 0, lampJob = null, lampKey = '', lampCarsAt = 0, lampEnd = 0, lampSpare = null;
 const lampLate = () => performance.now() > lampEnd;   // this frame's share of lamp work is used up
 const LAMP_REACH = LAMP_AREA / 2 + 40, BULB_MAX = IS_MOBILE ? 7000 : 12000;   // lights reach everything streamed in that can be seen
 const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
@@ -3881,12 +3881,12 @@ function updateNightSpots(n) {
     forEachSolidCar(px, pz, 400, activeVehicle, v => lampObject(v.root));
     if (activeVehicle) lampObject(activeVehicle.root);
   }
-  if (lampJob || now - lampAt < 1500) return;
+  if (lampJob || now - lampAt < 400) return;
   lampAt = now;
-  // rebuild only when the city around the player changed (and every 12 s as a safety net)
-  const key = [Math.round(px / 140), Math.round(pz / 140), lastPcx, lastPcz, loadedChunks.size, taskQueue.length > 0, dealerShops.length, parkSpots.length, n > 0].join();
-  if (key === lampKey && now - lampBuiltAt < 12000) return;
-  lampKey = key; lampBuiltAt = now;
+  // rebuild only when the city around the player changed: standing still does no light work
+  const key = [Math.round(px / LAMP_TILE), Math.round(pz / LAMP_TILE), lastPcx, lastPcz, loadedChunks.size, taskQueue.length > 0, dealerShops.length, parkSpots.length, n > 0].join();
+  if (key === lampKey) return;
+  lampKey = key;
   lampJob = lampStages();   // run by stepLamps(), a couple of milliseconds per frame
 }
 function* lampStages() {
@@ -3965,7 +3965,7 @@ function* lampStages() {
   bulbs.forEach((b, i) => { b.instanceMatrix.array.set(next[i].subarray(0, count * 16)); b.count = count; b.instanceMatrix.needsUpdate = true; });
   yield;
   for (const s of parkSpots) spots.push(s);
-  if (darkness() > 0) yield* paintLamps(spots, px, pz, lampLate);   // by day the light map is not used
+  if (darkness() > 0) yield* paintLamps(spots, px, pz, lampLate, renderer);   // by day the light map is not used
 }
 function stepLamps() {
   if (lampJob) {
@@ -3977,7 +3977,7 @@ function stepLamps() {
 // Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
 const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
 const PARK_RANGE = LOAD_RADIUS - 10;   // as far out as ground is loaded, where the fog hides new poles
-let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0;
+let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0, parkKey = '', parkNew = false;
 // number = height of green ground, null = not green, undefined = no ground there (yet)
 let parkGround = [];
 function listGround() {
@@ -4079,7 +4079,12 @@ function refreshParkLamps(px, pz) {
 }
 function stepParkLamps() {   // every frame: a few milliseconds of ground checks at most
   const now = performance.now();
-  if (now - parkAt > 500) { parkAt = now; refreshParkLamps(player.position.x, player.position.z); }
+  if (park) park[2].material.color.setHex(0xffe2a0).multiplyScalar(0.35 + 0.65 * darkness());
+  if (now - parkAt > 400) {   // only when blocks changed, the player moved, or new lamp places were found
+    parkAt = now;
+    const px = player.position.x, pz = player.position.z, key = [loadedChunks.size, taskQueue.length > 0, lastPcx, lastPcz, Math.round(px / PARK_GAP), Math.round(pz / PARK_GAP)].join();
+    if (key !== parkKey || parkNew) { parkKey = key; parkNew = false; refreshParkLamps(px, pz); }
+  }
   const budget = now < 20000 ? 6 : 2;   // a bit more while the city is first loading
   do {
     if (!parkTest) {
@@ -4088,7 +4093,7 @@ function stepParkLamps() {   // every frame: a few milliseconds of ground checks
       if (parkSeen.has(c.i + ',' + c.j)) continue;
       parkTest = parkTester(c.i, c.j);
     }
-    if (parkTest.next().done) parkTest = null;
+    if (parkTest.next().done) { parkTest = null; parkNew = true; }
   } while (performance.now() - now < budget);
 }
 function setDay() {
