@@ -16,6 +16,14 @@ export function createTaxiSystem(ctx) {
   let rows = [], byTaxi = new Map(), mine = null, setupMissing = false, pollBusy = false, pollAt = 0, coarseAt = 0, warm = 0;
   let near = [], leaving = false, frames = 0, lastYaw = null, doneSince = 0, busy = false;
   const trips = new Map(), pool = [];
+  let cam = null;
+  const view = new THREE.Frustum(), viewM = new THREE.Matrix4(), ball = new THREE.Sphere();
+  const canSee = (x, y, z) => {   // could this spot be on the player's screen? When unsure, the answer is yes
+    if (!cam) return true;
+    view.setFromProjectionMatrix(viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    ball.center.set(x, y + 4, z); ball.radius = 20;
+    return view.intersectsSphere(ball);
+  };
 
   // ---------------------------------------------------------------- engine (built when first needed)
   function engine() {
@@ -137,6 +145,7 @@ export function createTaxiSystem(ctx) {
     const P = signParts || (signParts = makeSignParts()), sign = new THREE.Group();
     const base = new THREE.Mesh(P.base, P.dark); base.position.y = 0.03;
     const body = new THREE.Mesh(P.body, [P.yellow, P.side]); body.position.y = 0.075;
+    body.onBeforeRender = (renderer, sc, camera) => { if (camera.isPerspectiveCamera) cam = camera; };
     sign.add(base, body);
     for (const sg of [1, -1]) {   // TAXI on the front and on the back
       const m = new THREE.Mesh(P.label, P.text); m.position.set(0, 0.17, sg * 0.085); m.rotation.y = sg > 0 ? 0 : Math.PI; sign.add(m);
@@ -257,7 +266,7 @@ export function createTaxiSystem(ctx) {
     const done = !L.loop && (a.kind === 'patrol' || a.trip.path === L.base) && (L.stopHere || path.len - L.s < 4 || (path.len - L.s < 30 && L.v < 0.5));
     return { x: q.x, z: q.z, yaw: q.yaw, s: L.s, v: L.v, bus: p.bus, half: p.half, path, kind: a.kind, a, done, live: L };
   }
-  function goTo(L, trip, loop) { Object.assign(L, { trip, loop, s: 0, change: straight(), hold: null, going: null, back: null, wait: 0, guard: 0, box: null, stopHere: false }); }
+  function goTo(L, trip, loop) { Object.assign(L, { trip, loop, s: 0, change: straight(), hold: null, going: null, back: null, wait: 0, guard: 0, box: null, stopHere: false, best: 0, stuck: 0, stage: 0, blocked: false }); }
   const latNow = L => offsetAt(L.change, L.s);
   // bring the taxi up to date with its booking: a new job starts from where the car really is, never with a jump
   function sync(id, t) {
@@ -308,6 +317,7 @@ export function createTaxiSystem(ctx) {
     if (dt <= 0) return L;
     const vmax = L.loop ? V_PATROL : V_BOOKED, end = L.loop ? Infinity : path.len - L.s, seen = list.length > 0;
     const before = pose(path, L.change, L.s), s0 = L.s;
+    let redLight = false;
 
     if (L.back != null) {   // reversing: slowly, along its own track, and only if nothing is behind
       const room = clear(path, L.change, L.s, list, 16, -1).gap;
@@ -339,7 +349,7 @@ export function createTaxiSystem(ctx) {
           }
           const cannotStop = L.v * L.v / (2 * HARD_BRAKE) > d + 3;
           if ((go && d <= 1.5) || (!go && cannotStop)) L.going = hold;
-          if (!go && L.going !== hold) { const bd = BRAKE * dt; lim = Math.min(lim, Math.max(0, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd)); atLight = d < 90; }
+          if (!go && L.going !== hold) { const bd = BRAKE * dt; lim = Math.min(lim, Math.max(0, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd)); atLight = d < 90; redLight = atLight; }
         }
       }
       // what is in the way, and which lane to use
@@ -388,16 +398,46 @@ export function createTaxiSystem(ctx) {
         }
       } else if (L.back == null && L.v > 3) L.guard = L.tries = 0;
     }
+    if (mine && mine.completed_at == null && mine.taxi === id && seen) unstick(id, L, dt, list, redLight && L.v < 1);
+    else L.blocked = false;
     if (L.loop && L.s >= path.len - 0.5) { L.s = 0; L.change = straight(); L.hold = L.going = null; }
     else if (!L.loop && L.then && path.len - L.s < 0.5) { const loop = L.then; goTo(L, { path: loop }, true); L.then = null; }
     const at = pose(L.trip.path, L.change, L.s);
     L.y = ctx.heightAt ? ctx.heightAt(at.x, at.z, L.y) : ctx.deckY(at.x, at.z, at.yaw);
     return L;
   }
-  function planBack(L) {   // the road is blocked with no way round: back up to the last junction
+  // ---- stuck timer (the booked taxi only): 10 s without getting further, red lights not counted
+  const STUCK_S = 10;
+  function unstick(id, L, dt, list, atLight) {
+    const path = L.trip.path;
+    if (L.best == null || L.s > L.best + 8) { L.best = L.s; L.stuck = 0; L.stage = 0; L.blocked = false; return; }
+    if (L.stopHere || (!L.loop && path.len - L.s < 30)) { L.stuck = 0; L.blocked = false; return; }   // arrived
+    if (atLight || L.back != null) return;
+    L.stuck += dt;
+    if (L.stuck < STUCK_S) return;
+    L.stuck = 0; L.stage++;
+    const behind = clear(path, L.change, L.s, list, 24, -1).gap;
+    if (L.stage === 1) {   // a free lane beside, or back up a little to make room
+      const lane = L.change.to, o = [0, 12, -12].find(q => q !== lane && Math.abs(q - lane) === 12 && laneAlong(path, q, L.s, L.s + 70) && laneFree(path, q, L.s, list, 50));
+      if (o != null) L.change = { from: lane, to: o, s0: L.s + 3, len: 36 };
+      else if (behind > 10) { L.reroute = null; L.back = Math.max(0, L.s - Math.min(16, behind - 4)); }
+    } else if (L.stage === 2 && behind > 10) planBack(L, 800);   // go back to the last junction and take another road
+    if (L.stage < 3) return;
+    // still stuck: pass the blockage, but only if the player can see neither where the car is nor where it will appear
+    const here = pose(path, L.change, L.s), mineNow = riding && mine && mine.taxi === id;
+    if (!mineNow && !canSee(here.x, L.y, here.z)) {
+      for (let s = L.s + 30; s <= Math.min(path.len, L.s + 300); s += 10) {
+        const q = pose(path, L.change, s);
+        if (canSee(q.x, L.y, q.z) || hits(body(q.x, q.z, q.yaw), list) || clear(path, L.change, s, list, 12).gap < 12) continue;
+        L.s = s; L.v = 0; L.best = s; L.stage = 0; L.blocked = false; L.back = L.reroute = L.going = null; return;
+      }
+    }
+    L.blocked = true;
+  }
+  function planBack(L, far = 260) {   // the road is blocked with no way round: back up to the last junction
     const M = L.trip.path.marks, e = engine();
     let i = 0; while (i < M.length - 1 && L.s > M[i].s1) i++;
-    if (i < 1 || L.s - M[i - 1].s1 > 260) return;
+    if (i < 1 || L.s - M[i - 1].s1 > far) return;
     const prev = M[i - 1], here = e.arcBetween(M[i].u, M[i].v), back = e.arcBetween(M[i].v, M[i].u);
     L.back = Math.max(0, prev.s1 - 6);
     L.reroute = { from: { arc: e.arcBetween(prev.u, prev.v), along: Math.max(1, prev.q1 - 6) }, avoid: new Set([here, back]) };
@@ -571,7 +611,8 @@ export function createTaxiSystem(ctx) {
   async function leave() {
     if (!riding || !mine) return false;
     const p = myPose(), slot = slotOf(mine.taxi);
-    if (!p || p.kind !== 'ride' || status().state !== 'completing') { ctx.toast('You can get out when the taxi reaches your destination.'); return true; }
+    const st = status();
+    if (!p || p.kind !== 'ride' || (st.state !== 'completing' && !st.blocked)) { ctx.toast('You can get out when the taxi reaches your destination.'); return true; }
     const spots = slot ? [side(slot, ctx.HALF_W + 3), side(slot, ctx.HALF_W + 6), side(slot, -(ctx.HALF_W + 3)), side(slot, ctx.HALF_W + 3, -8)] : [[p.x, p.z]];
     leaving = true;
     const res = await finish();
@@ -580,7 +621,7 @@ export function createTaxiSystem(ctx) {
     if (riding) finishRiding(null);
     const spot = spots.find(q => ctx.walkable(q[0], q[1])) || spots[0];
     player.position.set(spot[0], ctx.deckY(spot[0], spot[1], 0), spot[1]); player.visible = true;
-    ctx.toast('You have arrived. Thank you for riding LagTaxi.');
+    ctx.toast(st.state === 'completing' ? 'You have arrived. Thank you for riding LagTaxi.' : 'You left the blocked taxi.');
     return true;
   }
   function interact() {   // the E key; false = nothing to do with a taxi
@@ -608,7 +649,7 @@ export function createTaxiSystem(ctx) {
   function status() {
     if (!mine) return { state: 'none', setupMissing };
     const p = myPose(), slot = slotOf(mine.taxi), left = timeLeft(p);
-    const base = { taxi: code(mine.taxi), dest: mine.dest_label || 'your destination', eta: left, pose: p };
+    const base = { taxi: code(mine.taxi), dest: mine.dest_label || 'your destination', eta: left, pose: p, blocked: !!lives.get(mine.taxi)?.blocked };
     if (riding) return { ...base, state: p.kind === 'ride' && p.done ? 'completing' : 'occupied' };
     if (boarding) return { ...base, state: 'boarding' };
     return { ...base, state: arrived(p, slot) || (p?.done) ? 'arrived' : 'dispatched' };
@@ -619,8 +660,8 @@ export function createTaxiSystem(ctx) {
     if (!show) return;
     const btn = ui.querySelector('button'), t = mmss(st.eta);
     ui.querySelector('b').textContent = st.taxi;
-    ui.querySelector('small').textContent = st.state === 'dispatched' ? `arrives in ${t}` : st.state === 'arrived' ? 'is here' : st.state === 'boarding' ? 'boarding…' : st.state === 'occupied' ? `destination in ${t}` : 'you have arrived';
-    const action = !riding && canBoard() ? 'E · ENTER' : riding && st.state === 'completing' ? 'E · EXIT' : '';
+    ui.querySelector('small').textContent = st.blocked && st.state === 'dispatched' ? 'road blocked: you can cancel on your phone for a refund' : st.blocked && st.state === 'occupied' ? 'road blocked: you can get out' : st.state === 'dispatched' ? `arrives in ${t}` : st.state === 'arrived' ? 'is here' : st.state === 'boarding' ? 'boarding…' : st.state === 'occupied' ? `destination in ${t}` : 'you have arrived';
+    const action = !riding && canBoard() ? 'E · ENTER' : riding && (st.state === 'completing' || st.blocked) ? 'E · EXIT' : '';
     btn.textContent = action; btn.style.display = action ? '' : 'none';
   }
 
