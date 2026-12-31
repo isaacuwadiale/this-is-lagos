@@ -4,11 +4,28 @@ import * as THREE from 'three';
 // The map covers the whole visible streamed area (game.js LOAD_RADIUS) at the same 1.28 pixels per unit as before.
 const MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
 export const LAMP_AREA = MOBILE ? 1125 : 1600;
-const SIZE = MOBILE ? 1024 : 1536, AREA = LAMP_AREA, cv = document.createElement('canvas');
-cv.width = cv.height = SIZE;
-const g = cv.getContext('2d'), map = new THREE.CanvasTexture(cv);
-map.flipY = false; map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
-const U = { uLampMap: { value: map }, uLampBox: { value: new THREE.Vector3(0, 0, AREA) }, uLampNight: { value: 0 } };
+const SIZE = MOBILE ? 1024 : 1536, AREA = LAMP_AREA, ROWS = 64;   // ROWS = how much of the map goes to the graphics card per frame
+// Two textures: the hidden one is filled a strip per frame, then swapped in, so no frame pays for a whole-map upload.
+const blank = new Uint8Array(SIZE * SIZE * 4);
+const makeMap = () => {
+  const t = new THREE.DataTexture(blank, SIZE, SIZE);
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+};
+let shown = makeMap(), hidden = makeMap(), renderer = null;
+export function initLampMap(r) {
+  renderer = r; r.initTexture(shown); r.initTexture(hidden);
+  r.domElement.addEventListener('webglcontextrestored', () => { last = ''; });   // paint again after a graphics reset
+}
+function uploadStrip(ctx, y) {
+  const gl = renderer.getContext(), h = Math.min(ROWS, SIZE - y), px = ctx.getImageData(0, y, SIZE, h).data;
+  renderer.state.activeTexture(gl.TEXTURE0);
+  renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(hidden).__webglTexture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, SIZE, h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(px.buffer));
+  renderer.state.unbindTexture();
+}
+const U = { uLampMap: { value: shown }, uLampBox: { value: new THREE.Vector3(0, 0, AREA) }, uLampNight: { value: 0 } };
 export function lampUniforms(sh) {   // hand the same live objects to each shader
   sh.uniforms.uLampMap = U.uLampMap; sh.uniforms.uLampBox = U.uLampBox; sh.uniforms.uLampNight = U.uLampNight;
 }
@@ -51,9 +68,9 @@ const own = m => {
 };
 export const lampObject = root => root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); });
 export const lampPaint = m => { if (!m.defines || !('LAMP_BASIC' in m.defines)) { m.defines = { ...m.defines, LAMP_BASIC: '' }; m.needsUpdate = true; } };   // unlit road paint
-// Two canvases: the next map is painted a little at a time on the hidden one, then swapped in, so no frame pays for the whole city.
-let back = document.createElement('canvas'), front = cv, last = '';
-back.width = back.height = SIZE;
+const paint = document.createElement('canvas'); paint.width = paint.height = SIZE;
+const pg = paint.getContext('2d', { willReadFrequently: true });   // drawn in ordinary memory, so reading a strip is cheap
+let last = '';
 // each soft glow is drawn once and then stamped, which is far cheaper than a new gradient for every lamp
 const sprite = stops => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -70,7 +87,7 @@ export function* paintLamps(spots, px, pz, late) {
   for (const q of spots) sum += Math.round(q.x * 7 + q.z * 13);
   const sig = x0 + ',' + z0 + ',' + spots.length + ',' + sum;
   if (sig === last) return;
-  const g = back.getContext('2d');
+  const g = pg;
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, SIZE, SIZE);
   g.globalCompositeOperation = 'lighten';
   let done = 0;
@@ -87,8 +104,9 @@ export function* paintLamps(spots, px, pz, late) {
     g.fillStyle = 'rgb(0,110,0)'; g.fillRect(-q.w * k - 1, -q.l * k - 1, 2 * q.w * k + 2, 2 * q.l * k + 2);
     g.fillStyle = '#0f0'; g.fillRect(-q.w * k, -q.l * k, 2 * q.w * k, 2 * q.l * k); g.restore();
   }
-  yield;   // the upload gets a frame of its own
+  if (!renderer) return;
+  for (let y = 0; y < SIZE; y += ROWS) { yield 'frame'; uploadStrip(g, y); }   // one strip per frame
   last = sig;
-  [front, back] = [back, front]; map.image = front;
-  U.uLampBox.value.set(x0, z0, AREA); map.needsUpdate = true;
+  [shown, hidden] = [hidden, shown]; U.uLampMap.value = shown;
+  U.uLampBox.value.set(x0, z0, AREA);
 }

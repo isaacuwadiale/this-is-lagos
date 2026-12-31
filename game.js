@@ -1,5 +1,5 @@
 import { onRoad } from './expansion-data.js';
-import { paintLamps, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
+import { paintLamps, initLampMap, setNight as setLampNight, lampPaint, lampObject, LAMP_AREA } from './night-lamps.js';   // first: patches the shaders before anything compiles
 // THIS IS LAGOS v0.89-CLEAR-DOORWAYS (v0.88-GARAGE-SHOWROOM) (v0.87-GRAND-GARAGE) (v0.86-ROAD-NETWORK base): 20% T-junctions, dead ends, closed roads -> bush & green fields, random street objects, graph navigation. Avenues only, big modern high-rise towers, streamed + instanced chunks
 // Target: < 400 MB on phones. Add ?debug to the URL to log draw calls / GPU memory.
 import * as THREE from 'three';
@@ -60,6 +60,7 @@ renderer.setPixelRatio(MAX_DPR * renderScale);
 renderer.setSize(innerWidth, innerHeight);
 renderer.localClippingEnabled = true;   // the car body is clipped open around the cabin so the interior shows in driver view
 renderer.shadowMap.enabled = false;
+initLampMap(renderer);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 mount.appendChild(renderer.domElement);
@@ -3970,7 +3971,7 @@ function* lampStages() {
 function stepLamps() {
   if (lampJob) {
     lampEnd = performance.now() + (IS_MOBILE ? 1.5 : 2.5);
-    do if (lampJob.next().done) { lampJob = null; break; } while (!lampLate());
+    do { const r = lampJob.next(); if (r.done) { lampJob = null; break; } if (r.value === 'frame') break; } while (!lampLate());
   }
   stepParkLamps();
 }
