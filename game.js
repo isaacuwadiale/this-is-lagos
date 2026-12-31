@@ -3977,7 +3977,7 @@ function stepLamps() {
 }
 // Four-bulb park lamps on green ground beside roads. Each place is tested once (is the ground there green?) and remembered.
 const parkSeen = new Map(), PARK_GAP = 80, parkRay = new THREE.Raycaster();
-const PARK_RANGE = LOAD_RADIUS - 10;   // as far out as ground is loaded, where the fog hides new poles
+const PARK_RANGE = LOAD_RADIUS * 0.6;   // as far out as ground is loaded, where the fog hides new poles
 let park = null, parkSpots = [], parkQueue = [], parkTest = null, parkAt = 0;
 // number = height of green ground, null = not green, undefined = no ground there (yet)
 function greenAt(x, z) {
@@ -5590,9 +5590,32 @@ let uiUpdateElapsed = 1, fpsSampleTime = 0, fpsFrames = 0, slowSamples = 0, fast
 const clock = new THREE.Clock();
 const applyResolution = () => { renderer.setPixelRatio(MAX_DPR * renderScale); updatePixelK(camera, renderer); };   // also resizes the buffer
 
+// ---- skip recorder: open the game with ?skip at the end of the address to see what each long frame was spent on
+const SKIP = /[?&]skip/.test(location.search), spent = {}, skipLog = [];
+let skipEl = null, skipPrev = 0, skipSeen = [0, 0, 0];
+function timed(name, fn) {
+  if (!SKIP) return fn();
+  const t = performance.now(); fn(); spent[name] = (spent[name] || 0) + performance.now() - t;
+}
+function reportSkip() {
+  if (!SKIP) return;
+  const now = performance.now(), gap = now - skipPrev, i = renderer.info;
+  const seen = [i.programs?.length || 0, i.memory.geometries, i.memory.textures];
+  if (skipPrev && gap > 70) {
+    const parts = Object.entries(spent).filter(e => e[1] > 4).sort((a, b) => b[1] - a[1]).map(e => `${e[0]} ${e[1].toFixed(0)}`);
+    skipLog.unshift(`${(now / 1000).toFixed(1)}s  gap ${gap.toFixed(0)}ms | ${parts.join(', ') || 'outside the game loop'} | new shaders ${seen[0] - skipSeen[0]}, shapes ${seen[1] - skipSeen[1]}, pictures ${seen[2] - skipSeen[2]}`);
+    skipLog.length = Math.min(skipLog.length, 8);
+    if (!skipEl) { skipEl = document.body.appendChild(document.createElement('div')); skipEl.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:13000;background:rgba(0,0,0,.8);color:#ff9;font:11px/1.4 monospace;padding:6px 8px;pointer-events:none;white-space:pre-wrap;max-width:96vw'; }
+    skipEl.textContent = skipLog.join('\n');
+  }
+  skipPrev = now; skipSeen = seen;
+  for (const k in spent) delete spent[k];
+}
+
 function animate() {
   requestAnimationFrame(animate);
-  stepLamps();
+  reportSkip();
+  timed('lamps', stepLamps);
   if (document.hidden) return;
   tilFrameT = LT.nowSec();   // one shared instant per frame: buses, riders and the camera all use it
   const rawDt = clock.getDelta(), frameDt = Math.min(rawDt, 0.25), uiDt = Math.min(rawDt, 0.1);
@@ -5608,7 +5631,7 @@ function animate() {
   }
 
   worldMinutes = LT.lagosMinutesOfDay();   // game time = real Lagos time (no fast-forward)
-  EXP.update(uiDt, player.position.x, player.position.z);   // rivers, signals, trams
+  timed('signals/trams', () => EXP.update(uiDt, player.position.x, player.position.z));   // rivers, signals, trams
   uiUpdateElapsed += uiDt;
   if (nav.active) updateNav(uiDt);
   if (cityMapOpen) updateCityMap(uiDt);
@@ -5624,14 +5647,14 @@ function animate() {
     updateDealerWindow();
     updateVehicleActionButton();
     updateBusUi();
-    setDay();
+    timed('day/night', setDay);
   }
 
   const forward = (keys.w || keys.arrowup || touchDirs.up ? 1 : 0) - (keys.s || keys.arrowdown || touchDirs.down ? 1 : 0);
   const side = Math.max(-1, Math.min(1, (keys.d || keys.arrowright || touchDirs.right ? 1 : 0) - (keys.a || keys.arrowleft || touchDirs.left ? 1 : 0) + (touchDirs.steer || 0)));   // touchDirs.steer = analog steering slider (-1 left .. +1 right)
   const moving = !!(forward || side), running = moving && !!(keys.shift || touchDirs.run);
   netAnim = moving ? (running ? 2 : 1) : 0;
-  mp?.update(frameDt);   // other players and their cars: interpolate, animate, update their collision circles
+  timed('players', () => mp?.update(frameDt));   // other players and their cars: interpolate, animate, update their collision circles
 
   if (avatarMixer && !activeVehicle) {
     const names = Object.keys(avatarActions);
@@ -5781,14 +5804,14 @@ function animate() {
     rainGeo.attributes.position.needsUpdate = true;
   }
 
-  updateStreamedChunks();
-  pumpChunks(IS_MOBILE ? 3 : 6, 1);
-  busSystem.update();
-  taxiSys?.update(frameDt);   // taxis drive, the passenger rides with his taxi
+  timed('load city', updateStreamedChunks);
+  timed('build city', () => pumpChunks(IS_MOBILE ? 3 : 6, 1));
+  timed('buses', () => busSystem.update());
+  timed('taxis', () => taxiSys?.update(frameDt));   // taxis drive, the passenger rides with his taxi
   updateTrafficLights();
   updateCamera();
   if (EXP.heightAt) { forEachSolidCar(player.position.x, player.position.z, 300, activeVehicle, tiltCar); if (activeVehicle) tiltCar(activeVehicle); }
-  if (!contextLost) renderer.render(scene, camera);
+  if (!contextLost) timed('drawing', () => renderer.render(scene, camera));
 }
 
 // ============================================================================

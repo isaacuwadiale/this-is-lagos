@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 // The map covers the whole visible streamed area (game.js LOAD_RADIUS) at the same 1.28 pixels per unit as before.
 const MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || innerWidth < 768 || /[?&]low/.test(location.search);
-export const LAMP_AREA = MOBILE ? 1125 : 1600;
-const SIZE = MOBILE ? 1024 : 1536, AREA = LAMP_AREA, ROWS = 64;   // ROWS = how much of the map goes to the graphics card per frame
+export const LAMP_AREA = MOBILE ? 960 : 1280;   // lit square around the player: about 60 % of the streamed city, plus room to drive
+const SIZE = MOBILE ? 768 : 1024, AREA = LAMP_AREA, ROWS = 64;   // ROWS = how much of the map goes to the graphics card per frame
 // Two textures: the hidden one is filled a strip per frame, then swapped in, so no frame pays for a whole-map upload.
 const blank = new Uint8Array(SIZE * SIZE * 4);
 const makeMap = () => {
