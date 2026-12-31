@@ -151,7 +151,8 @@ export function createTaxiSystem(ctx) {
       const m = new THREE.Mesh(P.label, P.text); m.position.set(0, 0.17, sg * 0.085); m.rotation.y = sg > 0 ? 0 : Math.PI; sign.add(m);
     }
     const glow = new THREE.Sprite(P.halo); glow.position.y = 0.17; glow.scale.set(0.95, 0.55, 1); sign.add(glow);
-    sign.position.set(0, 1.65, -0.05);   // front of the roof, in the middle
+    sign.scale.setScalar(0.65);   // 35% smaller than first made
+    sign.position.set(0, 1.66, -0.05);   // front of the roof, in the middle
     return sign;
   }
   function makeCar() {
@@ -229,12 +230,13 @@ export function createTaxiSystem(ctx) {
   function laneOk(p, o) {   // is there a lane `o` units beside the normal one, here? (never the tram strip, median or walkway)
     if (o === 0) return true;
     if (p.half < 24) return false;
-    const x = p.half - 18 + o;
+    const x = p.half - 18 + (p.pulled || 0) + o;
     return x + 6 <= p.half + 0.5 && x - 6 >= (ctx.innerAt?.(p.x, p.z) || 0) - 0.5;
   }
   const laneAlong = (path, o, from, to) => { for (let q = from; q <= to + 7; q += 8) if (!laneOk(engine().pointAt(path, Math.min(path.len, q)), o)) return false; return true; };
   function place(path, change, q) {   // a point of the route, `q` units along it, including the lane the taxi is in there
-    const e = engine(), inside = Math.max(0, Math.min(path.len, q)), p = e.pointAt(path, inside), over = q - inside, lat = offsetAt(change, q);
+    const e = engine(), inside = Math.max(0, Math.min(path.len, q)), p = e.pointAt(path, inside), over = q - inside;
+    const lat = Math.min(offsetAt(change, q), p.half >= 24 ? 12 - (p.pulled || 0) : 0);   // never past the bus lane, so never off the road
     return { x: p.x + Math.sin(p.yaw) * over - Math.cos(p.yaw) * lat, z: p.z + Math.cos(p.yaw) * over + Math.sin(p.yaw) * lat };
   }
   function pose(path, change, s) {
@@ -375,7 +377,7 @@ export function createTaxiSystem(ctx) {
           if (!L.still || Math.hypot(what.x - L.still[0], what.z - L.still[1]) > 2) { L.still = [what.x, what.z]; L.wait = 0; }
           L.wait += dt;
           if (L.wait > 1.5) {
-            if (end < 90 && !L.loop) L.stopHere = true;                          // nearly there: stop here and let the passenger walk over
+            if (end < 90 && !L.loop && (engine().pointAt(path, L.s).pulled || 0) > 11) L.stopHere = true;                          // nearly there: stop here and let the passenger walk over
             else if (ahead.gap < 22 && [12, -12].some(o => laneAlong(path, L.change.to + o, L.s - 20, L.s + 70) && Math.abs(L.change.to + o) <= 12 && laneFree(path, L.change.to + o, L.s - 20, list, 70))) { L.back = Math.max(0, L.s - (30 - ahead.gap)); L.reroute = null; }
             else if (L.wait > 4) { planBack(L); L.wait = 1.5; }
           }

@@ -192,14 +192,14 @@ export function createTaxiEngine(g, env) {
       const extra = [];
       for (let s = from; s < to; s += 4) extra.push(s);
       extra.push(to);
-      for (const s of extra) { const k = P.findIndex(p => p.s >= s); if (k > 0 && P[k].s - s > 0.5) { const a = P[k - 1], b = P[k], f = (s - a.s) / (b.s - a.s); P.splice(k, 0, { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, s, bus: 0, half: a.half }); } }
+      for (const s of extra) { const k = P.findIndex(p => p.s >= s); if (k > 0 && P[k].s - s > 0.5) { const a = P[k - 1], b = P[k], f = (s - a.s) / (b.s - a.s); P.splice(k, 0, { pulled: (a.pulled || 0) + ((b.pulled || 0) - (a.pulled || 0)) * f, x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, s, bus: 0, half: a.half }); } }
       // sideways = to the right of the way the line is heading AT THAT POINT, so it stays right even where it goes round a corner
       const dirs = P.map((p, k) => { const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], n = Math.hypot(b.x - a.x, b.z - a.z) || 1; return [(b.x - a.x) / n, (b.z - a.z) / n]; });
-      P.forEach((p, k) => { const w = delta(p.s); if (w <= 0) return; const d = (seg_.bus - seg_.drive) * w; p.x += -dirs[k][1] * d; p.z += dirs[k][0] * d; if (w > 0.5) p.bus = 1; });
+      P.forEach((p, k) => { const w = delta(p.s); if (w <= 0) return; const d = (seg_.bus - seg_.drive) * w; p.x += -dirs[k][1] * d; p.z += dirs[k][0] * d; p.pulled = (p.pulled || 0) + d; if (w > 0.5) p.bus = 1; });
     };
     if (opt.pullIn) {
       const to = total - 6, from = Math.max(0, to - 110, Math.min(to - 16, marks[marks.length - 1].s0));
-      shift(from, total, s => { const k = clamp((s - from) / (to - from || 1), 0, 1); return k * k * (3 - 2 * k); }, last);
+      shift(from, total, s => { const k = clamp((s - from) / (Math.min(50, to - from) || 1), 0, 1); return k * k * (3 - 2 * k); }, last);
       signals.push({ s0: from - 45, s1: total, side: 'R' });
     }
     if (opt.pullOut) {
@@ -216,6 +216,7 @@ export function createTaxiEngine(g, env) {
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P[m].s <= s) lo = m; else hi = m; }
     const a = P[lo], b = P[hi], f = b.s > a.s ? (s - a.s) / (b.s - a.s) : 0, o = out_ || {};
     o.x = a.x + (b.x - a.x) * f; o.z = a.z + (b.z - a.z) * f;
+    o.pulled = (a.pulled || 0) + ((b.pulled || 0) - (a.pulled || 0)) * f;
     o.yaw = Math.atan2(b.x - a.x, b.z - a.z); o.bus = f < 0.5 ? a.bus : b.bus; o.half = a.half; o.seg = lo;
     return o;
   }
@@ -335,7 +336,7 @@ export function createTaxiEngine(g, env) {
     const n = path.P[1] || q, len_ = Math.hypot(n.x - q.x, n.z - q.z) || 1;
     if (((q.x - p.x) * (n.x - q.x) + (q.z - p.z) * (n.z - q.z)) / len_ < 0.8 * d) return;   // never a piece that goes backwards or sideways
     for (const a of path.P) a.s += d;
-    path.P.unshift({ x: p.x, z: p.z, s: 0, bus: q.bus, half: q.half });
+    path.P.unshift({ x: p.x, z: p.z, s: 0, bus: q.bus, half: q.half, pulled: q.pulled });
     for (const h of path.holds) h.s += d;
     for (const t of path.turns) { t.s0 += d; t.s1 += d; }
     for (const g_ of path.signals) { g_.s0 += d; g_.s1 += d; }
