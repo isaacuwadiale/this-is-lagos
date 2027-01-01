@@ -13,7 +13,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt, thinLine } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb, obbMtv } from './collision.js';
-import { overstayed, newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
+import { distToStop, overstayed, newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
@@ -775,7 +775,7 @@ export function createBusSystem(ctx) {
     if (d.ns < 0) { let best = Infinity; route.stops.forEach((q, i) => { const a = fwd(q.rel - d.s, L); if (a > 0.5 && a < best) { best = a; d.ns = i; } }); if (d.ns < 0) d.ns = 0; }
     // where to stand for the next shelter. A shelter past the stop line (it could not be moved): the bus stops with its HEAD at the stop line
     const q = route.stops[d.ns], past = route.holds.find(h => { const a = signed(q.rel - h.rel, L); return a > -0.5 && a < 30; });
-    const toStop = signed((past ? past.rel : q.rel) - d.s, L);                 // past.rel: head at the stop line
+    const toStop = distToStop(d, past ? past.rel : q.rel, L, route.stops.length);                 // past.rel: head at the stop line
     // the light: read live. Far enough away to brake -> look every frame; too close to stop -> finish crossing on the last answer
     let light = Infinity, redAhead = false, greenHere = false;
     for (let i = 0; i < route.holds.length; i++) {
@@ -856,13 +856,14 @@ export function createBusSystem(ctx) {
         move = 0; d.gap = 0; d.hitT = t + 0.3; d.hitBox = hit.key ? hit : null;
       } else if (mine2 && mine2.box) { mine2.box.x = will.x; mine2.box.z = will.z; mine2.box.yaw = will.yaw; }
     }
+    if (d.since !== undefined) d.since += move;
     if (d.gap < 99) d.gap -= move;
-    if (d.wait5 <= 0 && toStop - move <= 0.3) { pointAt(route, q.rel, tmpN); d.atX = tmpN.x; d.atZ = tmpN.z; d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; }
+    if (d.wait5 <= 0 && toStop - move <= 0.3) { pointAt(route, q.rel, tmpN); d.atX = tmpN.x; d.atZ = tmpN.z; d.wait5 = DWELL; d.since = 0; d.ns = (d.ns + 1) % route.stops.length; }
     // queued behind a standing bus at its own shelter (within a bus length): let passengers on here, so the 5 s are not one after another
     // any number in a row: the one ahead is already serving this same shelter, so the next one does too (up to 200 units back)
     pointAt(route, q.rel, tmpN); const sx = tmpN.x, sz = tmpN.z, a = d.ahead;
     const inLine = toStop < 2 * HL_U + 6 || (toStop < 200 && !!a && a.sx != null && Math.hypot(a.sx - sx, a.sz - sz) < 8);
-    if (d.wait5 <= 0 && d.v < 0.5 && d.behindStop && d.gap <= DRIVE.KEEP + 4 && toStop > 0.3 && inLine && light > 1 && !(d.back > 0) && !(d.pause > 0)) { d.wait5 = DWELL; d.ns = (d.ns + 1) % route.stops.length; d.atX = sx; d.atZ = sz; }
+    if (d.wait5 <= 0 && d.v < 0.5 && d.behindStop && d.gap <= DRIVE.KEEP + 4 && toStop > 0.3 && inLine && light > 1 && !(d.back > 0) && !(d.pause > 0)) { d.wait5 = DWELL; d.since = 0; d.ns = (d.ns + 1) % route.stops.length; d.atX = sx; d.atZ = sz; }
     const own = active.get(key); if (own && own.box) { own.box.sx = d.wait5 > 0 ? d.atX : null; own.box.sz = d.atZ; }   // tell the bus behind which shelter is being served
     d.red = light < 1 && d.v < 0.5; d.brk = d.v < v0 - 0.05 ? 0.35 : Math.max(0, (d.brk || 0) - dt);
     d.rate = d.v / DRIVE.CRUISE; d.delay = lag / DRIVE.CRUISE; d.state = d.latGoal ? 'around' : d.v < 0.5 ? 'brake' : 'run';

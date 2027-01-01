@@ -182,6 +182,14 @@ export function stepRemote(d, dt, vt = 0) {
   return d;
 }
 
+// ---------------------------------------------------------------- distance to the next shelter stop
+/** target = stop position on the loop, d.since = distance driven since the last stop was served, count = stops on the line.
+ *  A line with ONE stop has that same shelter as its next stop: just served, it is a whole lap ahead, not here again. */
+export function distToStop(d, target, L, count) {
+  let a = (((target - d.s) % L) + L) % L; if (a > L / 2) a -= L;
+  return count === 1 && d.since < L / 2 && a <= 0.3 ? a + L : a;
+}
+
 // ---------------------------------------------------------------- never more than MAX_SHELTER seconds at a shelter
 export const MAX_SHELTER = 300;   // 5 minutes
 /** Adds up the time a bus has stayed around one shelter (standing, creeping or reversing). true = its time is up.
