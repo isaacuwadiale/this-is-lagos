@@ -224,8 +224,8 @@ export function createPhone(ctx) {
     const W = tMap.clientWidth, H = tMap.clientHeight;
     if (W < 20 || H < 20) return;
     const me = ctx.playerXZ(), dest = trip.dest && st.state === 'none' ? [trip.dest.x, trip.dest.z] : null, car = st.state !== 'none' ? taxi.taxiXZ() : null;
-    const route = st.state === 'none' ? trip.preview?.pts : null;
-    const focus = [me, ...(dest ? [dest] : []), ...(route || []), ...(car ? [car] : [])];
+    const route = st.state === 'none' ? trip.preview?.pts : st.route;
+    const focus = [me, ...(dest ? [dest] : []), ...(st.state === 'none' ? route || [] : []), ...(car ? [car] : [])];
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (const [x, z] of focus) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
     const k = Math.min(W / Math.max(700, (x1 - x0) * 1.25), H / Math.max(500, (z1 - z0) * 1.25)), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;

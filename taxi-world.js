@@ -29,7 +29,7 @@ export function createTaxiSystem(ctx) {
   function engine() {
     if (!E) {
       const g = ctx.graph(), lightAt = makeTaxiLights({ nx: g.nx, nz: g.nz, halfAt: ctx.halfAt, ...ctx.lights });
-      E = createTaxiEngine(g, { halfAt: ctx.halfAt, lightAt });
+      E = createTaxiEngine(g, { halfAt: ctx.halfAt, lightAt, decksAt: ctx.lights?.D?.decksAt });
     }
     return E;
   }
@@ -438,7 +438,7 @@ export function createTaxiSystem(ctx) {
       for (let s = L.s + 20; s <= end; s += 8) {
         const q = pose(path, L.change, s);
         if (canSee(q.x, L.y, q.z) || hits(body(q.x, q.z, q.yaw), list) || clear(path, L.change, s, list, 12).gap < 12) continue;
-        L.s = s; L.v = 0; L.back = L.reroute = L.going = null; L.blocked = false; L.anchor = null; return;
+        L.s = s; L.y = ctx.deckY(q.x, q.z, q.yaw); L.v = 0; L.back = L.reroute = L.going = null;   // keep the height of where it now is L.blocked = false; L.anchor = null; return;
       }
     }
     // somebody is watching (or there is no free spot yet): change lane, else reverse and take another road
@@ -688,7 +688,9 @@ export function createTaxiSystem(ctx) {
     if (!mine) return { state: 'none', setupMissing };
     const p = myPose(), slot = slotOf(mine.taxi), L = lives.get(mine.taxi);
     const left = p?.done ? 0 : (L && eta(L)) ?? timeLeft(p);
-    const base = { taxi: code(mine.taxi), dest: mine.dest_label || 'your destination', eta: left, pose: p, blocked: !!L?.blocked, light: !!L?.atLight };
+    // the line still to be driven, for the phone map: read from the route the car is on, so it changes with a re-route
+    const route = L ? L.trip.path.P.filter(q => q.s >= L.s).map(q => [q.x, q.z]) : null;
+    const base = { route, taxi: code(mine.taxi), dest: mine.dest_label || 'your destination', eta: left, pose: p, blocked: !!L?.blocked, light: !!L?.atLight };
     if (riding) return { ...base, state: p.kind === 'ride' && p.done ? 'completing' : 'occupied' };
     if (boarding) return { ...base, state: 'boarding' };
     return { ...base, state: arrived(p, slot) || (p?.done) ? 'arrived' : 'dispatched' };

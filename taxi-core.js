@@ -63,7 +63,18 @@ export function createTaxiEngine(g, env) {
   const homeZone = id => Math.floor(id / TAXIS_PER_ZONE);
 
   // ------------------------------------------------------------ shortest road routes (state = the arc being driven, so turns are costed)
+  // bridges: is a road heading (dx, dz) at this junction up on a deck? null = no bridge over this junction at all
+  function onDeck(node, dx, dz) {
+    const high = (env.decksAt?.(nx[node], nz[node]) || []).filter(d => !d.sp.tram && d.y > 3);
+    return high.length ? high.some(d => Math.abs(dx * d.sp.dx + dz * d.sp.dz) > 0.9) : null;
+  }
   function turnCost(a, b) {
+    // never step off a bridge onto the road below (or up onto it): only if there is no other way at all
+    const node = arcTo[a], la = arcLen(a) || 1, lb = arcLen(b) || 1, up = onDeck(node, arcDx(a) / la, arcDz(a) / la);
+    if (up !== null) {
+      const next = onDeck(node, arcDx(b) / lb, arcDz(b) / lb);
+      if (up !== next || (up && arcTo[b] === arcFrom[a])) return 1e7;
+    }
     if (arcTo[b] === arcFrom[a]) { const roads = out[arcTo[a]].length; return roads >= 3 || roads === 1 ? UTURN_COST : Infinity; }   // never across a kerb in mid-road
     const cos = (arcDx(a) * arcDx(b) + arcDz(a) * arcDz(b)) / (arcLen(a) * arcLen(b) || 1);
     return cos < 0.9 ? TURN_COST : 0;
@@ -161,7 +172,7 @@ export function createTaxiEngine(g, env) {
         const sStop = total - (exit - stopQ), last_ = holds[holds.length - 1];
         // a junction made of several close nodes has ONE stop line, before the first of them: the taxi never waits in the middle
         const inside = last_ && sStop < last_.s + last_.span;
-        if (light && !inside && sStop > -10 && (i || stopQ >= a.s0 - 10)) holds.push({ s: Math.max(0, sStop), span: 2 * line + 12, open: t => light([a.dx, a.dz], turn, t), tram: light.tram });
+        if (light && !onDeck(node, a.dx, a.dz) && !inside && sStop > -10 && (i || stopQ >= a.s0 - 10)) holds.push({ s: Math.max(0, sStop), span: 2 * line + 12, open: t => light([a.dx, a.dz], turn, t), tram: light.tram });
         const next = Math.min(b.len, turn === 'S' ? radius : Math.min(b.half + 4, b.len * 0.45));
         const p0 = at(a, exit, a.drive), p2 = at(b, next, b.drive);
         // control point = where the two lane lines cross
