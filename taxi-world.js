@@ -225,7 +225,7 @@ export function createTaxiSystem(ctx) {
   }
 
   // ---------------------------------------------------------------- lanes: only real lanes of the same direction
-  const WHEELBASE = 2.92 * VS, REVERSE_V = 9;
+  const WHEELBASE = 2.92 * VS, REVERSE_V = 9, BACK_S = 40;   // reverse only when the obstacle has stayed this many seconds
   const offsetAt = (c, q) => { const k = Math.max(0, Math.min(1, (q - c.s0) / c.len)); return c.from + (c.to - c.from) * k * k * (3 - 2 * k); };
   function laneOk(p, o) {   // is there a lane `o` units beside the normal one, here? (never the tram strip, median or walkway)
     if (o === 0) return true;
@@ -362,28 +362,30 @@ export function createTaxiSystem(ctx) {
       if (seen) {
         const c = L.change, changing = c.from !== c.to && L.s < c.s0 + c.len;
         const look = 40 + L.v * 2.2, ahead = clear(path, c, L.s, list, look);
-        if (changing) lim = Math.min(lim, Math.max(24, Math.min(45, c.len * 0.6)));   // change lane at a calm pace
+        if (changing) lim = Math.min(lim, Math.max(24, Math.min(85, c.len * 0.8)));   // change lane without losing much speed
         else {
           const lane = c.to;
           if (lane !== 0 && !laneAlong(path, lane, L.s, L.s + 90)) {             // this lane ends ahead (narrower road or corner): move back
             if (laneFree(path, 0, L.s, list, 50)) L.change = { from: lane, to: 0, s0: L.s + 3, len: 60 };
             else lim = Math.min(lim, Math.sqrt(2 * BRAKE * 20));
-          } else if (ahead.gap < look && end > 90 && ahead.gap >= 20) {          // go round, if a real lane beside is free
-            const len = Math.max(34, Math.min(70, (ahead.gap - 2) / 0.65));
+          } else if (ahead.gap < look && end > 90 && ahead.gap >= 16) {          // go round, if a real lane beside is free
+            const len = Math.max(34, Math.min(110, (ahead.gap - 2) / 0.65));
             for (const o of [0, 12, -12]) if (Math.abs(o - lane) === 12 && laneAlong(path, o, L.s, L.s + len + 40) && turnAhead(path, L.s) > len && laneFree(path, o, L.s, list, Math.max(70, ahead.gap + 30))) { L.change = { from: lane, to: o, s0: L.s + 3, len }; L.wait = 0; break; }
           } else if (lane !== 0 && laneFree(path, 0, L.s, list, look + 30)) L.change = { from: lane, to: 0, s0: L.s + 6, len: 66 };
         }
         const gap = clear(path, L.change, L.s, list, look).gap;
-        lim = Math.min(lim, Math.sqrt(2 * BRAKE * Math.max(0, gap - 4)));        // queue behind it; off again as soon as it is clear
+        // if there is a lane to overtake in, hang back far enough to pull out into it (not when queuing at a red light)
+        const passable = !redQueue(L, t) && [12, -12].some(o => Math.abs(L.change.to + o) <= 12 && laneAlong(path, L.change.to + o, L.s, L.s + 90));
+        lim = Math.min(lim, Math.sqrt(2 * BRAKE * Math.max(0, gap - (passable ? 20 : 4))));   // queue behind it; off again as soon as it is clear
         // stuck behind something that does not move: make room to change lane, or go back and take another road
         const what = ahead.what;
         if (what && ahead.gap < 26 && L.v < 1 && !atLight) {
           if (!L.still || Math.hypot(what.x - L.still[0], what.z - L.still[1]) > 2) { L.still = [what.x, what.z]; L.wait = 0; }
-          L.wait += dt;
+          if (!redQueue(L, t)) L.wait += dt;
           if (L.wait > 1.5) {
             if (end < 90 && !L.loop && !L.then) L.stopHere = true;                          // nearly there: wait behind the bus or obstacle, on the asphalt, and let the passenger walk over
-            else if (ahead.gap < 22 && [12, -12].some(o => laneAlong(path, L.change.to + o, L.s - 20, L.s + 70) && Math.abs(L.change.to + o) <= 12 && laneFree(path, L.change.to + o, L.s - 20, list, 70))) { L.back = Math.max(0, L.s - (30 - ahead.gap)); L.reroute = null; }
-            else if (L.wait > 4) { planBack(L); L.wait = 1.5; }
+            else if (L.wait > BACK_S && ahead.gap < 22 && [12, -12].some(o => laneAlong(path, L.change.to + o, L.s - 20, L.s + 70) && Math.abs(L.change.to + o) <= 12 && laneFree(path, L.change.to + o, L.s - 20, list, 70))) { L.back = Math.max(0, L.s - (30 - ahead.gap)); L.reroute = null; }
+            else if (L.wait > BACK_S) { planBack(L); L.wait = BACK_S - 4; }
           }
         } else L.wait = 0;
       }
@@ -400,11 +402,11 @@ export function createTaxiSystem(ctx) {
         L.s = s0; L.v = 0;
         if (L.back == null) {   // a corner of the car would touch something: do not sit there for ever
           L.guard += dt;
-          if (L.guard > 1.5 && clear(path, L.change, L.s, list, 16, -1).gap > 10) { L.back = Math.max(0, L.s - 14); L.reroute = null; L.guard = 0; L.tries = (L.tries || 0) + 1; if (L.tries > 2) { L.back = null; planBack(L); L.tries = 0; } }
+          if (L.guard > BACK_S && clear(path, L.change, L.s, list, 16, -1).gap > 10) { L.back = Math.max(0, L.s - 14); L.reroute = null; L.guard = 0; L.tries = (L.tries || 0) + 1; if (L.tries > 2) { L.back = null; planBack(L); L.tries = 0; } }
         }
       } else if (L.back == null && L.v > 3) L.guard = L.tries = 0;
     }
-    if (mine && mine.completed_at == null && mine.taxi === id && seen) unstick(id, L, dt, list, redLight && L.v < 1);
+    if (mine && mine.completed_at == null && mine.taxi === id && seen) unstick(id, L, dt, list, L.v < 1 && (redLight || redQueue(L, t)));
     else L.blocked = false;
     L.atLight = redLight && L.v < 1;
     if (L.loop && L.s >= path.len - 0.5) { L.s = 0; L.change = straight(); L.hold = L.going = null; }
@@ -413,6 +415,8 @@ export function createTaxiSystem(ctx) {
     L.y = ctx.heightAt ? ctx.heightAt(at.x, at.z, L.y) : ctx.deckY(at.x, at.z, at.yaw);
     return L;
   }
+  // a red light just ahead: whatever stands in front is queuing for the green, so that time does not count as being blocked
+  const redQueue = (L, t) => L.trip.path.holds.some(h => h.s >= L.s - 1.5 && h.s - L.s < 220 && (h.tram?.() || !h.open(t)));
   // ---- stuck timer (the booked taxi only). "Stuck" = the car has not really got away from a spot for 8 s, red lights not counted.
   // Reversing and changing road do not restart it: it is measured from where the car is, not from the route.
   const STUCK_S = 8, AWAY = 40;
@@ -443,7 +447,7 @@ export function createTaxiSystem(ctx) {
     const lane = L.change.to, o = [0, 12, -12].find(q => Math.abs(q - lane) === 12 && laneAlong(path, q, L.s, L.s + 70) && laneFree(path, q, L.s, list, 50));
     const behind = clear(path, L.change, L.s, list, 24, -1).gap;
     if (o != null && L.stage % 2) L.change = { from: lane, to: o, s0: L.s + 3, len: 36 };
-    else if (behind > 10) {
+    else if (behind > 10 && L.stage * STUCK_S >= BACK_S) {
       planBack(L, 800);
       if (L.back == null) { L.reroute = null; L.back = Math.max(0, L.s - Math.min(16, behind - 4)); }
     }
