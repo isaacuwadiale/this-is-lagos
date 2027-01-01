@@ -403,6 +403,9 @@ export function head(st, x, z, fx, fz, group, hi, turns) {   // one signal head 
 // every point of it must be clear of every other road, otherwise it slides back up its own road, and if there is no clear place it is not built.
 export function approachLight(j, a) {
   const info = a.info, nx = -a.dz, nz = a.dx, clear = a.seg[a.end === 'A' ? 'trimA' : 'trimB'].clear || 60, hwd = info.hw + 3, medH = info.med / 2;
+  // no lights on a short link between two junctions: they would stand inside the crossing (buses and drivers obey the ones before it)
+  const other = a.seg[a.end === 'A' ? 'trimB' : 'trimA'].clear;
+  if (other && a.seg.len - clear - other < 40) return null;
   for (let step = 0, s = clear + 10.7; step < 6 && s <= a.seg.len - 6; step++, s += 10) {
     const bx = j.x + a.dx * s, bz = j.z + a.dz * s, px = bx - nx * hwd, pz = bz - nz * hwd;
     let ok = !D.onRoad(px, pz, 2, a.seg.line);

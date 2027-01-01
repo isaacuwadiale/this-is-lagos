@@ -186,20 +186,9 @@ export function stepRemote(d, dt, vt = 0) {
 /** target = stop position on the loop, d.since = distance driven since the last stop was served, count = stops on the line.
  *  A line with ONE stop has that same shelter as its next stop: just served, it is a whole lap ahead, not here again. */
 export function distToStop(d, target, L, count) {
-  let a = (((target - d.s) % L) + L) % L; if (a > L / 2) a -= L;
+  // always measured FORWARD round the loop (a stop more than half a lap away is ahead, not behind); only a few units back counts as just reached
+  let a = (((target - d.s) % L) + L) % L; if (a > L - 60) a -= L;
   return count === 1 && d.since < L / 2 && a <= 0.3 ? a + L : a;
-}
-
-// ---------------------------------------------------------------- never more than MAX_SHELTER seconds at a shelter
-export const MAX_SHELTER = 300;   // 5 minutes
-/** Adds up the time a bus has stayed around one shelter (standing, creeping or reversing). true = its time is up.
- *  s = bus position on the loop, stops = [{ rel }], L = loop length, near = how close counts as "at the shelter". */
-export function overstayed(d, dt, s, stops, L, near) {
-  const dist = q => { const a = (((q.rel - s) % L) + L) % L; return Math.min(a, L - a); };
-  if (d.shStop === undefined || !stops[d.shStop] || dist(stops[d.shStop]) > near) { d.shStop = stops.findIndex(q => dist(q) <= near); d.shT = 0; }
-  if (d.shStop < 0) { d.shStop = undefined; return false; }
-  d.shT += dt;
-  return d.shT >= MAX_SHELTER;
 }
 
 // ---------------------------------------------------------------- live driving: the light and the traffic drive the bus

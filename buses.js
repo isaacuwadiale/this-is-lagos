@@ -13,7 +13,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt, thinLine } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb, obbMtv } from './collision.js';
-import { distToStop, overstayed, newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
+import { distToStop, newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
 export const BUS_H = 1.05;                  // the bus is 5 % taller so the character fits comfortably inside
@@ -767,11 +767,6 @@ export function createBusSystem(ctx) {
       else { const step = d.v * dt + signed(d.tgtS - d.s, L) * Math.min(1, dt * 2); d.s = fwd(d.s + step, L); steerStep(d, step, d.tgtLat, WHEELBASE, REAR_AXLE); return; }
     }
     if (dt <= 0) return;
-    // 5 minutes at one shelter is the limit: a bus still stuck there leaves the jam and rejoins its timetable (makeRoom keeps it off other buses)
-    if (overstayed(d, dt, d.s, route.stops, L, 2 * HL_U + 6)) {
-      dyns.delete(id); const b = active.get(key); if (b) { b.fresh = true; if (b.box) { b.box.sx = null; b.box.on = null; } }
-      return;
-    }
     if (d.ns < 0) { let best = Infinity; route.stops.forEach((q, i) => { const a = fwd(q.rel - d.s, L); if (a > 0.5 && a < best) { best = a; d.ns = i; } }); if (d.ns < 0) d.ns = 0; }
     // where to stand for the next shelter. A shelter past the stop line (it could not be moved): the bus stops with its HEAD at the stop line
     const q = route.stops[d.ns], past = route.holds.find(h => { const a = signed(q.rel - h.rel, L); return a > -0.5 && a < 30; });
@@ -790,7 +785,7 @@ export function createBusSystem(ctx) {
       if (canStop) light = Math.min(light, Math.max(0, a));
     }
     // a shelter stop is DWELL seconds and a green light means go: the after-jam pause never applies at either
-    if (d.pause > 0 && light > 1 && (greenHere || d.shStop !== undefined)) d.pause = 0;
+    if (d.pause > 0 && light > 1 && (greenHere || (d.since !== undefined && d.since < 60))) d.pause = 0;
     let turn = Infinity;
     for (const c of route.turns || []) { const a = signed(c.rE - d.s, L); if (fwd(d.s - c.rE, L) <= fwd(c.rX - c.rE, L)) turn = 0; else if (a > 0 && a < turn) turn = a; }
     // traffic: what is really in the lane ahead (looked at 10 times a second, shortened by what has been driven since)
