@@ -8,7 +8,7 @@ export const TAXI_COUNT = 140, ZONE_COUNT = 35, TAXIS_PER_ZONE = 4;
 export const UNIT_KMH = 1.125;                                   // 1 world unit / s on the speedometer (same rule as the cars)
 export const V_PATROL = 40 / UNIT_KMH, V_BOOKED = 60 / UNIT_KMH;
 // pulling away is gentle and builds up with speed; braking for lights and corners starts early. HARD_BRAKE is for sudden dangers only.
-export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 9, TURN_BRAKE = 7;
+export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 18, TURN_BRAKE = 7;
 export const accelAt = v => 4 + 6 * Math.min(1, v / 25);
 const SIM_DT = 0.125, SAMPLE = 0.25;
 const ZONE_CELL = 300, UTURN_COST = 400, TURN_COST = 70;

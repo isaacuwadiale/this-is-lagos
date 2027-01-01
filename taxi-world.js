@@ -377,7 +377,7 @@ export function createTaxiSystem(ctx) {
           if (!L.still || Math.hypot(what.x - L.still[0], what.z - L.still[1]) > 2) { L.still = [what.x, what.z]; L.wait = 0; }
           L.wait += dt;
           if (L.wait > 1.5) {
-            if (end < 90 && !L.loop && (engine().pointAt(path, L.s).pulled || 0) > 11) L.stopHere = true;                          // nearly there: stop here and let the passenger walk over
+            if (end < 90 && !L.loop && !L.then) L.stopHere = true;                          // nearly there: wait behind the bus or obstacle, on the asphalt, and let the passenger walk over
             else if (ahead.gap < 22 && [12, -12].some(o => laneAlong(path, L.change.to + o, L.s - 20, L.s + 70) && Math.abs(L.change.to + o) <= 12 && laneFree(path, L.change.to + o, L.s - 20, list, 70))) { L.back = Math.max(0, L.s - (30 - ahead.gap)); L.reroute = null; }
             else if (L.wait > 4) { planBack(L); L.wait = 1.5; }
           }

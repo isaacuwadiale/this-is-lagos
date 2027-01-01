@@ -5969,6 +5969,21 @@ const busSystem = createBusSystem({
   onRouteReady: () => { brtBuildLegend(); brtNoticeSoon(); buildNewCityLines(busSystem, newCityBusCtx); }
 });
 busSysRef = busSystem;
+// half width of the new-city road whose centre line passes through (x, z); used by LagTaxi so it never leaves the asphalt
+const slantHalfCache = new Map();
+function slantHalfAt(x, z) {
+  let best = null, bd = 1e9;
+  const ci = Math.floor(x / EXPD.CS), cj = Math.floor(z / EXPD.CS);
+  for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
+    const key = i + ',' + j; let n = slantHalfCache.get(key);
+    if (!n) { slantHalfCache.set(key, n = EXPD.network(i, j).segs); if (slantHalfCache.size > 120) slantHalfCache.delete(slantHalfCache.keys().next().value); }
+    for (const s of n) {
+      const u = Math.max(0, Math.min(s.len, (x - s.ax) * s.dx + (z - s.az) * s.dz)), d = Math.hypot(x - s.ax - s.dx * u, z - s.az - s.dz * u);
+      if (d < bd) { bd = d; best = s; }
+    }
+  }
+  return best && bd < best.info.hw ? best.info.hw : 24;
+}
 const newCityBusCtx = {
   env: { tl: t => tlStates(t), armOpen },                                               // old-city junctions on a new-city line
   ringSignals: () => EXP.ringSignalJunctions(),
@@ -5977,7 +5992,8 @@ const newCityBusCtx = {
     if (Math.max(Math.abs(x), Math.abs(z)) <= 5250) { const onX = Math.abs(x - Math.round(x / ROAD_SPACING) * ROAD_SPACING) < 1; return aveHalfG(Math.round((onX ? x : z) / ROAD_SPACING) * ROAD_SPACING); }
     const k = Math.round(z / EXPD.DZ), m = Math.round(x / EXPD.HW_STEP);
     if (Math.abs(x - m * EXPD.HW_STEP) < 1) return EXPD.lineInfo('X', m).hw;
-    return Math.abs(z - k * EXPD.DZ) < 1 ? EXPD.lineInfo('H', k).hw : 24;
+    if (Math.abs(z - k * EXPD.DZ) < 1) return EXPD.lineInfo('H', k).hw;
+    return slantHalfAt(x, z);   // the other new-city streets: ask the road network for the real width
   },
   oldStop: (x, z) => {
     const S = ROAD_SPACING;
