@@ -4192,7 +4192,7 @@ mapStyleEl.textContent = `
 .mapChip{position:absolute;background:#fff;box-shadow:0 2px 8px rgba(60,64,67,.35);z-index:2}
 #mapSearchBox{left:12px;top:12px;width:min(340px,calc(100% - 76px));height:44px;border-radius:24px;display:flex;align-items:center;padding:0 12px}
 #mapSearchBox input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:14px;color:#202124;padding:0 8px}
-#mapResults{position:absolute;left:12px;top:62px;width:min(340px,calc(100% - 76px));background:#fff;border-radius:14px;box-shadow:0 4px 16px rgba(60,64,67,.4);display:none;overflow:hidden;z-index:3}
+#mapResults{position:absolute;left:12px;top:62px;width:min(340px,calc(100% - 76px));background:#fff;border-radius:14px;box-shadow:0 4px 16px rgba(60,64,67,.4);display:none;overflow-x:hidden;overflow-y:auto;max-height:calc(100% - 80px);z-index:3}
 #mapResults button{display:block;width:100%;text-align:left;border:0;border-top:1px solid #f1f3f4;background:#fff;padding:9px 14px;font:inherit;color:#202124;cursor:pointer}
 #mapResults button:first-child{border-top:0}#mapResults button:hover{background:#f1f3f4}#mapResults small{display:block;color:#70757a;font-size:11px}
 #cityMapClose{position:absolute;right:12px;top:12px;width:44px;height:44px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px rgba(60,64,67,.35);font-size:24px;line-height:1;color:#5f6368;cursor:pointer;z-index:2}
@@ -5347,13 +5347,15 @@ function mapSearchItems(q) {
   const toks = q.split(/\s+/).filter(Boolean), numTok = toks.find(t => /^\d+$/.test(t)), words = toks.filter(t => t !== numTok);
   const out = [], seen = new Set(), push = it => { const k = it.name + '|' + it.sub; if (!seen.has(k)) { seen.add(k); out.push(it); } };
   const ranked = (items, ts) => items.map(it => [mapSearchMatch(it, ts), it]).filter(e => e[0] !== null).sort((a, b) => a[0] - b[0] || mapSearchDist(a[1]) - mapSearchDist(b[1]));
+  // a place whose own name has that number ("Grand Garage 04" or "grand garage 4") comes first, ahead of house addresses
+  if (numTok && words.length) for (const [, it] of ranked(mapSearchIndex.filter(it => it.type === 'place' && (it.name.match(/\d+/g) || []).some(d => +d === +numTok)), words)) push(it);
   if (numTok) {   // an address: a house number plus the start of a street name (or just a number: nearest streets)
     const streets = mapSearchIndex.filter(it => it.type === 'street' || (words.length && it.type === 'nstreet' && it.rec.numbered));
-    const hits = words.length ? ranked(streets, words).slice(0, 5).map(e => e[1]) : streets.filter(it => it.type === 'street').filter(it => { const c = mapStreetCentre(it); return Math.abs((it.axis === 'x' ? c[0] : c[1]) - (it.axis === 'x' ? mapView.cx : mapView.cz)) < ROAD_SPACING * 3; }).sort((a, b) => mapSearchDist(a) - mapSearchDist(b)).slice(0, 5);
+    const hits = words.length ? ranked(streets, words).slice(0, 12).map(e => e[1]) : streets.filter(it => it.type === 'street').filter(it => { const c = mapStreetCentre(it); return Math.abs((it.axis === 'x' ? c[0] : c[1]) - (it.axis === 'x' ? mapView.cx : mapView.cz)) < ROAD_SPACING * 3; }).sort((a, b) => mapSearchDist(a) - mapSearchDist(b)).slice(0, 5);
     for (const st of hits) push({ type: 'addr', name: `${+numTok} ${st.name}`, sub: 'Address', st, n: +numTok });
   }
   if (words.length) {
-    for (const [, it] of ranked(mapSearchIndex, words).slice(0, 8)) push(it);
+    for (const [, it] of ranked(mapSearchIndex, words).slice(0, 60)) push(it);
     const kinds = Object.keys(MAP_KIND_WORDS).filter(k => mapSearchMatch({ name: MAP_KIND_WORDS[k] }, words) !== null);
     if (kinds.length) {   // structures: the nearest hand-built towers / blocks of that kind
       cityMapSpecs.filter(b => kinds.includes(b.kind)).sort((a, b) => Math.hypot(a.x - mapView.cx, a.z - mapView.cz) - Math.hypot(b.x - mapView.cx, b.z - mapView.cz)).slice(0, 3)
@@ -5364,7 +5366,7 @@ function mapSearchItems(q) {
     const last = words[words.length - 1], hints = SEARCH_HINT_WORDS.filter(h => h.startsWith(last[0]) || searchLev(h.slice(0, last.length), last) <= 2).slice(0, 4);
     hints.forEach(h => push({ type: 'hint', name: [...words.slice(0, -1), h].join(' '), sub: 'Did you mean…' }));
   }
-  return out.slice(0, 8);
+  return out.slice(0, 60);   // the lists scroll
 }
 function mapGoSearch(it) {
   if (it.type === 'hint') { mapSearchEl.value = it.name; mapSearchEl.dispatchEvent(new Event('input')); return; }
