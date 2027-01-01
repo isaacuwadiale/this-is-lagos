@@ -218,8 +218,8 @@ export function createTaxiSystem(ctx) {
     return Math.hypot(Math.max(0, Math.abs(dx * cs - dz * sn) - o.hw), Math.max(0, Math.abs(dx * sn + dz * cs) - o.hl));
   };
   function obstacles(x, z, self, y) {
-    const list = ctx.obstaclesNear(x, z, 190, y);
-    for (const s of pool) if (s !== self && s.id >= 0 && s.root.visible && Math.abs(s.root.position.x - x) < 190 && Math.abs(s.root.position.z - z) < 190)
+    const list = ctx.obstaclesNear(x, z, 280, y);
+    for (const s of pool) if (s !== self && s.id >= 0 && s.root.visible && Math.abs(s.root.position.x - x) < 280 && Math.abs(s.root.position.z - z) < 280)
       list.push(body(s.root.position.x, s.root.position.z, s.root.rotation.y));
     return list;
   }
@@ -331,7 +331,7 @@ export function createTaxiSystem(ctx) {
     } else {
       let lim = vmax;
       if (!L.loop) lim = Math.min(lim, L.then ? V_PATROL : Math.sqrt(2 * BRAKE * Math.max(0, end)));   // no stop before rejoining the patrol
-      for (const q of path.turns) if (q.s1 > L.s && q.s0 < L.s + 260) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * TURN_BRAKE * Math.max(0, q.s0 - L.s)));
+      for (const q of path.turns) if (q.s1 > L.s && q.s0 < L.s + 520) lim = Math.min(lim, Math.sqrt((q.v || TURN_V) ** 2 + 2 * TURN_BRAKE * Math.max(0, q.s0 - L.s)));
       // red lights, on the clock as it is now. The taxi waits BEHIND the stop line, and only goes on if it can clear the junction.
       const hold = path.holds.find(h => h.s >= L.s - 1.5);
       let atLight = false;
@@ -354,11 +354,15 @@ export function createTaxiSystem(ctx) {
           if (!go && L.going !== hold) { const bd = BRAKE * dt; lim = Math.min(lim, Math.max(0, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd)); atLight = d < 90; redLight = atLight; }
         }
       }
+      for (const q of path.holds) {   // lights further on that will be red: slow for them in good time
+        const d = q.s - L.s;
+        if (q !== hold && d > 0 && d < 520 && (!hold || q.s > hold.s) && !q.open(t + d / Math.max(L.v, 14))) { const bd = BRAKE * dt; lim = Math.min(lim, Math.sqrt(bd * bd + 2 * BRAKE * d) - bd); }
+      }
       // what is in the way, and which lane to use
       if (seen) {
         const c = L.change, changing = c.from !== c.to && L.s < c.s0 + c.len;
         const look = 40 + L.v * 2.2, ahead = clear(path, c, L.s, list, look);
-        if (changing) lim = Math.min(lim, 24);                                   // change lane at a calm pace
+        if (changing) lim = Math.min(lim, Math.max(24, Math.min(45, c.len * 0.6)));   // change lane at a calm pace
         else {
           const lane = c.to;
           if (lane !== 0 && !laneAlong(path, lane, L.s, L.s + 90)) {             // this lane ends ahead (narrower road or corner): move back
@@ -385,7 +389,7 @@ export function createTaxiSystem(ctx) {
       }
       if (L.stopHere) { lim = 0; if (seen && clear(path, L.change, L.s, list, 30).gap === Infinity) L.stopHere = false; }
       // smooth: the throttle comes in gradually, then the car builds up speed
-      if (lim > L.v) { L.acc = Math.min(accelAt(L.v), (L.acc || 1) + 6 * dt); L.v = Math.min(lim, L.v + L.acc * dt); }
+      if (lim > L.v) { L.acc = Math.min(accelAt(L.v, vmax), (L.acc || 1) + (vmax > V_PATROL + 1 ? 16 : 6) * dt); L.v = Math.min(lim, L.v + L.acc * dt); }
       else { L.acc = 1; L.v = Math.max(lim, L.v - HARD_BRAKE * dt); }
       L.s = Math.min(path.len, L.s + L.v * dt);
     }

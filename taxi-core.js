@@ -6,10 +6,12 @@
 
 export const TAXI_COUNT = 140, ZONE_COUNT = 35, TAXIS_PER_ZONE = 4;
 export const UNIT_KMH = 1.125;                                   // 1 world unit / s on the speedometer (same rule as the cars)
-export const V_PATROL = 40 / UNIT_KMH, V_BOOKED = 60 / UNIT_KMH;
+export const V_PATROL = 40 / UNIT_KMH, V_BOOKED = 120 / UNIT_KMH;
 // pulling away is gentle and builds up with speed; braking for lights and corners starts early. HARD_BRAKE is for sudden dangers only.
-export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 18, TURN_BRAKE = 7;
-export const accelAt = v => 4 + 6 * Math.min(1, v / 25);
+export const BRAKE = 13, HARD_BRAKE = 28, TURN_V = 12 / UNIT_KMH, TURN_BRAKE = 13;
+export const BEND_YAW = 0.5;   // fastest the car may swing round on a bend (radians per second)
+// booked trips (to the pickup and with a passenger): gentle for the first moments, then a hard pull up to speed
+export const accelAt = (v, vmax) => vmax > V_PATROL + 1 ? 5 + 23 * Math.min(1, v / 30) : 4 + 6 * Math.min(1, v / 25);
 const SIM_DT = 0.125, SAMPLE = 0.25;
 const ZONE_CELL = 300, UTURN_COST = 400, TURN_COST = 70;
 
@@ -182,7 +184,7 @@ export function createTaxiEngine(g, env) {
     const yawAt = s => pointAt({ P, len: total }, s).yaw, bends = [];
     for (let s = 18; s < total - 18; s += 6) {
       const d = yawAt(s + 18) - yawAt(s - 18);
-      if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > 0.45 && !turns.some(t => s >= t.s0 && s <= t.s1)) bends.push({ s0: s - 6, s1: s + 6, turn: 'B', show: false });
+      if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > 0.45 && !turns.some(t => s >= t.s0 && s <= t.s1)) bends.push({ s0: s - 6, s1: s + 6, turn: 'B', show: false, v: clamp(BEND_YAW * 36 / Math.abs(Math.atan2(Math.sin(d), Math.cos(d))), TURN_V, 45) });
     }
     turns.push(...bends); turns.sort((a, b) => a.s0 - b.s0);
     // pull in to the bus lane at the end (beside the passenger) and / or pull out of it at the start
@@ -229,7 +231,7 @@ export function createTaxiEngine(g, env) {
     while (s < path.len - 0.3 && t < 7200) {
       let lim = rolling ? vmax : Math.min(vmax, Math.sqrt(2 * BRAKE * (path.len - s)) + 1);
       while (k < slow.length && slow[k].s1 < s) k++;
-      for (let i = k; i < slow.length && slow[i].s0 < s + 250; i++) lim = Math.min(lim, Math.sqrt(TURN_V * TURN_V + 2 * TURN_BRAKE * Math.max(0, slow[i].s0 - s)));
+      for (let i = k; i < slow.length && slow[i].s0 < s + 520; i++) lim = Math.min(lim, Math.sqrt((slow[i].v || TURN_V) ** 2 + 2 * TURN_BRAKE * Math.max(0, slow[i].s0 - s)));
       while (h < path.holds.length && path.holds[h].s < s - 1.5) h++;
       const hold = path.holds[h];
       if (hold) {
@@ -242,7 +244,11 @@ export function createTaxiEngine(g, env) {
           if (stopping === h) { const bd = BRAKE * SIM_DT; lim = Math.min(lim, Math.sqrt(bd * bd + 2 * BRAKE * Math.max(0, d)) - bd); }
         }
       }
-      const nv = lim > v ? Math.min(lim, v + accelAt(v) * SIM_DT) : Math.max(lim, v - HARD_BRAKE * SIM_DT);
+      for (let i = h + 1; i < path.holds.length && path.holds[i].s < s + 520; i++) {   // lights further on that will be red: slow for them in good time
+        const q = path.holds[i], d = q.s - s;
+        if (!q.open(t0 + t + d / Math.max(v, 14))) { const bd = BRAKE * SIM_DT; lim = Math.min(lim, Math.sqrt(bd * bd + 2 * BRAKE * d) - bd); }
+      }
+      const nv = lim > v ? Math.min(lim, v + accelAt(v, vmax) * SIM_DT) : Math.max(lim, v - HARD_BRAKE * SIM_DT);
       if (nv < v - 0.2) { const b = braking[braking.length - 1]; if (b && t - b[1] < 0.35) b[1] = t; else braking.push([t, t]); }
       v = nv; s = Math.min(path.len, s + v * SIM_DT); t += SIM_DT;
       if (t >= next - 1e-6) { samples.push(s); next += SAMPLE; }
