@@ -182,6 +182,18 @@ export function stepRemote(d, dt, vt = 0) {
   return d;
 }
 
+// ---------------------------------------------------------------- never more than MAX_SHELTER seconds at a shelter
+export const MAX_SHELTER = 300;   // 5 minutes
+/** Adds up the time a bus has stayed around one shelter (standing, creeping or reversing). true = its time is up.
+ *  s = bus position on the loop, stops = [{ rel }], L = loop length, near = how close counts as "at the shelter". */
+export function overstayed(d, dt, s, stops, L, near) {
+  const dist = q => { const a = (((q.rel - s) % L) + L) % L; return Math.min(a, L - a); };
+  if (d.shStop === undefined || !stops[d.shStop] || dist(stops[d.shStop]) > near) { d.shStop = stops.findIndex(q => dist(q) <= near); d.shT = 0; }
+  if (d.shStop < 0) { d.shStop = undefined; return false; }
+  d.shT += dt;
+  return d.shT >= MAX_SHELTER;
+}
+
 // ---------------------------------------------------------------- live driving: the light and the traffic drive the bus
 export const DRIVE = { ACC: 16, BRAKE: 18, CRUISE: 40, MIN: 28, MAX: 50, TURN: 16, KEEP: 4 };
 /** one frame. env: stop (distance to the next stop point), turn (distance to the next corner, 0 = in it), light (distance to a
