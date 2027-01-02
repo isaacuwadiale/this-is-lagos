@@ -474,6 +474,25 @@ export function attachCabin(root, paint, glass, chrome, fit = { scale: 1, x: 0, 
     glass.opacity = occupied ? (driverView ? 0.08 : 0.3) : 1;   // almost clear glass in the driver's own view so the city is easy to see
     if (interior) interior.userData.driver.visible = !driverView;
   };
+  // saloon light: 4 small white bulbs under the roof (two lines of 2); the cabin itself brightens with them
+  let bulbs = null;
+  root.userData.setCabinLight = lit => {
+    if (lit && !bulbs) {
+      bulbs = new THREE.Group();
+      const geo = new THREE.SphereGeometry(0.035, 8, 6), mat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff, toneMapped: false });
+      for (const x of [-0.28, 0.28]) for (const z of [0.05, -0.75]) { const b = new THREE.Mesh(geo, mat); b.position.set(x, 1.49, z); bulbs.add(b); }
+      bulbs.scale.setScalar(fit.scale); bulbs.position.set(fit.x, fit.y, fit.z); root.add(bulbs);
+    }
+    if (bulbs) bulbs.visible = lit;
+    interior?.traverse(o => {
+      for (const m of [].concat(o.material || [])) {
+        if (!m.emissive || m === paint || m === glass || m === chrome) continue;
+        if (m.userData.dark === undefined) m.userData.dark = [m.emissive.getHex(), m.emissiveIntensity];
+        if (lit) { m.emissive.copy(m.color).lerp(new THREE.Color(0xeaf4ff), 0.35); m.emissiveIntensity = 0.55; }
+        else { m.emissive.setHex(m.userData.dark[0]); m.emissiveIntensity = m.userData.dark[1]; }
+      }
+    });
+  };
   // steering wheel angle in radians (positive = left turn)
   root.userData.setSteer = (a) => { steerAngle = -a; if (steerSpin) steerSpin.rotation.z = steerAngle; };
   // pedal positions 0..1 (throttle, brake): the pedals in the footwell are pushed down smoothly

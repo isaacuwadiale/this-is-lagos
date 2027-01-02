@@ -3,6 +3,7 @@
 // Bookings and the wallet charge live in Supabase (lagtaxi-setup.sql). game.js passes everything needed through `ctx`.
 import { createTaxiEngine, makeTaxiLights, TAXI_COUNT, V_BOOKED, V_PATROL, UNIT_KMH, BRAKE, HARD_BRAKE, TURN_V, TURN_BRAKE, accelAt } from './taxi-core.js';
 import { makeGLECoupe } from './vehicles.js';
+import { lagosMinutesOfDay } from './lagos-time.js';
 
 const FARE_NGN = 50, POLL_MS = 3000, BOARD_SECONDS = 2, AUTO_EXIT_S = 60;
 const number = id => String(id + 1).padStart(2, '0');   // the taxi's ID as painted on it: 01, 02, ... 140
@@ -182,7 +183,7 @@ export function createTaxiSystem(ctx) {
       const p = livePose(n.id);                                              // never appear inside another vehicle or a person
       if (!hits(body(p.x, p.z, p.yaw), obstacles(p.x, p.z, null, ctx.deckY(p.x, p.z, p.yaw)))) want.push(n.id);
     }
-    for (const s of pool) if (s.id >= 0 && !want.includes(s.id)) { s.root.visible = false; s.car.userData.setOccupant?.(false); s.occ = null; if (s.id !== me) lives.delete(s.id); s.id = -1; }
+    for (const s of pool) if (s.id >= 0 && !want.includes(s.id)) { s.root.visible = false; s.car.userData.setOccupant?.(false); s.car.userData.setCabinLight?.(false); s.occ = null; s.lit = false; if (s.id !== me) lives.delete(s.id); s.id = -1; }
     for (const id of want) {
       if (slotOf(id)) continue;
       let s = pool.find(q => q.id < 0);
@@ -521,8 +522,11 @@ export function createTaxiSystem(ctx) {
 
     // only my own taxi builds a driver and cabin: building them for passing taxis made the game stutter
     const own = !!mine && mine.taxi === id, inside = riding && own;
-    const occ = !own ? 'off' : inside && (ctx.cameraMode() === 1 || ctx.cameraMode() === 3) ? 'open' : 'on';
-    if (occ !== s.occ) { s.occ = occ; s.car.userData.setOccupant?.(occ !== 'off', false, occ === 'open'); }
+    // saloon light, 6.30 pm to 6.30 am: on while the taxi stands waiting for its passenger and, at the destination, until the passenger gets out
+    const m = lagosMinutesOfDay(), trip = livePose(id), lit = (m >= 18 * 60 + 30 || m < 6 * 60 + 30) && (trip.kind === 'dispatch' || trip.kind === 'ride') && !!trip.done;
+    const occ = !own ? (lit ? 'on' : 'off') : inside && (ctx.cameraMode() === 1 || ctx.cameraMode() === 3) ? 'open' : 'on';
+    if (occ !== s.occ) { s.occ = occ; s.car.userData.setOccupant?.(occ !== 'off', false, occ === 'open'); s.lit = null; }   // windows see-through so the light shows
+    if (lit !== s.lit) { s.lit = lit; s.car.userData.setCabinLight?.(lit); }
     if (own) { s.car.userData.setSteer?.(steer * 3); s.car.userData.setSpeed?.(Math.abs(v) * UNIT_KMH); }
   }
 
