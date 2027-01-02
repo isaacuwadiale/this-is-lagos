@@ -13,6 +13,7 @@ import { makeLampRig } from './vehicles.js';
 import { routeSteps, feederPaths, feederCycles, stateAt, pointAt, lightOpen, DWELL, compactRoute, sampleAt, thinLine } from './bus-planner.js';
 import { BUS_ROUTE_DATA } from './bus-routes-data.js';
 import { obbVsObb, obbMtv } from './collision.js';
+import { lagosMinutesOfDay } from './lagos-time.js';
 import { distToStop, newDyn, STATE, D, drive, DRIVE, steerStep } from './bus-dynamics.js';
 
 export const MODEL_LENGTH = 12.84;          // length (m) the bus model below is drawn at
@@ -388,12 +389,36 @@ function boardTexture(number, street) {   // electronic board: black, white glow
   const t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.onUpdate = () => { t.onUpdate = null; t.image.width = t.image.height = 1; }; return t;
 }
 
+// ---------------------------------------------------------------- saloon lights: 10 white bulbs under the roof, two lines of 5
+// Only from 6.30 pm to 6.30 am, and then only while the doors are open at a shelter or the hazard lights are on.
+const cabinNight = () => { const m = lagosMinutesOfDay(); return m >= 18 * 60 + 30 || m < 6 * 60 + 30; };
+let CABIN = null;
+function cabinParts(P) {
+  if (CABIN) return CABIN;
+  const glow = src => { const m = src.clone(); m.emissive.copy(src.color).lerp(new THREE.Color(0xeaf4ff), 0.35); m.emissiveIntensity = 0.55; return m; };
+  return (CABIN = { geo: new THREE.SphereGeometry(0.07, 8, 6), mat: new THREE.MeshBasicMaterial({ color: 0xf4f9ff, toneMapped: false }),
+    floor: glow(P.mat.floor), seat: glow(P.mat.seat), chrome: glow(P.mat.chrome) });
+}
+function makeCabinLights(P, model, inside) {
+  const C = cabinParts(P), bulbs = new THREE.Group(); bulbs.visible = false; model.add(bulbs);
+  for (const x of [-0.7, 0.7]) for (const z of [-4.4, -2.2, 0, 2.2, 4.4]) {
+    const b = new THREE.Mesh(C.geo, C.mat); b.position.set(x, 3.1, z); b.scale.set(1 / BUS_WIDE, 1 / BUS_H, 1 / BUS_LEN); bulbs.add(b);   // stays round on the squeezed body
+  }
+  let on = false;
+  return (lit, roofOn) => {
+    bulbs.visible = lit && roofOn;   // no bulbs hanging in the air when the roof is taken off for the outside camera
+    if (lit === on) return;
+    on = lit; for (const [mesh, k] of inside) mesh.material = lit ? C[k] : P.mat[k];   // floor, seats and poles catch the light
+  };
+}
+
 function makeBusObject(scale) {
   const P = sharedParts(), root = new THREE.Group(), model = new THREE.Group(); model.scale.set(scale * BUS_WIDE, scale * BUS_H, scale * BUS_LEN); root.add(model);   // 20 % shorter body
   const wheelRoot = new THREE.Group(); wheelRoot.scale.setScalar(scale); root.add(wheelRoot);                                              // wheels stay round: they are NOT squeezed, only moved closer together
   const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); model.add(m); return m; };
   const bodyMesh = mk(P.geo.bodyLow, P.mat.white), bodyHigh = mk(P.geo.body, P.mat.white);
-  const whiteMesh = mk(P.geo.white, P.mat.white); mk(P.geo.dark, P.mat.dark); mk(P.geo.floor, P.mat.floor); mk(P.geo.seat, P.mat.seat); mk(P.geo.chrome, P.mat.chrome);
+  const whiteMesh = mk(P.geo.white, P.mat.white); mk(P.geo.dark, P.mat.dark);
+  const inside = ['floor', 'seat', 'chrome'].map(k => [mk(P.geo[k], P.mat[k]), k]), cabinLights = makeCabinLights(P, model, inside);
   const glassMesh = mk(P.geo.glass, P.mat.glass); glassMesh.renderOrder = 5;
   // wheels: front pair steers, rear pair is twinned
   const wheels = [];
@@ -420,7 +445,7 @@ function makeBusObject(scale) {
   const rig = makeLampRig(model, { headX: 0.88, headY: 0.85, headZ: 6.45, tailX: 0.95, tailY: 0.95, tailZ: -6.45, sigX: 1.14, sigFY: 1.05, sigFZ: 6.42, sigRY: 1.2, sigRZ: -6.42, tailBoxes: true, revX: 0.75, revY: 0.7 });
   const cab = makeCab(P, scale); root.add(cab.group);
   root.visible = false;
-  return { root, model, bodyMesh, bodyHigh, whiteMesh, wheels, doors, signs, signMat, rig, lampMat, cab, steerS: 0, route: null, key: null, spin: 0, doorOpen: -1 };
+  return { root, model, cabinLights, bodyMesh, bodyHigh, whiteMesh, wheels, doors, signs, signMat, rig, lampMat, cab, steerS: 0, route: null, key: null, spin: 0, doorOpen: -1 };
 }
 
 // ---------------------------------------------------------------- the system
@@ -633,6 +658,7 @@ export function createBusSystem(ctx) {
       const dy = dyns.get(dk(c.route, c.m)), stuck = !!dy && (dy.state === 'push' || !!dy.phase || (dy.state === 'brake' && dy.blockT > 3));   // hazards only when really stuck, never flickering
       const hazards = (st.flag === 1 && st.dwell < DWELL) || stuck, ind = pointAt(c.route, o.s, tmpP).ind;
       const braking = st.v < 0.4 || st.accel < -1.2 || (!!dy && (dy.brk > 0 || dy.rate < 0.15));
+      b.cabinLights(cabinNight() && (f > 0.01 || hazards), b.bodyHigh.visible);
       b.lampMat.color.setHex(dark ? 0xfff4d6 : 0xcfd6dd);
       b.rig.update({ head: dark, brake: braking, sigL: blink && (hazards || ind === 1), sigR: blink && (hazards || ind === 2) });
     }
