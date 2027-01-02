@@ -1200,6 +1200,58 @@ const sigSlot = r => [r < 18 ? 0 : r < 31 ? 2 : r < 33 ? 1 : 0, r < 8 ? 2 : r < 
 export const sigPhase = t => { t = ((t % SIG_CYCLE) + SIG_CYCLE) % SIG_CYCLE; return t < 40 ? [sigSlot(t), [0, 0, 0]] : [[0, 0, 0], sigSlot(t - 40)]; };
 // Approaches that have NO traffic light: Tafawa Balewa Lane, both directions, where it meets Gani Fawehinmi Highway.
 // Nothing is drawn there and buses and taxis do not stop there. To put the lights back, empty this function (return false).
-export const unsignalled = (j, a) => Math.hypot(j.x + 8300.6, j.z) < 30 && Math.abs(a.dx) < 0.9;
+// approaches whose light doubled another one facing the same way (rebuild this list if the road layout changes)
+const DOUBLE_SIGNALS = new Set([
+  "-1050,-5350:RING+RING+FEEDER:0",
+  "-1260,-5350:RING+RING+FEEDER:180",
+  "-1680,-5350:RING+RING+FEEDER:0",
+  "-1890,-5350:RING+RING+FEEDER:180",
+  "-2266,-5350:RING+RING+V-1:180",
+  "-2310,-5350:RING+RING+FEEDER:0",
+  "-2520,-5350:RING+RING+FEEDER:180",
+  "-2905,-5350:RING+RING+V-3:180",
+  "-2940,-5350:RING+RING+FEEDER:0",
+  "-32,-5350:RING+RING+V6:180",
+  "-351,-5350:RING+RING+V5:180",
+  "-3544,-5350:RING+V-5:180",
+  "-4200,-5350:RING+RING+FEEDER:0",
+  "-4821,-5350:RING+V-9:180",
+  "-5040,-5350:RING+RING+FEEDER:0",
+  "-5140,-5350:RING+RING+V-10:180",
+  "-5350,-1542:RING+RING+V-15:90",
+  "-5350,-2419:RING+RING+V-14:90",
+  "-5350,-4173:RING+RING+V-12:250",
+  "-5350,-5050:RING+RING+V-11:90",
+  "-5350,-665:RING+RING+V-16:90",
+  "-5350,0:RING+RING+FEEDER:270",
+  "-5350,0:RING+RING+FEEDER:90",
+  "-5350,2844:RING+RING+V-20:90",
+  "-5350,3721:RING+RING+V-21:90",
+  "-5350,4620:RING+RING+FEEDER:90",
+  "-5350,5040:RING+RING+FEEDER:270",
+  "-5350,5040:RING+RING+FEEDER:90",
+  "-630,-5350:RING+RING+FEEDER:180",
+  "-989,-5350:RING+RING+V3:180",
+  "0,-5350:RING+RING+FEEDER:0",
+  "0,-5350:RING+RING+FEEDER:180",
+  "3161,-5350:RING+V16:180",
+  "3780,-5350:RING+RING+FEEDER:0",
+  "4438,-5350:RING+V20:180",
+  "5040,-5350:RING+RING+FEEDER:0",
+  "5040,-5350:RING+RING+FEEDER:180",
+  "5350,-3721:RING+RING+V21:270",
+  "5350,-4620:RING+RING+FEEDER:270",
+  "5350,-5040:RING+RING+FEEDER:270",
+  "5350,-5040:RING+RING+FEEDER:90",
+  "5350,0:RING+RING+FEEDER:270",
+  "5350,0:RING+RING+FEEDER:90",
+  "5350,1542:RING+RING+V15:270",
+  "5350,2419:RING+RING+V14:270",
+  "5350,5040:RING+RING+FEEDER:270",
+  "5360,4200:V12+H10+V12:70",
+]);
+// one name per approach: junction position, the roads that meet there (two junctions can share a position) and the arm's direction
+export const signalKey = (j, a) => Math.round(j.x) + ',' + Math.round(j.z) + ':' + j.arms.map(b => b.line ?? b.seg?.line).join('+') + ':' + (Math.round(Math.atan2(a.dz, a.dx) * 180 / Math.PI) + 360) % 360;
+export const unsignalled = (j, a) => (Math.hypot(j.x + 8300.6, j.z) < 30 && Math.abs(a.dx) < 0.9) || DOUBLE_SIGNALS.has(signalKey(j, a));
 export const sigOffset = (x, z) => Math.floor(hash(Math.round(x), Math.round(z), 17) * SIG_CYCLE * 4) / 4;
 export const sigGroup = (arms, a) => { let d = Math.abs(((a.ang - arms[0].ang) % Math.PI + Math.PI) % Math.PI); if (d > Math.PI / 2) d = Math.PI - d; return d < 0.5 ? 0 : 1; };
